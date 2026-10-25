@@ -48,8 +48,8 @@ class SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final movies = _results.where((r) => r.kind == MediaKind.movie).toList();
-    final series = _results.where((r) => r.kind == MediaKind.series).toList();
+    final movies = dedupeItems(_results.where((r) => r.kind == MediaKind.movie));
+    final series = dedupeItems(_results.where((r) => r.kind == MediaKind.series));
     final live = _results.where((r) => r.kind == MediaKind.live).toList();
 
     List<Widget> section(String title, List<MediaItem> items, {bool channel = false}) {

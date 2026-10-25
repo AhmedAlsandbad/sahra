@@ -33,7 +33,7 @@ class MyListScreen extends StatelessWidget {
       for (final w in app.progress.watchingSeries(limit: 60))
         if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
     ];
-    final favs = app.catalog.favorites();
+    final favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
 
     SliverGridDelegate posters() => const SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: 175,

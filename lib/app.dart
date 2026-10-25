@@ -233,7 +233,7 @@ class _TopNav extends StatelessWidget {
               radius: 17,
               backgroundColor: selected == _Tab.settings ? kAccent : kSurface2,
               child: Icon(Icons.person_rounded,
-                  size: 20, color: selected == _Tab.settings ? Colors.black : Colors.white),
+                  size: 20, color: selected == _Tab.settings ? kOnAccent : Colors.white),
             ),
           ),
         ],

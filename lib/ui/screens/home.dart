@@ -227,8 +227,8 @@ class _HeroCarouselState extends State<HeroCarousel> {
           ),
           if (items.length > 1)
             PositionedDirectional(
-              end: 40,
-              bottom: 52,
+              start: 40,
+              bottom: 14,
               child: Row(
                 children: [
                   for (var i = 0; i < items.length; i++)

@@ -799,7 +799,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Container(
                     padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     decoration: BoxDecoration(
-                      color: Color(0xCC13151D),
+                      color: kSurface.withValues(alpha: 0.85),
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(_toast!,
@@ -824,7 +824,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (_reconnecting)
                 Center(
                   child: Card(
-                    color: Color(0xCC13151D),
+                    color: kSurface.withValues(alpha: 0.85),
                     child: Padding(
                       padding: EdgeInsets.symmetric(horizontal: 22, vertical: 16),
                       child: Row(
@@ -891,7 +891,7 @@ class _OverlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: primary ? Colors.white : Color(0xCC1C1F2A),
+      color: primary ? Colors.white : kSurface2.withValues(alpha: 0.85),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -981,7 +981,7 @@ class _ControlsPanel extends StatelessWidget {
         width: 320,
         padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
-          color: Color(0xF213151D),
+          color: kSurface.withValues(alpha: 0.95),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: kStroke),
           boxShadow: [BoxShadow(color: Color(0x99000000), blurRadius: 24)],

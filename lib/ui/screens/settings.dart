@@ -5,6 +5,7 @@ import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
+import 'customize_home.dart';
 import '../../state/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -122,6 +123,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                   selected: {app.locale.languageCode},
                   onSelectionChanged: (v) => app.setLocale(v.first),
+                ),
+              ]),
+
+              // ---------------- home layout
+              _card(s.customizeHome, [
+                Text(s.ar ? 'اختار الصفوف اللي تظهر في الرئيسية ورتّبها، وخبّي الأقسام اللي مش بتستخدمها.'
+                        : 'Pick and order Home rows, and hide sections you never use.',
+                    style: TextStyle(color: kMuted, fontSize: 13)),
+                SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const CustomizeHomeScreen()),
+                  ),
+                  icon: Icon(Icons.tune_rounded),
+                  label: Text(s.customizeHome),
                 ),
               ]),
 
