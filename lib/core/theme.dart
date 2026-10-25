@@ -102,7 +102,7 @@ ThemeData buildTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: kAccent, width: 1.4),
+        borderSide: BorderSide(color: kAccent, width: 1.4),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -114,7 +114,7 @@ ThemeData buildTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        side: const BorderSide(color: kStroke),
+        side: BorderSide(color: kStroke),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     ),
