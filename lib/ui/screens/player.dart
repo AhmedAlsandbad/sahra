@@ -60,6 +60,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
     _subs.add(player.stream.error.listen((err) {
       if (!mounted || err.isEmpty) return;
+      if (current.isLive) {
+        _reconnectLive();
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('${S.of(context).playbackError}: $err')),
       );
@@ -79,10 +83,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
       },
     );
 
+    _configured = _configure();
     _open(current);
   }
 
   // ---------------------------------------------------------------- playback
+
+  late final Future<void> _configured;
+  int _reconnects = 0;
+  DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _reconnecting = false;
+
+  /// libmpv tuning for IPTV: big read-ahead buffer, wait for a few seconds
+  /// of data before starting, and transparent reconnects on network drops.
+  Future<void> _configure() async {
+    const props = <String, String>{
+      'cache': 'yes',
+      'cache-secs': '120',
+      'demuxer-max-bytes': '256MiB',
+      'demuxer-max-back-bytes': '64MiB',
+      'demuxer-readahead-secs': '60',
+      'cache-pause-initial': 'yes',
+      'cache-pause-wait': '3',
+      'network-timeout': '20',
+      'stream-lavf-o':
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
+      'hwdec': 'auto-safe',
+    };
+    try {
+      final dynamic native = player.platform;
+      for (final e in props.entries) {
+        try {
+          await native.setProperty(e.key, e.value);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  /// Live channels: silently reopen the stream when it drops.
+  void _reconnectLive() {
+    if (_closing || _reconnecting) return;
+    final now = DateTime.now();
+    if (now.difference(_lastReconnect) > const Duration(minutes: 2)) _reconnects = 0;
+    if (_reconnects >= 6) return;
+    _reconnects++;
+    _lastReconnect = now;
+    _reconnecting = true;
+    if (mounted) setState(() {});
+    Future<void>.delayed(Duration(seconds: _reconnects.clamp(1, 5)), () async {
+      if (_closing) return;
+      try {
+        await _open(current);
+      } catch (_) {}
+      _reconnecting = false;
+      if (mounted) setState(() {});
+    });
+  }
 
   Future<void> _open(PlayRequest r) async {
     final session = ++_session;
@@ -101,6 +157,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
     }
 
+    await _configured;
+    if (session != _session || _closing) return;
     await player.open(Media(r.url), play: r.startMs <= 0);
     if (r.startMs > 0) {
       if (player.state.duration == Duration.zero) {
@@ -275,7 +333,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onCompleted() {
-    if (_ended || current.isLive) return;
+    if (current.isLive) {
+      _reconnectLive();
+      return;
+    }
+    if (_ended) return;
     _ended = true;
     _save(forceWatched: true);
     _scrobble('stop', progress: 100);
@@ -402,6 +464,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   fill: Colors.black,
                 ),
               ),
+              if (_reconnecting)
+                const Center(
+                  child: Card(
+                    color: Color(0xCC13151D),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2.2, color: kAccent)),
+                          SizedBox(width: 12),
+                          Text('Reconnecting…', style: TextStyle(color: Colors.white)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               PositionedDirectional(
                 end: 36,
                 bottom: 96,

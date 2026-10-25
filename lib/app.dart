@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -24,6 +25,7 @@ class SahraApp extends StatelessWidget {
         title: 'Sahra',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
+        scrollBehavior: const _AppScrollBehavior(),
         locale: app.locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: const [
@@ -265,4 +267,17 @@ class _SyncIndicator extends StatelessWidget {
       },
     );
   }
+}
+
+/// Lets mouse / trackpad drag horizontal shelves, like touch.
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
 }

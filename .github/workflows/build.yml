@@ -60,3 +60,25 @@ jobs:
         with:
           name: Sahra-macOS
           path: Sahra-macOS.zip
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish build
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sahra build ${{ github.run_number }}
+          body: |
+            Automatic build from ${{ github.sha }}.
+            - Windows: unzip Sahra-Windows.zip and run sahra.exe
+            - macOS: unzip Sahra-macOS.zip, move Sahra.app to Applications, right-click → Open the first time
+          files: dist/*.zip
+          make_latest: true

@@ -47,7 +47,19 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     final dir = await getApplicationSupportDirectory();
     await Directory(dir.path).create(recursive: true);
-    db = Db.open(p.join(dir.path, 'sahra.db'));
+    final dbPath = p.join(dir.path, 'sahra.db');
+    try {
+      db = Db.open(dbPath);
+    } catch (_) {
+      // Corrupted database: keep a copy aside and start fresh instead of crashing.
+      final f = File(dbPath);
+      if (f.existsSync()) f.renameSync('$dbPath.broken-${DateTime.now().millisecondsSinceEpoch}');
+      for (final ext in ['-wal', '-shm']) {
+        final side = File('$dbPath$ext');
+        if (side.existsSync()) side.deleteSync();
+      }
+      db = Db.open(dbPath);
+    }
     await DiskCachedImage.init(p.join(dir.path, 'images'));
     catalog = CatalogRepo(db);
     progress = ProgressRepo(db);

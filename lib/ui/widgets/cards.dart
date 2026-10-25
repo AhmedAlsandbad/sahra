@@ -241,8 +241,8 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// Section title + horizontal list.
-class ShelfRow extends StatelessWidget {
+/// Section title + horizontal list with Netflix-style arrow paging on desktop.
+class ShelfRow extends StatefulWidget {
   final String title;
   final double height;
   final int count;
@@ -259,8 +259,53 @@ class ShelfRow extends StatelessWidget {
   });
 
   @override
+  State<ShelfRow> createState() => _ShelfRowState();
+}
+
+class _ShelfRowState extends State<ShelfRow> {
+  final _ctrl = ScrollController();
+  bool _hover = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _page(int dir) {
+    if (!_ctrl.hasClients) return;
+    final pos = _ctrl.position;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    // In RTL the list's scroll axis is reversed visually.
+    final delta = pos.viewportDimension * 0.85 * dir * (rtl ? -1 : 1);
+    final target = (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    _ctrl.animateTo(target, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
+  }
+
+  Widget _arrow(IconData icon, int dir, {required bool left}) => Positioned(
+        left: left ? 0 : null,
+        right: left ? null : 0,
+        top: 0,
+        bottom: 30,
+        child: AnimatedOpacity(
+          opacity: _hover ? 1 : 0,
+          duration: const Duration(milliseconds: 180),
+          child: IgnorePointer(
+            ignoring: !_hover,
+            child: Material(
+              color: const Color(0x99000000),
+              child: InkWell(
+                onTap: () => _page(dir),
+                child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  @override
   Widget build(BuildContext context) {
-    if (count == 0) return const SizedBox.shrink();
+    if (widget.count == 0) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 26),
       child: Column(
@@ -268,18 +313,31 @@ class ShelfRow extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Text(title,
+            child: Text(widget.title,
                 style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            height: height,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              itemCount: count,
-              separatorBuilder: (_, __) => const SizedBox(width: 16),
-              itemBuilder: (c, i) => SizedBox(width: itemWidth, child: builder(c, i)),
+          MouseRegion(
+            onEnter: (_) => setState(() => _hover = true),
+            onExit: (_) => setState(() => _hover = false),
+            child: SizedBox(
+              height: widget.height,
+              child: Stack(
+                children: [
+                  ListView.separated(
+                    controller: _ctrl,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                    itemCount: widget.count,
+                    separatorBuilder: (_, __) => const SizedBox(width: 16),
+                    itemBuilder: (c, i) =>
+                        SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
+                  ),
+                  // Physical left / right arrows regardless of text direction.
+                  _arrow(Icons.chevron_left_rounded, -1, left: true),
+                  _arrow(Icons.chevron_right_rounded, 1, left: false),
+                ],
+              ),
             ),
           ),
         ],
