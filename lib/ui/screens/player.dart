@@ -1,0 +1,482 @@
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../../core/strings.dart';
+import '../../core/theme.dart';
+import '../../data/models.dart';
+import '../../data/progress_repo.dart';
+import '../../data/trakt.dart';
+import '../../state/app_state.dart';
+import '../play_request.dart';
+
+class PlayerScreen extends StatefulWidget {
+  final PlayRequest request;
+  const PlayerScreen({super.key, required this.request});
+
+  @override
+  State<PlayerScreen> createState() => _PlayerScreenState();
+}
+
+class _PlayerScreenState extends State<PlayerScreen> {
+  final AppState app = AppState.instance;
+  late final Player player = Player(
+    configuration: PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
+  );
+  late final VideoController controller = VideoController(player);
+
+  late PlayRequest current;
+  final List<StreamSubscription<dynamic>> _subs = [];
+  Timer? _saveTimer;
+  late final AppLifecycleListener _lifecycle;
+
+  ScrobbleTarget? _target;
+  bool _scrobbling = false;
+  bool _markedWatched = false;
+  bool _ended = false;
+  bool _ready = false;
+  bool _closing = false;
+  int _session = 0;
+
+  // Skip-intro / up-next overlay state
+  int? _introEndMs;
+  int _lastPosMs = 0;
+  int _naturalTicks = 0;
+  bool _showSkip = false;
+  bool _showNext = false;
+
+  @override
+  void initState() {
+    super.initState();
+    current = widget.request;
+
+    _subs.add(player.stream.playing.listen(_onPlaying));
+    _subs.add(player.stream.position.listen(_onPosition));
+    _subs.add(player.stream.completed.listen((done) {
+      if (done) _onCompleted();
+    }));
+    _subs.add(player.stream.error.listen((err) {
+      if (!mounted || err.isEmpty) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('${S.of(context).playbackError}: $err')),
+      );
+    }));
+
+    // Periodic checkpoint so at most a few seconds are ever lost.
+    _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _save());
+
+    _lifecycle = AppLifecycleListener(
+      onInactive: _save,
+      onHide: _save,
+      onPause: _save,
+      onExitRequested: () async {
+        _save();
+        _scrobble('stop');
+        return AppExitResponse.exit;
+      },
+    );
+
+    _open(current);
+  }
+
+  // ---------------------------------------------------------------- playback
+
+  Future<void> _open(PlayRequest r) async {
+    final session = ++_session;
+    _target = null;
+    _scrobbling = false;
+    _markedWatched = false;
+    _ended = false;
+    _ready = false;
+    _naturalTicks = 0;
+    _lastPosMs = 0;
+    _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
+    if (_showSkip || _showNext) {
+      setState(() {
+        _showSkip = false;
+        _showNext = false;
+      });
+    }
+
+    await player.open(Media(r.url), play: r.startMs <= 0);
+    if (r.startMs > 0) {
+      if (player.state.duration == Duration.zero) {
+        await player.stream.duration
+            .firstWhere((d) => d > Duration.zero)
+            .timeout(const Duration(seconds: 25), onTimeout: () => Duration.zero);
+      }
+      if (session != _session || _closing) return;
+      await player.seek(Duration(milliseconds: r.startMs));
+      await player.play();
+    }
+    _ready = true;
+    if (!r.isLive) unawaited(_resolveTrakt(r, session));
+  }
+
+  Future<void> _resolveTrakt(PlayRequest r, int session) async {
+    if (!app.trakt.connected) return;
+    ScrobbleTarget? t;
+    if (r.kind == 'movie') {
+      t = await app.trakt.movieTarget(vodId: r.id, tmdb: r.tmdb, title: r.title, year: r.year);
+    } else if (r.isEpisode && r.seriesId != null && r.season != null && r.episode != null) {
+      t = await app.trakt.episodeTarget(
+        seriesId: r.seriesId!,
+        showTmdb: r.tmdb,
+        showTitle: r.title,
+        year: r.year,
+        season: r.season!,
+        number: r.episode!,
+      );
+    }
+    if (session != _session || _closing || t == null) return;
+    _target = t;
+    if (player.state.playing) _scrobble('start');
+  }
+
+  double _percent() {
+    final d = player.state.duration.inMilliseconds;
+    if (d <= 0) return 0;
+    return player.state.position.inMilliseconds / d * 100;
+  }
+
+  void _scrobble(String action, {double? progress}) {
+    final t = _target;
+    if (t == null) return;
+    if (action == 'start') {
+      _scrobbling = true;
+    } else {
+      if (!_scrobbling && action == 'pause') return;
+      _scrobbling = false;
+    }
+    unawaited(app.trakt.scrobble(action, t, progress ?? _percent()));
+  }
+
+  void _onPlaying(bool playing) {
+    if (!_ready) return;
+    if (playing) {
+      _scrobble('start');
+    } else {
+      _save();
+      _scrobble('pause');
+    }
+  }
+
+  // ------------------------------------------------------ skip intro / next
+
+  static const _introWindowMs = 6 * 60 * 1000;
+
+  void _onPosition(Duration d) {
+    if (!mounted) return;
+    final pos = d.inMilliseconds;
+    final prev = _lastPosMs;
+    _lastPosMs = pos;
+    if (!_ready || !current.isEpisode) return;
+
+    final delta = pos - prev;
+    if (delta >= 0 && delta < 2000) {
+      _naturalTicks++;
+    } else if (_naturalTicks > 20 &&
+        prev < _introWindowMs &&
+        delta >= 15000 &&
+        delta <= 200000 &&
+        current.seriesId != null) {
+      // User manually jumped over the opening: learn it for this show.
+      _learnIntro(pos);
+      _naturalTicks = 0;
+    } else {
+      _naturalTicks = 0;
+    }
+
+    final dur = player.state.duration.inMilliseconds;
+    final intro = _introEndMs;
+    final skip = pos > 3000 &&
+        (intro != null ? pos < intro - 1500 : pos < 5 * 60 * 1000);
+    final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 45000 && dur - pos > 0;
+    if (skip != _showSkip || next != _showNext) {
+      setState(() {
+        _showSkip = skip;
+        _showNext = next;
+      });
+    }
+  }
+
+  void _learnIntro(int endMs) {
+    final sid = current.seriesId;
+    if (sid == null) return;
+    _introEndMs = endMs;
+    app.db.setKv('intro:$sid', '$endMs');
+  }
+
+  Future<void> _skipIntro() async {
+    final pos = player.state.position.inMilliseconds;
+    final target = _introEndMs ?? (pos + 85000);
+    if (_introEndMs == null) _learnIntro(target);
+    _naturalTicks = 0;
+    await player.seek(Duration(milliseconds: target));
+  }
+
+  // --------------------------------------------------------------- progress
+
+  /// Persists the current position synchronously (SQLite), so closing the
+  /// player or the app at any moment keeps your place.
+  void _save({bool forceWatched = false}) {
+    final r = current;
+    if (r.isLive || !_ready) return;
+    final pos = player.state.position.inMilliseconds;
+    final dur = player.state.duration.inMilliseconds;
+    if (dur <= 0 || (pos < 5000 && !forceWatched)) return;
+
+    final watched = forceWatched || pos / dur >= ProgressRepo.watchedThreshold;
+    final key = r.isEpisode ? episodeKey(r.id) : movieKey(r.id);
+    app.progress.save(ProgressEntry(
+      key: key,
+      kind: r.isEpisode ? 'episode' : 'movie',
+      itemId: r.id,
+      seriesId: r.seriesId,
+      season: r.season,
+      episode: r.episode,
+      title: r.title,
+      subtitle: r.subtitle,
+      image: r.image,
+      ext: r.ext,
+      positionMs: watched ? dur : pos,
+      durationMs: dur,
+      watched: watched,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+
+    if (watched && !_markedWatched) {
+      _markedWatched = true;
+      _queueNext();
+    }
+    app.bumpProgress();
+  }
+
+  void _queueNext() {
+    final next = current.queue.isEmpty ? null : current.queue.first;
+    if (next == null) return;
+    app.progress.queue(ProgressEntry(
+      key: episodeKey(next.id),
+      kind: 'episode',
+      itemId: next.id,
+      seriesId: next.seriesId,
+      season: next.season,
+      episode: next.episode,
+      title: next.title,
+      subtitle: next.subtitle,
+      image: next.image,
+      ext: next.ext,
+      queued: true,
+      updatedAt: DateTime.now().millisecondsSinceEpoch + 1,
+    ));
+  }
+
+  void _onCompleted() {
+    if (_ended || current.isLive) return;
+    _ended = true;
+    _save(forceWatched: true);
+    _scrobble('stop', progress: 100);
+    if (current.queue.isNotEmpty) {
+      _playNext();
+    } else if (mounted) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _playNext() {
+    if (current.queue.isEmpty) return;
+    if (!_ended) {
+      _save();
+      _scrobble('stop');
+    }
+    final next = current.queue.first;
+    final saved = app.progress.get(episodeKey(next.id));
+    final start = (saved != null && !saved.watched && !saved.queued) ? saved.positionMs : 0;
+    setState(() {
+      current = next.copyWith(startMs: start, queue: current.queue.sublist(1));
+    });
+    _open(current);
+  }
+
+  @override
+  void dispose() {
+    _closing = true;
+    _saveTimer?.cancel();
+    _save();
+    _scrobble('stop');
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _lifecycle.dispose();
+    player.dispose();
+    super.dispose();
+  }
+
+  // --------------------------------------------------------------------- UI
+
+  List<Widget> _topBar(BuildContext context, {required bool fullscreen}) {
+    final s = S.of(context);
+    return [
+      if (!fullscreen)
+        IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(current.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+            if (current.subtitle != null)
+              Text(current.subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+          ],
+        ),
+      ),
+      if (current.queue.isNotEmpty)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            ),
+            onPressed: _playNext,
+            icon: const Icon(Icons.skip_next_rounded),
+            label: Text(s.nextEpisode),
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desktopNormal = MaterialDesktopVideoControlsThemeData(
+      seekBarThumbColor: kAccent,
+      seekBarPositionColor: kAccent,
+      topButtonBar: _topBar(context, fullscreen: false),
+    );
+    final desktopFull = MaterialDesktopVideoControlsThemeData(
+      seekBarThumbColor: kAccent,
+      seekBarPositionColor: kAccent,
+      topButtonBar: _topBar(context, fullscreen: true),
+    );
+    final mobileNormal = MaterialVideoControlsThemeData(
+      seekBarThumbColor: kAccent,
+      seekBarPositionColor: kAccent,
+      topButtonBar: _topBar(context, fullscreen: false),
+    );
+    final mobileFull = MaterialVideoControlsThemeData(
+      seekBarThumbColor: kAccent,
+      seekBarPositionColor: kAccent,
+      topButtonBar: _topBar(context, fullscreen: true),
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: MaterialVideoControlsTheme(
+        normal: mobileNormal,
+        fullscreen: mobileFull,
+        child: MaterialDesktopVideoControlsTheme(
+          normal: desktopNormal,
+          fullscreen: desktopFull,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Directionality(
+                // Seek bars / transport controls stay LTR even in Arabic UI.
+                textDirection: TextDirection.ltr,
+                child: Video(
+                  controller: controller,
+                  fill: Colors.black,
+                ),
+              ),
+              PositionedDirectional(
+                end: 36,
+                bottom: 96,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: _showNext
+                      ? _OverlayButton(
+                          key: const ValueKey('next'),
+                          icon: Icons.skip_next_rounded,
+                          label: S.of(context).nextEpisode,
+                          primary: true,
+                          onTap: _playNext,
+                        )
+                      : _showSkip
+                          ? _OverlayButton(
+                              key: const ValueKey('skip'),
+                              icon: Icons.fast_forward_rounded,
+                              label: S.of(context).ar ? 'تخطي المقدمة' : 'Skip intro',
+                              onTap: _skipIntro,
+                            )
+                          : const SizedBox.shrink(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _OverlayButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool primary;
+
+  const _OverlayButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: primary ? Colors.white : const Color(0xCC1C1F2A),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: primary ? Colors.white : const Color(0x80FFFFFF)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: primary ? Colors.black : Colors.white),
+              const SizedBox(width: 10),
+              Text(label,
+                  style: TextStyle(
+                    color: primary ? Colors.black : Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  )),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

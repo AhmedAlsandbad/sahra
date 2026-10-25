@@ -1,0 +1,62 @@
+name: Build Sahra
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform folders
+        shell: bash
+        run: |
+          flutter create --platforms=windows --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - name: Analyze (report only)
+        shell: bash
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
+      - run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath Sahra-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-Windows
+          path: Sahra-Windows.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform folders
+        run: |
+          flutter create --platforms=macos,ios --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - name: Analyze (report only)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
+      - run: flutter build macos --release
+      - name: Package
+        run: |
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP" Sahra-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-macOS
+          path: Sahra-macOS.zip

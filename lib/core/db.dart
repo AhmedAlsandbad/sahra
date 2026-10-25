@@ -1,0 +1,111 @@
+import 'package:sqlite3/sqlite3.dart';
+
+/// Thin wrapper over a synchronous SQLite connection.
+/// Synchronous writes are deliberate: watch progress is persisted
+/// instantly, even while the player is being torn down.
+class Db {
+  final Database raw;
+  final String path;
+
+  Db._(this.raw, this.path);
+
+  static Db open(String path) {
+    final d = sqlite3.open(path);
+    configure(d);
+    createSchema(d);
+    return Db._(d, path);
+  }
+
+  static void configure(Database d) {
+    d.execute('PRAGMA journal_mode=WAL');
+    d.execute('PRAGMA synchronous=NORMAL');
+    d.execute('PRAGMA busy_timeout=10000');
+    d.execute('PRAGMA temp_store=MEMORY');
+  }
+
+  static const _schema = <String>[
+    '''CREATE TABLE IF NOT EXISTS kv(
+         k TEXT PRIMARY KEY,
+         v TEXT)''',
+    '''CREATE TABLE IF NOT EXISTS categories(
+         kind TEXT NOT NULL,
+         id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         sort INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY(kind, id))''',
+    '''CREATE TABLE IF NOT EXISTS items(
+         kind TEXT NOT NULL,
+         id INTEGER NOT NULL,
+         name TEXT NOT NULL,
+         icon TEXT,
+         category_id TEXT,
+         rating REAL NOT NULL DEFAULT 0,
+         added INTEGER NOT NULL DEFAULT 0,
+         ext TEXT,
+         year TEXT,
+         backdrop TEXT,
+         tmdb TEXT,
+         plot TEXT,
+         genre TEXT,
+         num INTEGER,
+         epg TEXT,
+         PRIMARY KEY(kind, id))''',
+    'CREATE INDEX IF NOT EXISTS items_cat ON items(kind, category_id)',
+    'CREATE INDEX IF NOT EXISTS items_added ON items(kind, added DESC)',
+    '''CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+         norm,
+         kind UNINDEXED,
+         ref UNINDEXED,
+         tokenize = 'unicode61 remove_diacritics 2')''',
+    '''CREATE TABLE IF NOT EXISTS details(
+         key TEXT PRIMARY KEY,
+         json TEXT NOT NULL,
+         fetched_at INTEGER NOT NULL)''',
+    '''CREATE TABLE IF NOT EXISTS progress(
+         key TEXT PRIMARY KEY,
+         kind TEXT NOT NULL,
+         item_id INTEGER NOT NULL,
+         series_id INTEGER,
+         season INTEGER,
+         episode INTEGER,
+         title TEXT NOT NULL,
+         subtitle TEXT,
+         image TEXT,
+         ext TEXT,
+         position_ms INTEGER NOT NULL DEFAULT 0,
+         duration_ms INTEGER NOT NULL DEFAULT 0,
+         watched INTEGER NOT NULL DEFAULT 0,
+         queued INTEGER NOT NULL DEFAULT 0,
+         updated_at INTEGER NOT NULL)''',
+    'CREATE INDEX IF NOT EXISTS progress_recent ON progress(updated_at DESC)',
+    'CREATE INDEX IF NOT EXISTS progress_series ON progress(series_id)',
+    '''CREATE TABLE IF NOT EXISTS favorites(
+         kind TEXT NOT NULL,
+         id INTEGER NOT NULL,
+         added_at INTEGER NOT NULL,
+         PRIMARY KEY(kind, id))''',
+  ];
+
+  static void createSchema(Database d) {
+    for (final stmt in _schema) {
+      d.execute(stmt);
+    }
+  }
+
+  String? getKv(String k) {
+    final r = raw.select('SELECT v FROM kv WHERE k = ?', [k]);
+    return r.isEmpty ? null : r.first['v'] as String?;
+  }
+
+  void setKv(String k, String? v) {
+    if (v == null) {
+      raw.execute('DELETE FROM kv WHERE k = ?', [k]);
+    } else {
+      raw.execute(
+        'INSERT INTO kv(k, v) VALUES(?, ?) '
+        'ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+        [k, v],
+      );
+    }
+  }
+}

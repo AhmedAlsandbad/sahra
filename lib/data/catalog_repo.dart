@@ -1,0 +1,158 @@
+import 'dart:convert';
+
+import '../core/db.dart';
+import '../core/normalize.dart';
+import 'models.dart';
+
+enum SortMode { recent, name, rating }
+
+class CatalogRepo {
+  final Db db;
+  CatalogRepo(this.db);
+
+  bool get isEmpty =>
+      db.raw.select('SELECT 1 FROM items LIMIT 1').isEmpty;
+
+  bool get isStale {
+    final at = int.tryParse(db.getKv('synced_at') ?? '');
+    if (at == null) return true;
+    return DateTime.now().millisecondsSinceEpoch - at > const Duration(hours: 12).inMilliseconds;
+  }
+
+  DateTime? get syncedAt {
+    final at = int.tryParse(db.getKv('synced_at') ?? '');
+    return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
+  }
+
+  List<Category> categories(MediaKind kind) => db.raw
+      .select(
+        'SELECT c.id, c.name FROM categories c '
+        'WHERE c.kind = ? AND EXISTS (SELECT 1 FROM items i WHERE i.kind = c.kind AND i.category_id = c.id) '
+        'ORDER BY c.sort',
+        [kind.key],
+      )
+      .map((r) => Category(r['id'] as String, r['name'] as String))
+      .toList();
+
+  String _order(SortMode s, MediaKind kind) => switch (s) {
+        SortMode.recent => kind == MediaKind.live ? 'num, name' : 'added DESC',
+        SortMode.name => 'name COLLATE NOCASE',
+        SortMode.rating => 'rating DESC, added DESC',
+      };
+
+  List<MediaItem> items(MediaKind kind,
+      {String? categoryId, SortMode sort = SortMode.recent, int? limit}) {
+    final where = StringBuffer('kind = ?');
+    final args = <Object?>[kind.key];
+    if (categoryId != null) {
+      where.write(' AND category_id = ?');
+      args.add(categoryId);
+    }
+    final lim = limit != null ? ' LIMIT $limit' : '';
+    return db.raw
+        .select('SELECT * FROM items WHERE $where ORDER BY ${_order(sort, kind)}$lim', args)
+        .map(MediaItem.fromRow)
+        .toList();
+  }
+
+  List<MediaItem> recent(MediaKind kind, {int limit = 30}) =>
+      items(kind, sort: SortMode.recent, limit: limit);
+
+  MediaItem? featured() {
+    final r = db.raw.select(
+        "SELECT * FROM items WHERE kind = 'series' AND backdrop IS NOT NULL "
+        'ORDER BY added DESC LIMIT 1');
+    if (r.isNotEmpty) return MediaItem.fromRow(r.first);
+    final m = recent(MediaKind.movie, limit: 1);
+    return m.isEmpty ? null : m.first;
+  }
+
+  MediaItem? item(MediaKind kind, int id) {
+    final r = db.raw.select('SELECT * FROM items WHERE kind = ? AND id = ?', [kind.key, id]);
+    return r.isEmpty ? null : MediaItem.fromRow(r.first);
+  }
+
+  /// Global full-text search across live, movies and series.
+  List<MediaItem> search(String query, {int limit = 300}) {
+    final match = ftsQuery(query);
+    if (match == null) return const [];
+    try {
+      return db.raw
+          .select(
+            'SELECT items.* FROM search '
+            'JOIN items ON items.kind = search.kind AND items.id = search.ref '
+            'WHERE search MATCH ? ORDER BY search.rank LIMIT ?',
+            [match, limit],
+          )
+          .map(MediaItem.fromRow)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ---------- favorites ----------
+
+  bool isFavorite(MediaKind kind, int id) => db.raw
+      .select('SELECT 1 FROM favorites WHERE kind = ? AND id = ?', [kind.key, id])
+      .isNotEmpty;
+
+  bool toggleFavorite(MediaKind kind, int id) {
+    if (isFavorite(kind, id)) {
+      db.raw.execute('DELETE FROM favorites WHERE kind = ? AND id = ?', [kind.key, id]);
+      return false;
+    }
+    db.raw.execute('INSERT INTO favorites(kind, id, added_at) VALUES(?, ?, ?)',
+        [kind.key, id, DateTime.now().millisecondsSinceEpoch]);
+    return true;
+  }
+
+  List<MediaItem> favorites() => db.raw
+      .select('SELECT items.* FROM favorites '
+          'JOIN items ON items.kind = favorites.kind AND items.id = favorites.id '
+          'ORDER BY favorites.added_at DESC')
+      .map(MediaItem.fromRow)
+      .toList();
+
+  // ---------- details cache ----------
+
+  Map<String, dynamic>? cachedDetails(String key) {
+    final r = db.raw.select('SELECT json FROM details WHERE key = ?', [key]);
+    if (r.isEmpty) return null;
+    return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+  }
+
+  /// Returns fresh-enough cached details, otherwise fetches and stores them.
+  /// Falls back to stale cache when offline.
+  Future<Map<String, dynamic>> details(
+    String key,
+    Future<Map<String, dynamic>> Function() fetch, {
+    Duration maxAge = const Duration(hours: 24),
+  }) async {
+    final r = db.raw.select('SELECT json, fetched_at FROM details WHERE key = ?', [key]);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (r.isNotEmpty && now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds) {
+      return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+    }
+    try {
+      final fresh = await fetch();
+      db.raw.execute(
+        'INSERT INTO details(key, json, fetched_at) VALUES(?, ?, ?) '
+        'ON CONFLICT(key) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at',
+        [key, jsonEncode(fresh), now],
+      );
+      return fresh;
+    } catch (e) {
+      if (r.isNotEmpty) {
+        return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+      }
+      rethrow;
+    }
+  }
+
+  void clearAll() {
+    for (final t in ['categories', 'items', 'search', 'details', 'favorites', 'progress']) {
+      db.raw.execute('DELETE FROM $t');
+    }
+  }
+}

@@ -1,0 +1,165 @@
+import 'dart:isolate';
+
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/db.dart';
+import '../core/normalize.dart';
+import 'models.dart';
+import 'xtream_api.dart';
+
+/// Runs the full catalog download + indexing on a background isolate,
+/// so the UI never blocks even with 50k+ titles.
+Future<int> runCatalogSync(String dbPath, Account account) =>
+    Isolate.run(() => CatalogSync(dbPath, account).run());
+
+class CatalogSync {
+  final String dbPath;
+  final Account account;
+
+  CatalogSync(this.dbPath, this.account);
+
+  /// Returns the number of indexed items.
+  Future<int> run() async {
+    final api = XtreamApi(account);
+    final results = await Future.wait([
+      api.list('get_live_categories'),
+      api.list('get_vod_categories'),
+      api.list('get_series_categories'),
+      api.list('get_live_streams'),
+      api.list('get_vod_streams'),
+      api.list('get_series'),
+    ]);
+
+    final d = sqlite3.open(dbPath);
+    Db.configure(d);
+    Db.createSchema(d);
+    var count = 0;
+    try {
+      d.execute('BEGIN IMMEDIATE');
+      d.execute('DELETE FROM categories');
+      d.execute('DELETE FROM items');
+      d.execute('DELETE FROM search');
+
+      final cat = d.prepare(
+          'INSERT OR REPLACE INTO categories(kind, id, name, sort) VALUES(?, ?, ?, ?)');
+      final item = d.prepare('INSERT OR REPLACE INTO items('
+          'kind, id, name, icon, category_id, rating, added, ext, year, backdrop, tmdb, plot, genre, num, epg) '
+          'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      final idx = d.prepare('INSERT INTO search(norm, kind, ref) VALUES(?, ?, ?)');
+
+      void cats(String kind, List<dynamic> list) {
+        var i = 0;
+        for (final c in list) {
+          if (c is! Map) continue;
+          final id = toStr(c['category_id']);
+          final name = toStr(c['category_name']);
+          if (id == null || name == null) continue;
+          cat.execute([kind, id, name, i++]);
+        }
+      }
+
+      String? catOf(Map m) {
+        final c = toStr(m['category_id']);
+        if (c != null) return c;
+        final ids = m['category_ids'];
+        if (ids is List && ids.isNotEmpty) return toStr(ids.first);
+        return null;
+      }
+
+      void add(String kind, int id, String name, List<Object?> rest) {
+        item.execute([kind, id, name, ...rest]);
+        idx.execute([normalizeForSearch(name), kind, id]);
+        count++;
+      }
+
+      cats('live', results[0]);
+      cats('movie', results[1]);
+      cats('series', results[2]);
+
+      for (final s in results[3]) {
+        if (s is! Map) continue;
+        final id = toInt(s['stream_id']);
+        final name = toStr(s['name']);
+        if (id == null || name == null) continue;
+        add('live', id, name, [
+          toStr(s['stream_icon']),
+          catOf(s),
+          0.0,
+          toInt(s['added']) ?? 0,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          toInt(s['num']),
+          toStr(s['epg_channel_id']),
+        ]);
+      }
+
+      for (final s in results[4]) {
+        if (s is! Map) continue;
+        final id = toInt(s['stream_id']);
+        final name = toStr(s['name']);
+        if (id == null || name == null) continue;
+        var rating = toDouble(s['rating']);
+        if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
+        add('movie', id, name, [
+          toStr(s['stream_icon']),
+          catOf(s),
+          rating,
+          toInt(s['added']) ?? 0,
+          toStr(s['container_extension']),
+          extractYear(toStr(s['year'])) ?? extractYear(toStr(s['releaseDate'])) ?? extractYear(name),
+          null,
+          toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
+          null,
+          null,
+          toInt(s['num']),
+          null,
+        ]);
+      }
+
+      for (final s in results[5]) {
+        if (s is! Map) continue;
+        final id = toInt(s['series_id']);
+        final name = toStr(s['name']);
+        if (id == null || name == null) continue;
+        var rating = toDouble(s['rating']);
+        if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
+        add('series', id, name, [
+          toStr(s['cover']),
+          catOf(s),
+          rating,
+          toInt(s['last_modified']) ?? 0,
+          null,
+          extractYear(toStr(s['year'])) ??
+              extractYear(toStr(s['releaseDate'])) ??
+              extractYear(toStr(s['release_date'])) ??
+              extractYear(name),
+          firstStr(s['backdrop_path']),
+          toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
+          toStr(s['plot']),
+          toStr(s['genre']),
+          toInt(s['num']),
+          null,
+        ]);
+      }
+
+      cat.dispose();
+      item.dispose();
+      idx.dispose();
+
+      d.execute('INSERT INTO search(search) VALUES(\'optimize\')');
+      d.execute('COMMIT');
+    } catch (e) {
+      try {
+        d.execute('ROLLBACK');
+      } catch (_) {}
+      rethrow;
+    } finally {
+      d.dispose();
+    }
+    return count;
+  }
+}

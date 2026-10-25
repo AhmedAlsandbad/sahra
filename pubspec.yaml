@@ -1,0 +1,35 @@
+name: sahra
+description: Sahra - a fast, personal Xtream IPTV player for macOS, Windows and iOS.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Playback (libmpv) - plays TS / MKV / HLS / AC3 on every platform
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  media_kit_libs_video: ^1.0.5
+
+  # Local catalog + full-text search
+  sqlite3: ^2.4.6
+  sqlite3_flutter_libs: ^0.5.24
+
+  http: ^1.2.2
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  crypto: ^3.0.5
+  url_launcher: ^6.3.0
+  google_fonts: ^6.2.1
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

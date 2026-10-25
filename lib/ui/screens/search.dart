@@ -1,0 +1,129 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/strings.dart';
+import '../../core/theme.dart';
+import '../../data/models.dart';
+import '../../state/app_state.dart';
+import '../launcher.dart';
+import '../widgets/cards.dart';
+
+/// Global instant search across movies, series and live channels.
+class SearchScreen extends StatefulWidget {
+  const SearchScreen({super.key});
+
+  @override
+  State<SearchScreen> createState() => SearchScreenState();
+}
+
+class SearchScreenState extends State<SearchScreen> {
+  final _ctrl = TextEditingController();
+  final _focus = FocusNode();
+  Timer? _debounce;
+  List<MediaItem> _results = const [];
+
+  void focus() {
+    _focus.requestFocus();
+    _ctrl.selection = TextSelection(baseOffset: 0, extentOffset: _ctrl.text.length);
+  }
+
+  void _onChanged(String q) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      setState(() => _results = AppState.instance.catalog.search(q));
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _ctrl.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final movies = _results.where((r) => r.kind == MediaKind.movie).toList();
+    final series = _results.where((r) => r.kind == MediaKind.series).toList();
+    final live = _results.where((r) => r.kind == MediaKind.live).toList();
+
+    List<Widget> section(String title, List<MediaItem> items, {bool channel = false}) {
+      if (items.isEmpty) return const [];
+      return [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(32, 28, 32, 12),
+          sliver: SliverToBoxAdapter(
+            child: Text('$title  (${items.length})',
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: channel ? 210 : 165,
+              mainAxisSpacing: channel ? 16 : 20,
+              crossAxisSpacing: 16,
+              childAspectRatio: channel ? 1.25 : 0.56,
+            ),
+            itemCount: items.length,
+            itemBuilder: (c, i) => channel
+                ? ChannelCard(item: items[i], onTap: () => openItem(c, items[i]))
+                : PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
+          ),
+        ),
+      ];
+    }
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(32, 32, 32, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  autofocus: false,
+                  onChanged: _onChanged,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  decoration: InputDecoration(
+                    hintText: s.searchHint,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 26),
+                    suffixIcon: _ctrl.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () {
+                              _ctrl.clear();
+                              _onChanged('');
+                            },
+                          ),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(s.searchShortcut, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              ],
+            ),
+          ),
+        ),
+        if (_ctrl.text.trim().isNotEmpty && _results.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: Text(s.noResults, style: const TextStyle(color: kMuted))),
+          ),
+        ...section(s.series, series),
+        ...section(s.movies, movies),
+        ...section(s.live, live, channel: true),
+        const SliverToBoxAdapter(child: SizedBox(height: 48)),
+      ],
+    );
+  }
+}
