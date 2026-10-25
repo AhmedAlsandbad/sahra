@@ -401,6 +401,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         windowManager.setFullScreen(false);
       } catch (_) {}
     }
+    if (_pip) _exitPip();
     _saveTimer?.cancel();
     _toastTimer?.cancel();
     _epgTimer?.cancel();
@@ -464,6 +465,95 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Real window fullscreen (the player stays on the same screen, so overlays
   /// like Skip intro / Next episode keep working).
+  // ------------------------------------------------------------------- PiP
+
+  bool _pip = false;
+  bool _pipHover = false;
+  Rect? _savedBounds;
+
+  /// Desktop picture-in-picture: shrink the window into a small always-on-top
+  /// player in the corner, so you can keep watching while using other apps.
+  Future<void> _togglePip() async {
+    if (!_desktop) return;
+    try {
+      if (!_pip) {
+        if (_fullscreen) await _toggleFullscreen(false);
+        _savedBounds = await windowManager.getBounds();
+        await windowManager.setMinimumSize(const Size(320, 180));
+        await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
+        await windowManager.setAlwaysOnTop(true);
+        await windowManager.setSize(const Size(512, 288));
+        await windowManager.setAlignment(Alignment.bottomRight);
+        _pip = true;
+        _panel = false;
+      } else {
+        await _exitPip();
+      }
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _exitPip() async {
+    _pip = false;
+    try {
+      await windowManager.setAlwaysOnTop(false);
+      await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+      await windowManager.setMinimumSize(const Size(900, 600));
+      final b = _savedBounds;
+      if (b != null) await windowManager.setBounds(b);
+    } catch (_) {}
+  }
+
+  Widget _pipOverlay() {
+    Widget btn(IconData i, VoidCallback f, {double size = 22}) => IconButton(
+          onPressed: f,
+          iconSize: size,
+          style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
+          icon: Icon(i, color: Colors.white),
+        );
+    return MouseRegion(
+      onEnter: (_) => setState(() => _pipHover = true),
+      onExit: (_) => setState(() => _pipHover = false),
+      child: AnimatedOpacity(
+        opacity: _pipHover ? 1 : 0,
+        duration: const Duration(milliseconds: 160),
+        child: Stack(children: [
+          // Drag the mini window anywhere.
+          const Positioned.fill(child: DragToMoveArea(child: SizedBox.expand())),
+          Positioned(
+            top: 6,
+            right: 6,
+            child: Row(children: [
+              btn(Icons.open_in_full_rounded, _togglePip, size: 18),
+              const SizedBox(width: 4),
+              btn(Icons.close_rounded, () async {
+                await _exitPip();
+                if (mounted) Navigator.of(context).maybePop();
+              }, size: 18),
+            ]),
+          ),
+          Center(
+            child: StreamBuilder<bool>(
+              stream: player.stream.playing,
+              initialData: player.state.playing,
+              builder: (_, snap) => btn(
+                (snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                () => player.playOrPause(),
+                size: 34,
+              ),
+            ),
+          ),
+          if (current.isEpisode && current.queue.isNotEmpty)
+            Positioned(bottom: 8, right: 8, child: btn(Icons.skip_next_rounded, _playNext)),
+          if (current.isLive && current.channels.length > 1) ...[
+            Positioned(bottom: 8, left: 8, child: btn(Icons.keyboard_arrow_up_rounded, () => _zap(-1))),
+            Positioned(bottom: 8, left: 56, child: btn(Icons.keyboard_arrow_down_rounded, () => _zap(1))),
+          ],
+        ]),
+      ),
+    );
+  }
+
   Future<void> _toggleFullscreen([bool? value]) async {
     if (!_desktop) return;
     final next = value ?? !_fullscreen;
@@ -504,6 +594,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.keyB, shift: true): () => _setBrightness(_brightness - 5),
         const SingleActivator(LogicalKeyboardKey.keyM): () => _setVolume(_volume > 0 ? 0 : 100),
         const SingleActivator(LogicalKeyboardKey.keyN): () => _playNext(),
+        const SingleActivator(LogicalKeyboardKey.keyP): () => _togglePip(),
         const SingleActivator(LogicalKeyboardKey.pageUp): () => _zap(-1),
         const SingleActivator(LogicalKeyboardKey.pageDown): () => _zap(1),
         const SingleActivator(LogicalKeyboardKey.channelUp): () => _zap(-1),
@@ -606,6 +697,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onPressed: () => _zap(1),
         ),
       ],
+      if (_desktop)
+        IconButton(
+          tooltip: s.ar ? 'شاشة صغيرة (P)' : 'Picture-in-picture (P)',
+          icon: Icon(Icons.picture_in_picture_alt_rounded, color: Colors.white),
+          onPressed: _togglePip,
+        ),
       IconButton(
         tooltip: s.ar ? 'الصوت والصورة' : 'Picture & sound',
         icon: Icon(Icons.tune_rounded, color: _panel ? kAccent : Colors.white),
@@ -691,9 +788,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Video(
                     controller: controller,
                     fill: Colors.black,
+                    controls: _pip ? NoVideoControls : AdaptiveVideoControls,
                   ),
                 ),
               ),
+              if (_pip) _pipOverlay(),
               if (_toast != null)
                 Align(
                   alignment: Alignment(0, -0.55),
@@ -708,7 +807,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
                   ),
                 ),
-              if (_panel)
+              if (_panel && !_pip)
                 PositionedDirectional(
                   top: 76,
                   end: 24,
@@ -742,7 +841,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
-              PositionedDirectional(
+              if (!_pip) PositionedDirectional(
                 end: 36,
                 bottom: 96,
                 child: AnimatedSwitcher(
