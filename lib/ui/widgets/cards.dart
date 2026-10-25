@@ -10,7 +10,7 @@ class Hoverable extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
   final BorderRadius radius;
-  const Hoverable({super.key, required this.child, required this.onTap, required this.radius});
+  Hoverable({super.key, required this.child, required this.onTap, required this.radius});
 
   @override
   State<Hoverable> createState() => _HoverableState();
@@ -29,15 +29,15 @@ class _HoverableState extends State<Hoverable> {
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _hover ? 1.04 : 1,
-          duration: const Duration(milliseconds: 160),
+          duration: Duration(milliseconds: 160),
           curve: Curves.easeOut,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
+            duration: Duration(milliseconds: 160),
             decoration: BoxDecoration(
               borderRadius: widget.radius,
               boxShadow: _hover
                   ? [BoxShadow(color: kAccent.withValues(alpha: 0.25), blurRadius: 18)]
-                  : const [],
+                  : [],
             ),
             child: widget.child,
           ),
@@ -51,7 +51,9 @@ class PosterCard extends StatelessWidget {
   final MediaItem item;
   final VoidCallback onTap;
   final double? progress;
-  const PosterCard({super.key, required this.item, required this.onTap, this.progress});
+  final String? badge;
+  PosterCard(
+      {super.key, required this.item, required this.onTap, this.progress, this.badge});
 
   @override
   Widget build(BuildContext context) {
@@ -68,12 +70,18 @@ class PosterCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: 200, fallbackText: item.name),
+                  NetImage(item.image, decodeWidth: 200, fallbackText: item.title),
                   if (item.rating > 0)
                     PositionedDirectional(
                       top: 8,
                       start: 8,
                       child: _Badge(text: '★ ${item.rating.toStringAsFixed(1)}'),
+                    ),
+                  if (badge != null)
+                    PositionedDirectional(
+                      bottom: 10,
+                      end: 8,
+                      child: _Badge(text: badge!, color: Colors.white),
                     ),
                   if (progress != null && progress! > 0)
                     Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(progress!)),
@@ -82,13 +90,13 @@ class PosterCard extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(item.name,
+        SizedBox(height: 8),
+        Text(item.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
         if (item.year != null)
-          Text(item.year!, style: const TextStyle(color: kMuted, fontSize: 12)),
+          Text(item.year!, style: TextStyle(color: kMuted, fontSize: 12)),
       ],
     );
   }
@@ -97,7 +105,7 @@ class PosterCard extends StatelessWidget {
 class ChannelCard extends StatelessWidget {
   final MediaItem item;
   final VoidCallback onTap;
-  const ChannelCard({super.key, required this.item, required this.onTap});
+  ChannelCard({super.key, required this.item, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -107,19 +115,19 @@ class ChannelCard extends StatelessWidget {
       radius: radius,
       child: Container(
         decoration: BoxDecoration(color: kSurface2, borderRadius: radius),
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.all(12),
         child: Column(
           children: [
             Expanded(
               child: NetImage(item.image,
-                  fit: BoxFit.contain, decodeWidth: 160, fallbackText: item.name),
+                  fit: BoxFit.contain, decodeWidth: 160, fallbackText: item.title),
             ),
-            const SizedBox(height: 8),
-            Text(item.name,
+            SizedBox(height: 8),
+            Text(item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -131,7 +139,7 @@ class ChannelCard extends StatelessWidget {
 class ContinueCard extends StatelessWidget {
   final ProgressEntry entry;
   final VoidCallback onTap;
-  const ContinueCard({super.key, required this.entry, required this.onTap});
+  ContinueCard({super.key, required this.entry, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -157,7 +165,7 @@ class ContinueCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     NetImage(entry.image, decodeWidth: 300, fallbackText: entry.title),
-                    const DecoratedBox(
+                    DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
@@ -167,7 +175,7 @@ class ContinueCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const Center(
+                    Center(
                       child: CircleAvatar(
                         radius: 22,
                         backgroundColor: Color(0x99000000),
@@ -185,15 +193,15 @@ class ContinueCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: 8),
           Text(entry.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           Text(sub,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              style: TextStyle(color: kMuted, fontSize: 12.5)),
         ],
       ),
     );
@@ -202,7 +210,7 @@ class ContinueCard extends StatelessWidget {
 
 class ProgressBar extends StatelessWidget {
   final double value;
-  const ProgressBar(this.value, {super.key});
+  ProgressBar(this.value, {super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -211,11 +219,11 @@ class ProgressBar extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const ColoredBox(color: Color(0x66FFFFFF)),
+          ColoredBox(color: Color(0x66FFFFFF)),
           FractionallySizedBox(
             alignment: AlignmentDirectional.centerStart,
             widthFactor: value.clamp(0.0, 1.0),
-            child: const ColoredBox(color: kAccent),
+            child: ColoredBox(color: kAccent),
           ),
         ],
       ),
@@ -225,18 +233,19 @@ class ProgressBar extends StatelessWidget {
 
 class _Badge extends StatelessWidget {
   final String text;
-  const _Badge({required this.text});
+  final Color? color;
+  const _Badge({required this.text, this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xB3000000),
+        color: Color(0xB3000000),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(text,
-          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: kAccent)),
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color ?? kAccent)),
     );
   }
 }
@@ -249,7 +258,7 @@ class ShelfRow extends StatefulWidget {
   final double itemWidth;
   final IndexedWidgetBuilder builder;
 
-  const ShelfRow({
+  ShelfRow({
     super.key,
     required this.title,
     required this.count,
@@ -279,7 +288,7 @@ class _ShelfRowState extends State<ShelfRow> {
     // In RTL the list's scroll axis is reversed visually.
     final delta = pos.viewportDimension * 0.85 * dir * (rtl ? -1 : 1);
     final target = (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    _ctrl.animateTo(target, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
+    _ctrl.animateTo(target, duration: Duration(milliseconds: 450), curve: Curves.easeOutCubic);
   }
 
   Widget _arrow(IconData icon, int dir, {required bool left}) => Positioned(
@@ -289,11 +298,11 @@ class _ShelfRowState extends State<ShelfRow> {
         bottom: 30,
         child: AnimatedOpacity(
           opacity: _hover ? 1 : 0,
-          duration: const Duration(milliseconds: 180),
+          duration: Duration(milliseconds: 180),
           child: IgnorePointer(
             ignoring: !_hover,
             child: Material(
-              color: const Color(0x99000000),
+              color: Color(0x99000000),
               child: InkWell(
                 onTap: () => _page(dir),
                 child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
@@ -305,18 +314,18 @@ class _ShelfRowState extends State<ShelfRow> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.count == 0) return const SizedBox.shrink();
+    if (widget.count == 0) return SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(top: 26),
+      padding: EdgeInsets.only(top: 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
+            padding: EdgeInsets.symmetric(horizontal: 32),
             child: Text(widget.title,
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           MouseRegion(
             onEnter: (_) => setState(() => _hover = true),
             onExit: (_) => setState(() => _hover = false),
@@ -327,9 +336,9 @@ class _ShelfRowState extends State<ShelfRow> {
                   ListView.separated(
                     controller: _ctrl,
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                    padding: EdgeInsets.symmetric(horizontal: 32, vertical: 6),
                     itemCount: widget.count,
-                    separatorBuilder: (_, __) => const SizedBox(width: 16),
+                    separatorBuilder: (_, __) => SizedBox(width: 16),
                     itemBuilder: (c, i) =>
                         SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
                   ),
@@ -342,6 +351,55 @@ class _ShelfRowState extends State<ShelfRow> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Netflix-style "Top 10" tile: big outlined rank number behind the poster.
+class Top10Card extends StatelessWidget {
+  final int rank;
+  final MediaItem item;
+  final VoidCallback onTap;
+  Top10Card({super.key, required this.rank, required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(10);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        PositionedDirectional(
+          start: 0,
+          bottom: -18,
+          child: Text(
+            '$rank',
+            style: TextStyle(
+              fontSize: 170,
+              height: 1,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -12,
+              foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 4
+                ..color = const Color(0xFF6B7186),
+            ),
+          ),
+        ),
+        PositionedDirectional(
+          end: 0,
+          top: 6,
+          bottom: 6,
+          width: 145,
+          child: Hoverable(
+            onTap: onTap,
+            radius: radius,
+            child: ClipRRect(
+              borderRadius: radius,
+              child: NetImage(item.image, decodeWidth: 160, fallbackText: item.title),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

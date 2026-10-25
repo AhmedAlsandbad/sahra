@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -15,7 +16,7 @@ import '../play_request.dart';
 
 class PlayerScreen extends StatefulWidget {
   final PlayRequest request;
-  const PlayerScreen({super.key, required this.request});
+  PlayerScreen({super.key, required this.request});
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -48,6 +49,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _showSkip = false;
   bool _showNext = false;
 
+  // Picture / sound controls
+  bool _panel = false;
+  late double _brightness = double.tryParse(app.db.getKv('player_brightness') ?? '') ?? 0;
+  late double _volume = double.tryParse(app.db.getKv('player_volume') ?? '') ?? 100;
+  String? _toast;
+  Timer? _toastTimer;
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +63,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
+    _subs.add(player.stream.tracks.listen((_) {
+      if (mounted && _panel) setState(() {});
+    }));
+    _subs.add(player.stream.volume.listen((v) {
+      _volume = v;
+      if (mounted && _panel) setState(() {});
+    }));
     _subs.add(player.stream.completed.listen((done) {
       if (done) _onCompleted();
     }));
@@ -70,7 +85,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
-    _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _save());
+    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save());
 
     _lifecycle = AppLifecycleListener(
       onInactive: _save,
@@ -111,7 +126,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'hwdec': 'auto-safe',
     };
     try {
+      await player.setVolume(_volume);
+    } catch (_) {}
+    try {
       final dynamic native = player.platform;
+      await native.setProperty('brightness', '${_brightness.round()}');
       for (final e in props.entries) {
         try {
           await native.setProperty(e.key, e.value);
@@ -124,7 +143,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _reconnectLive() {
     if (_closing || _reconnecting) return;
     final now = DateTime.now();
-    if (now.difference(_lastReconnect) > const Duration(minutes: 2)) _reconnects = 0;
+    if (now.difference(_lastReconnect) > Duration(minutes: 2)) _reconnects = 0;
     if (_reconnects >= 6) return;
     _reconnects++;
     _lastReconnect = now;
@@ -164,7 +183,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (player.state.duration == Duration.zero) {
         await player.stream.duration
             .firstWhere((d) => d > Duration.zero)
-            .timeout(const Duration(seconds: 25), onTimeout: () => Duration.zero);
+            .timeout(Duration(seconds: 25), onTimeout: () => Duration.zero);
       }
       if (session != _session || _closing) return;
       await player.seek(Duration(milliseconds: r.startMs));
@@ -367,6 +386,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _closing = true;
     _saveTimer?.cancel();
+    _toastTimer?.cancel();
     _save();
     _scrobble('stop');
     for (final s in _subs) {
@@ -377,6 +397,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.dispose();
   }
 
+  // ------------------------------------------------------ picture & sound
+
+  void _flash(String text) {
+    _toastTimer?.cancel();
+    setState(() => _toast = text);
+    _toastTimer = Timer(Duration(milliseconds: 1300), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  Future<void> _setBrightness(double v, {bool flash = true}) async {
+    _brightness = v.clamp(-60, 60).toDouble();
+    app.db.setKv('player_brightness', '${_brightness.round()}');
+    try {
+      final dynamic native = player.platform;
+      await native.setProperty('brightness', '${_brightness.round()}');
+    } catch (_) {}
+    if (!mounted) return;
+    if (flash) {
+      _flash('☀  ${_brightness >= 0 ? '+' : ''}${_brightness.round()}');
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _setVolume(double v, {bool flash = true}) async {
+    _volume = v.clamp(0, 100).toDouble();
+    app.db.setKv('player_volume', '${_volume.round()}');
+    await player.setVolume(_volume);
+    if (!mounted) return;
+    if (flash) {
+      _flash('${_volume == 0 ? '🔇' : '🔊'}  ${_volume.round()}%');
+    } else {
+      setState(() {});
+    }
+  }
+
   // --------------------------------------------------------------------- UI
 
   List<Widget> _topBar(BuildContext context, {required bool fullscreen}) {
@@ -385,10 +442,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!fullscreen)
         IconButton(
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+          icon: Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-      const SizedBox(width: 8),
+      SizedBox(width: 8),
       Expanded(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -397,25 +454,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Text(current.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                     color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
             if (current.subtitle != null)
               Text(current.subtitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+                  style: TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
           ],
         ),
       ),
+      IconButton(
+        tooltip: s.ar ? 'الصوت والصورة' : 'Picture & sound',
+        icon: Icon(Icons.tune_rounded, color: _panel ? kAccent : Colors.white),
+        onPressed: () => setState(() => _panel = !_panel),
+      ),
       if (current.queue.isNotEmpty)
         Padding(
-          padding: const EdgeInsetsDirectional.only(end: 8),
+          padding: EdgeInsetsDirectional.only(end: 8),
           child: FilledButton.icon(
             style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             ),
             onPressed: _playNext,
-            icon: const Icon(Icons.skip_next_rounded),
+            icon: Icon(Icons.skip_next_rounded),
             label: Text(s.nextEpisode),
           ),
         ),
@@ -435,17 +497,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
       topButtonBar: _topBar(context, fullscreen: true),
     );
     final mobileNormal = MaterialVideoControlsThemeData(
+      volumeGesture: true,
+      brightnessGesture: true,
       seekBarThumbColor: kAccent,
       seekBarPositionColor: kAccent,
       topButtonBar: _topBar(context, fullscreen: false),
     );
     final mobileFull = MaterialVideoControlsThemeData(
+      volumeGesture: true,
+      brightnessGesture: true,
       seekBarThumbColor: kAccent,
       seekBarPositionColor: kAccent,
       topButtonBar: _topBar(context, fullscreen: true),
     );
 
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(LogicalKeyboardKey.keyB): () => _setBrightness(_brightness + 5),
+        SingleActivator(LogicalKeyboardKey.keyB, shift: true): () =>
+            _setBrightness(_brightness - 5),
+        SingleActivator(LogicalKeyboardKey.keyM): () =>
+            _setVolume(_volume > 0 ? 0 : 100),
+        SingleActivator(LogicalKeyboardKey.equal): () => _setVolume(_volume + 5),
+        SingleActivator(LogicalKeyboardKey.minus): () => _setVolume(_volume - 5),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       backgroundColor: Colors.black,
       body: MaterialVideoControlsTheme(
         normal: mobileNormal,
@@ -464,8 +542,36 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   fill: Colors.black,
                 ),
               ),
+              if (_toast != null)
+                Align(
+                  alignment: Alignment(0, -0.55),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Color(0xCC13151D),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(_toast!,
+                        style: TextStyle(
+                            color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              if (_panel)
+                PositionedDirectional(
+                  top: 76,
+                  end: 24,
+                  bottom: 110,
+                  child: _ControlsPanel(
+                    player: player,
+                    volume: _volume,
+                    brightness: _brightness,
+                    onVolume: (v) => _setVolume(v, flash: false),
+                    onBrightness: (v) => _setBrightness(v, flash: false),
+                    onClose: () => setState(() => _panel = false),
+                  ),
+                ),
               if (_reconnecting)
-                const Center(
+                Center(
                   child: Card(
                     color: Color(0xCC13151D),
                     child: Padding(
@@ -488,10 +594,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 end: 36,
                 bottom: 96,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
+                  duration: Duration(milliseconds: 220),
                   child: _showNext
                       ? _OverlayButton(
-                          key: const ValueKey('next'),
+                          key: ValueKey('next'),
                           icon: Icons.skip_next_rounded,
                           label: S.of(context).nextEpisode,
                           primary: true,
@@ -499,22 +605,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         )
                       : _showSkip
                           ? _OverlayButton(
-                              key: const ValueKey('skip'),
+                              key: ValueKey('skip'),
                               icon: Icons.fast_forward_rounded,
                               label: S.of(context).ar ? 'تخطي المقدمة' : 'Skip intro',
                               onTap: _skipIntro,
                             )
-                          : const SizedBox.shrink(),
+                          : SizedBox.shrink(),
                 ),
               ),
             ],
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 }
-
 
 class _OverlayButton extends StatelessWidget {
   final IconData icon;
@@ -533,22 +640,22 @@ class _OverlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: primary ? Colors.white : const Color(0xCC1C1F2A),
+      color: primary ? Colors.white : Color(0xCC1C1F2A),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+          padding: EdgeInsets.symmetric(horizontal: 22, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: primary ? Colors.white : const Color(0x80FFFFFF)),
+            border: Border.all(color: primary ? Colors.white : Color(0x80FFFFFF)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, color: primary ? Colors.black : Colors.white),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Text(label,
                   style: TextStyle(
                     color: primary ? Colors.black : Colors.white,
@@ -557,6 +664,141 @@ class _OverlayButton extends StatelessWidget {
                   )),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Side panel: volume, brightness, audio language and subtitles.
+class _ControlsPanel extends StatelessWidget {
+  final Player player;
+  final double volume;
+  final double brightness;
+  final ValueChanged<double> onVolume;
+  final ValueChanged<double> onBrightness;
+  final VoidCallback onClose;
+
+  const _ControlsPanel({
+    required this.player,
+    required this.volume,
+    required this.brightness,
+    required this.onVolume,
+    required this.onBrightness,
+    required this.onClose,
+  });
+
+  String _trackLabel(String id, String? title, String? lang, bool ar) {
+    if (id == 'no') return ar ? 'بدون' : 'Off';
+    if (id == 'auto') return ar ? 'تلقائي' : 'Auto';
+    final parts = [if (title != null && title.isNotEmpty) title, if (lang != null && lang.isNotEmpty) lang.toUpperCase()];
+    return parts.isEmpty ? '#$id' : parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final ar = s.ar;
+    final tracks = player.state.tracks;
+    final current = player.state.track;
+    final audio = tracks.audio.where((t) => t.id != 'no').toList();
+    final subs = tracks.subtitle;
+
+    Widget label(String t) => Padding(
+          padding: EdgeInsets.only(top: 14, bottom: 6),
+          child: Text(t, style: TextStyle(color: kMuted, fontSize: 13, fontWeight: FontWeight.w700)),
+        );
+
+    Widget option(String text, bool selected, VoidCallback onTap) => InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            child: Row(children: [
+              Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                  size: 18, color: selected ? kAccent : kMuted),
+              SizedBox(width: 10),
+              Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ]),
+          ),
+        );
+
+    return Directionality(
+      textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
+      child: Container(
+        width: 320,
+        padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
+        decoration: BoxDecoration(
+          color: Color(0xF213151D),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: kStroke),
+          boxShadow: [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
+        ),
+        child: ListView(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          children: [
+            Row(children: [
+              Text(ar ? 'الصوت والصورة' : 'Picture & sound',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              Spacer(),
+              IconButton(onPressed: onClose, icon: Icon(Icons.close_rounded)),
+            ]),
+            label(ar ? 'مستوى الصوت' : 'Volume'),
+            Row(children: [
+              IconButton(
+                onPressed: () => onVolume(volume > 0 ? 0 : 100),
+                icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+              ),
+              Expanded(
+                child: Slider(
+                  value: volume.clamp(0, 100).toDouble(),
+                  max: 100,
+                  activeColor: kAccent,
+                  onChanged: onVolume,
+                ),
+              ),
+              SizedBox(width: 38, child: Text('${volume.round()}')),
+            ]),
+            label(ar ? 'الإضاءة' : 'Brightness'),
+            Row(children: [
+              IconButton(
+                onPressed: () => onBrightness(0),
+                tooltip: ar ? 'إعادة ضبط' : 'Reset',
+                icon: Icon(Icons.brightness_6_rounded),
+              ),
+              Expanded(
+                child: Slider(
+                  value: brightness.clamp(-60, 60).toDouble(),
+                  min: -60,
+                  max: 60,
+                  activeColor: kAccent,
+                  onChanged: onBrightness,
+                ),
+              ),
+              SizedBox(width: 38, child: Text('${brightness.round()}')),
+            ]),
+            if (audio.length > 1) ...[
+              label(ar ? 'الصوت' : 'Audio'),
+              for (final t in audio)
+                option(_trackLabel(t.id, t.title, t.language, ar), current.audio.id == t.id,
+                    () => player.setAudioTrack(t)),
+            ],
+            if (subs.length > 1) ...[
+              label(ar ? 'الترجمة' : 'Subtitles'),
+              for (final t in subs)
+                option(_trackLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
+                    () => player.setSubtitleTrack(t)),
+            ],
+            SizedBox(height: 8),
+            Text(
+              ar
+                  ? 'اختصارات: B / Shift+B للإضاءة · + / − للصوت · M كتم'
+                  : 'Shortcuts: B / Shift+B brightness · + / − volume · M mute',
+              style: TextStyle(color: kMuted, fontSize: 11.5),
+            ),
+          ],
         ),
       ),
     );

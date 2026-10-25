@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../core/normalize.dart';
+
 // ---------- defensive parsing (Xtream panels mix strings / numbers) ----------
 
 int? toInt(dynamic v) {
@@ -97,6 +99,20 @@ class Category {
   final String id;
   final String name;
   const Category(this.id, this.name);
+
+  String get title => cleanCategory(name);
+}
+
+/// Keeps the first occurrence of each title (drops FHD/4K/SD duplicates).
+List<MediaItem> dedupeItems(Iterable<MediaItem> items, {int? limit}) {
+  final seen = <String>{};
+  final out = <MediaItem>[];
+  for (final m in items) {
+    if (!seen.add(dedupeKey(m.name, m.year))) continue;
+    out.add(m);
+    if (limit != null && out.length >= limit) break;
+  }
+  return out;
 }
 
 class MediaItem {
@@ -129,6 +145,9 @@ class MediaItem {
     this.plot,
     this.genre,
   });
+
+  /// Clean, user-facing title.
+  String get title => displayTitle(name);
 
   factory MediaItem.fromRow(Map<String, dynamic> r) => MediaItem(
         kind: MediaKindX.parse(r['kind'] as String),

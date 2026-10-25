@@ -1,6 +1,17 @@
 import '../core/db.dart';
 import 'models.dart';
 
+class SeriesProgress {
+  final int seriesId;
+  final int watched;
+  final int? total;
+  final ProgressEntry latest;
+  const SeriesProgress(this.seriesId, this.watched, this.total, this.latest);
+
+  double get fraction => (total == null || total == 0) ? 0.0 : (watched / total!).clamp(0.0, 1.0);
+  bool get finished => total != null && total! > 0 && watched >= total!;
+}
+
 /// Local watch-progress store. Every write is synchronous and durable.
 class ProgressRepo {
   final Db db;
@@ -100,5 +111,46 @@ class ProgressRepo {
       [seriesId],
     );
     return r.isEmpty ? null : ProgressEntry.fromRow(r.first);
+  }
+
+  // ---------- series-level tracking ----------
+
+  void setSeriesTotal(int seriesId, int total) {
+    if (total > 0) db.setKv('eps:$seriesId', '$total');
+  }
+
+  int? seriesTotal(int seriesId) => int.tryParse(db.getKv('eps:$seriesId') ?? '');
+
+  int watchedCount(int seriesId) {
+    final r = db.raw.select(
+        'SELECT COUNT(*) AS n FROM progress WHERE series_id = ? AND watched = 1', [seriesId]);
+    return r.first['n'] as int;
+  }
+
+  SeriesProgress? seriesProgress(int seriesId) {
+    final latest = latestForSeries(seriesId);
+    if (latest == null) return null;
+    return SeriesProgress(seriesId, watchedCount(seriesId), seriesTotal(seriesId), latest);
+  }
+
+  /// Series you have started and not finished, most recent first.
+  List<SeriesProgress> watchingSeries({int limit = 30}) {
+    final rows = db.raw.select(
+      'SELECT series_id, MAX(updated_at) AS last, SUM(watched) AS w FROM progress '
+      'WHERE series_id IS NOT NULL AND (queued = 0 OR watched = 1) '
+      'GROUP BY series_id ORDER BY last DESC LIMIT ?',
+      [limit * 2],
+    );
+    final out = <SeriesProgress>[];
+    for (final r in rows) {
+      final sid = r['series_id'] as int;
+      final latest = latestForSeries(sid);
+      if (latest == null) continue;
+      final p = SeriesProgress(sid, (r['w'] as int?) ?? 0, seriesTotal(sid), latest);
+      if (p.finished) continue;
+      out.add(p);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 }

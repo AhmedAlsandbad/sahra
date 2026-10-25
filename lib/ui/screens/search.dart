@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -82,7 +83,7 @@ class SearchScreenState extends State<SearchScreen> {
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(32, 32, 32, 0),
+          padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 0),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

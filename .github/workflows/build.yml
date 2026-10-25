@@ -28,13 +28,32 @@ jobs:
         shell: bash
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
       - run: flutter build windows --release
+      - name: Microsoft Defender scan (fails the build if anything is flagged)
+        shell: pwsh
+        run: |
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Out-Host
+          & $mp -Scan -ScanType 3 -File "$PWD\build\windows\x64\runner\Release" -DisableRemediation | Out-Host
+          if ($LASTEXITCODE -eq 2) { throw "Defender flagged the build" }
+          exit 0
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          $env:SAHRA_VERSION = $v
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Host }
+          & $iscc tool\installer.iss | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "installer failed" }
       - name: Package
         shell: pwsh
-        run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath Sahra-Windows.zip
+        run: |
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath dist\Sahra-Windows-portable.zip
+          Get-ChildItem dist | Format-Table Name, Length | Out-Host
       - uses: actions/upload-artifact@v4
         with:
           name: Sahra-Windows
-          path: Sahra-Windows.zip
+          path: dist/*
 
   macos:
     runs-on: macos-14
@@ -78,7 +97,8 @@ jobs:
           name: Sahra build ${{ github.run_number }}
           body: |
             Automatic build from ${{ github.sha }}.
-            - Windows: unzip Sahra-Windows.zip and run sahra.exe
+            - Windows: run Sahra-Setup.exe (no admin needed). If SmartScreen appears: More info → Run anyway.
+            - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe
             - macOS: unzip Sahra-macOS.zip, move Sahra.app to Applications, right-click → Open the first time
-          files: dist/*.zip
+          files: dist/*
           make_latest: true

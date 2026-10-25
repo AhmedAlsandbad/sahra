@@ -18,6 +18,18 @@ class S {
   String get live => _t('بث مباشر', 'Live TV');
   String get search => _t('بحث', 'Search');
   String get settings => _t('الإعدادات', 'Settings');
+  String get myList => _t('قائمتي', 'My List');
+  String get matches => _t('ماتشات', 'Matches');
+  String get sportsChannels => _t('القنوات الرياضية', 'Sports channels');
+  String get noSports => _t('ملقيناش أقسام رياضية في اشتراكك', 'No sports sections found in your package');
+  String get watchingNow => _t('بتتفرج عليه حالياً', 'Watching now');
+  String watchedOf(int w, int t) => _t('شاهدت $w من $t حلقة', '$w of $t episodes watched');
+  String get myListEmpty => _t('ضيف أفلام ومسلسلات لقائمتك من زر "أضف لقائمتي"', 'Add titles with the "My List" button');
+  String get top10 => _t('أفضل 10 النهارده', 'Top 10 today');
+  String get topRated => _t('الأعلى تقييماً', 'Top rated');
+  String get moreInfo => _t('تفاصيل', 'More info');
+  String get allSections => _t('كل الأقسام', 'All sections');
+  String get seeAll => _t('عرض الكل', 'See all');
 
   // Login
   String get loginTitle => _t('أضف اشتراكك', 'Add your subscription');
@@ -34,7 +46,7 @@ class S {
   String get continueWatching => _t('كمّل المشاهدة', 'Continue watching');
   String get recentMovies => _t('أفلام مضافة حديثاً', 'Recently added movies');
   String get recentSeries => _t('مسلسلات مضافة حديثاً', 'Recently added series');
-  String get favorites => _t('المفضلة', 'Favorites');
+  String get favorites => _t('قائمتي', 'My List');
   String get firstSync =>
       _t('بنحمّل المكتبة لأول مرة… دي بتحصل مرة واحدة بس',
           'Loading your library for the first time… this only happens once');
@@ -53,8 +65,8 @@ class S {
   String get play => _t('تشغيل', 'Play');
   String get resume => _t('كمّل', 'Resume');
   String get startOver => _t('من الأول', 'Start over');
-  String get addFav => _t('أضف للمفضلة', 'Add to favorites');
-  String get removeFav => _t('في المفضلة', 'In favorites');
+  String get addFav => _t('أضف لقائمتي', 'My List');
+  String get removeFav => _t('في قائمتي', 'In My List');
   String get season => _t('الموسم', 'Season');
   String get episode => _t('الحلقة', 'Episode');
   String get noEpisodes => _t('مفيش حلقات', 'No episodes');

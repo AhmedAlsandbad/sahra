@@ -17,7 +17,7 @@ import '../../core/theme.dart';
 @immutable
 class DiskCachedImage extends ImageProvider<DiskCachedImage> {
   final String url;
-  const DiskCachedImage(this.url);
+  DiskCachedImage(this.url);
 
   static String? _dir;
   static final http.Client _client = http.Client();
@@ -61,7 +61,7 @@ class DiskCachedImage extends ImageProvider<DiskCachedImage> {
         if (b.isNotEmpty) return b;
       }
     }
-    final res = await _client.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+    final res = await _client.get(Uri.parse(url)).timeout(Duration(seconds: 20));
     if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
       throw HttpException('Image HTTP ${res.statusCode}', uri: Uri.parse(url));
     }
@@ -89,7 +89,7 @@ class NetImage extends StatelessWidget {
   final String? fallbackText;
   final Alignment alignment;
 
-  const NetImage(
+  NetImage(
     this.url, {
     super.key,
     this.fit = BoxFit.cover,
@@ -116,7 +116,7 @@ class NetImage extends StatelessWidget {
         if (sync) return child;
         return AnimatedOpacity(
           opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 220),
+          duration: Duration(milliseconds: 220),
           child: child,
         );
       },
@@ -132,7 +132,7 @@ class _Fallback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -140,15 +140,15 @@ class _Fallback extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      padding: const EdgeInsets.all(10),
+      padding: EdgeInsets.all(10),
       child: text == null
-          ? const Icon(Icons.movie_outlined, color: kMuted)
+          ? Icon(Icons.movie_outlined, color: kMuted)
           : Text(
               text!,
               textAlign: TextAlign.center,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kMuted, fontSize: 13, height: 1.3),
+              style: TextStyle(color: kMuted, fontSize: 13, height: 1.3),
             ),
     );
   }

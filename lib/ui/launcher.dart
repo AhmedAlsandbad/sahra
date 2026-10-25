@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/normalize.dart';
 import '../data/models.dart';
 import '../data/progress_repo.dart';
 import '../state/app_state.dart';
@@ -38,7 +39,7 @@ void playLive(BuildContext context, MediaItem item) {
       kind: 'live',
       id: item.id,
       url: _app.api.liveUrl(item.id),
-      title: item.name,
+      title: item.title,
       image: item.image,
     ),
   );
@@ -58,7 +59,7 @@ Future<void> playMovie(BuildContext context, MediaItem item, Map<String, dynamic
       kind: 'movie',
       id: item.id,
       url: _app.api.movieUrl(item.id, ext),
-      title: item.name,
+      title: item.title,
       image: item.image,
       ext: ext,
       tmdb: toStr(info?['tmdb_id']) ?? item.tmdb,
@@ -73,8 +74,9 @@ PlayRequest _episodeRequest(MediaItem show, String? showTmdb, EpisodeInfo ep, {i
       kind: 'episode',
       id: ep.id,
       url: _app.api.episodeUrl(ep.id, ep.ext),
-      title: show.name,
-      subtitle: 'S${ep.season}:E${ep.number} · ${ep.title}',
+      title: show.title,
+      subtitle:
+          'S${ep.season}:E${ep.number} · ${episodeTitle(ep.title, ep.number, _app.locale.languageCode == 'ar')}',
       image: ep.image ?? show.backdrop ?? show.image,
       ext: ep.ext,
       seriesId: show.id,
@@ -136,6 +138,7 @@ Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
   try {
     final details = await _app.catalog.details('series:$sid', () => _app.api.seriesInfo(sid));
     final eps = parseEpisodes(details);
+    _app.progress.setSeriesTotal(sid, eps.length);
     var idx = eps.indexWhere((x) => x.id == e.itemId);
     if (idx < 0) idx = nextEpisodeIndex(sid, eps);
     if (eps.isEmpty || !context.mounted) return;

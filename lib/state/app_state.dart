@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/db.dart';
+import '../core/theme.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
 import '../data/models.dart';
@@ -67,6 +68,7 @@ class AppState extends ChangeNotifier {
     tmdb = TmdbService(db, catalog);
 
     locale = Locale(db.getKv('locale') ?? 'ar');
+    Palette.current = Palette.byId(db.getKv('theme'));
     final acc = db.getKv('account');
     if (acc != null) {
       account = Account.fromJson(jsonDecode(acc) as Map<String, dynamic>);
@@ -114,6 +116,12 @@ class AppState extends ChangeNotifier {
   void setLocale(String code) {
     locale = Locale(code);
     db.setKv('locale', code);
+    notifyListeners();
+  }
+
+  void setTheme(String id) {
+    Palette.current = Palette.byId(id);
+    db.setKv('theme', id);
     notifyListeners();
   }
 

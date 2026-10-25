@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/normalize.dart';
+import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/catalog_repo.dart';
@@ -8,11 +8,14 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
+import 'home.dart';
 
-/// Category browser for movies / series / live TV.
+/// Series / Movies / Live TV page, streaming-platform style:
+/// billboard + section chips; "All" shows one shelf per section,
+/// a chosen section shows a full grid.
 class BrowseScreen extends StatefulWidget {
   final MediaKind kind;
-  const BrowseScreen({super.key, required this.kind});
+  BrowseScreen({super.key, required this.kind});
 
   @override
   State<BrowseScreen> createState() => _BrowseScreenState();
@@ -21,27 +24,51 @@ class BrowseScreen extends StatefulWidget {
 class _BrowseScreenState extends State<BrowseScreen> {
   final app = AppState.instance;
   List<Category> _cats = const [];
-  List<MediaItem> _items = const [];
-  String? _cat; // null = all
+  List<MediaItem> _grid = const [];
+  List<MediaItem> _featured = const [];
+  String? _cat; // null = all sections
   SortMode _sort = SortMode.recent;
-  String _catFilter = '';
   int _version = -1;
   final _scroll = ScrollController();
 
-  void _reload({bool force = false}) {
-    if (!force && _version == app.catalogTick.value) return;
+  bool get _live => widget.kind == MediaKind.live;
+
+  void _reload() {
+    if (_version == app.catalogTick.value) return;
     _version = app.catalogTick.value;
     _cats = app.catalog.categories(widget.kind);
     if (_cat != null && !_cats.any((c) => c.id == _cat)) _cat = null;
-    _items = app.catalog.items(widget.kind, categoryId: _cat, sort: _sort);
+    if (!_live) {
+      final withArt = app.db.raw
+          .select('SELECT * FROM items WHERE kind = ? AND backdrop IS NOT NULL ORDER BY added DESC LIMIT 30',
+              [widget.kind.key])
+          .map(MediaItem.fromRow);
+      _featured = dedupeItems(withArt, limit: 5);
+      if (_featured.isEmpty) {
+        _featured = dedupeItems(app.catalog.recent(widget.kind, limit: 20), limit: 5);
+      }
+    }
+    _loadGrid();
+  }
+
+  void _loadGrid() {
+    // Live TV always shows a grid; for "All" it lists every channel.
+    if (_cat == null && !_live) {
+      _grid = const [];
+      return;
+    }
+    _grid = app.catalog.items(widget.kind, categoryId: _cat, sort: _sort);
   }
 
   void _select(String? cat) {
     setState(() {
       _cat = cat;
-      _items = app.catalog.items(widget.kind, categoryId: _cat, sort: _sort);
+      _loadGrid();
     });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (_scroll.hasClients && _scroll.offset > 400) {
+      _scroll.animateTo(_live ? 0 : 380,
+          duration: Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
   }
 
   @override
@@ -62,148 +89,180 @@ class _BrowseScreenState extends State<BrowseScreen> {
       valueListenable: app.catalogTick,
       builder: (context, _, __) {
         _reload();
-        return LayoutBuilder(builder: (context, c) {
-          final wide = c.maxWidth >= 900;
-          return wide
-              ? Row(children: [
-                  SizedBox(width: 260, child: _categoryList(context)),
-                  const VerticalDivider(width: 1, color: kStroke),
-                  Expanded(child: _content(context, showDropdown: false)),
-                ])
-              : _content(context, showDropdown: true);
-        });
+        final s = S.of(context);
+        final inset = TopInset.of(context);
+        final showHero = !_live && _featured.isNotEmpty;
+
+        return CustomScrollView(
+          controller: _scroll,
+          slivers: [
+            if (showHero)
+              SliverToBoxAdapter(child: HeroCarousel(items: _featured))
+            else
+              SliverToBoxAdapter(child: SizedBox(height: inset)),
+
+            // ---- title + sort
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(32, showHero ? 8 : 12, 32, 0),
+              sliver: SliverToBoxAdapter(
+                child: Row(
+                  children: [
+                    Text(_title(s),
+                        style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+                    Spacer(),
+                    if (_cat != null || _live) _SortMenu(value: _sort, live: _live, onChanged: (v) {
+                      _sort = v;
+                      _select(_cat);
+                    }),
+                  ],
+                ),
+              ),
+            ),
+
+            // ---- section chips
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 58,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.fromLTRB(32, 12, 32, 6),
+                  itemCount: _cats.length + 1,
+                  separatorBuilder: (_, __) => SizedBox(width: 8),
+                  itemBuilder: (context, i) {
+                    final id = i == 0 ? null : _cats[i - 1].id;
+                    final label = i == 0 ? (_live ? s.all : s.allSections) : _cats[i - 1].title;
+                    final active = id == _cat;
+                    return ChoiceChip(
+                      label: Text(label),
+                      selected: active,
+                      showCheckmark: false,
+                      onSelected: (_) => _select(id),
+                      labelStyle: TextStyle(
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                        color: active ? kOnAccent : Colors.white,
+                      ),
+                      selectedColor: kAccent,
+                      backgroundColor: kSurface2,
+                      side: BorderSide(color: active ? kAccent : kStroke),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                    );
+                  },
+                ),
+              ),
+            ),
+
+            if (_cat == null && !_live)
+              // ---- one shelf per section (built lazily as you scroll)
+              SliverList.builder(
+                itemCount: _cats.length,
+                itemBuilder: (context, i) => _SectionShelf(
+                  kind: widget.kind,
+                  category: _cats[i],
+                  onSeeAll: () => _select(_cats[i].id),
+                ),
+              )
+            else ...[
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(32, 10, 32, 4),
+                sliver: SliverToBoxAdapter(
+                  child: Text(s.items(_grid.length),
+                      style: TextStyle(color: kMuted, fontSize: 13.5)),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(32, 10, 32, 48),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: _live ? 210 : 175,
+                    mainAxisSpacing: _live ? 16 : 22,
+                    crossAxisSpacing: 16,
+                    childAspectRatio: _live ? 1.25 : 0.56,
+                  ),
+                  itemCount: _grid.length,
+                  itemBuilder: (context, i) {
+                    final it = _grid[i];
+                    return _live
+                        ? ChannelCard(item: it, onTap: () => openItem(context, it))
+                        : PosterCard(item: it, onTap: () => openItem(context, it));
+                  },
+                ),
+              ),
+            ],
+            SliverToBoxAdapter(child: SizedBox(height: 40)),
+          ],
+        );
       },
     );
   }
+}
 
-  Widget _categoryList(BuildContext context) {
+class _SectionShelf extends StatelessWidget {
+  final MediaKind kind;
+  final Category category;
+  final VoidCallback onSeeAll;
+  const _SectionShelf({required this.kind, required this.category, required this.onSeeAll});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
     final s = S.of(context);
-    final f = normalizeForSearch(_catFilter);
-    final cats = f.isEmpty
-        ? _cats
-        : _cats.where((c) => normalizeForSearch(c.name).contains(f)).toList();
-    return Column(
+    final items = dedupeItems(app.catalog.items(kind, categoryId: category.id, limit: 60), limit: 30);
+    if (items.isEmpty) return SizedBox.shrink();
+    return Stack(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 24, 14, 10),
-          child: TextField(
-            onChanged: (v) => setState(() => _catFilter = v),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: s.filterCategories,
-              prefixIcon: const Icon(Icons.filter_list_rounded, size: 20),
-            ),
-          ),
+        ShelfRow(
+          title: category.title,
+          count: items.length,
+          builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(bottom: 20),
-            itemCount: cats.length + 1,
-            itemBuilder: (context, i) {
-              final id = i == 0 ? null : cats[i - 1].id;
-              final name = i == 0 ? s.all : cats[i - 1].name;
-              final active = id == _cat;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
-                child: Material(
-                  color: active ? kAccent.withValues(alpha: 0.14) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _select(id),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      child: Text(name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: active ? Colors.white : kMuted,
-                            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                          )),
-                    ),
-                  ),
-                ),
-              );
-            },
+        PositionedDirectional(
+          top: 18,
+          end: 24,
+          child: TextButton(
+            onPressed: onSeeAll,
+            child: Text('${s.seeAll} ›', style: TextStyle(color: kAccent)),
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _content(BuildContext context, {required bool showDropdown}) {
+class _SortMenu extends StatelessWidget {
+  final SortMode value;
+  final bool live;
+  final ValueChanged<SortMode> onChanged;
+  const _SortMenu({required this.value, required this.live, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
     final s = S.of(context);
-    final live = widget.kind == MediaKind.live;
-    final catName = _cat == null
-        ? s.all
-        : _cats.firstWhere((c) => c.id == _cat, orElse: () => Category('', s.all)).name;
-
-    return CustomScrollView(
-      controller: _scroll,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(28, 26, 28, 8),
-          sliver: SliverToBoxAdapter(
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 16,
-              runSpacing: 10,
-              children: [
-                Text(_title(s), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-                Text('$catName · ${s.items(_items.length)}',
-                    style: const TextStyle(color: kMuted, fontSize: 14)),
-                if (showDropdown)
-                  DropdownButton<String?>(
-                    value: _cat,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      DropdownMenuItem<String?>(value: null, child: Text(s.all)),
-                      for (final c in _cats)
-                        DropdownMenuItem<String?>(
-                            value: c.id,
-                            child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 220),
-                                child: Text(c.name, overflow: TextOverflow.ellipsis))),
-                    ],
-                    onChanged: _select,
-                  ),
-                SegmentedButton<SortMode>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(value: SortMode.recent, label: Text(s.sortRecent)),
-                    ButtonSegment(value: SortMode.name, label: Text(s.sortName)),
-                    if (!live) ButtonSegment(value: SortMode.rating, label: Text(s.sortRating)),
-                  ],
-                  selected: {_sort},
-                  onSelectionChanged: (v) {
-                    _sort = v.first;
-                    _select(_cat);
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(28, 12, 28, 40),
-          sliver: SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: live ? 210 : 175,
-              mainAxisSpacing: live ? 16 : 22,
-              crossAxisSpacing: 16,
-              childAspectRatio: live ? 1.25 : 0.56,
-            ),
-            itemCount: _items.length,
-            itemBuilder: (context, i) {
-              final it = _items[i];
-              return live
-                  ? ChannelCard(item: it, onTap: () => openItem(context, it))
-                  : PosterCard(item: it, onTap: () => openItem(context, it));
-            },
-          ),
-        ),
+    String label(SortMode m) => switch (m) {
+          SortMode.recent => s.sortRecent,
+          SortMode.name => s.sortName,
+          SortMode.rating => s.sortRating,
+        };
+    return PopupMenuButton<SortMode>(
+      initialValue: value,
+      onSelected: onChanged,
+      color: kSurface2,
+      itemBuilder: (_) => [
+        for (final m in SortMode.values)
+          if (!(live && m == SortMode.rating)) PopupMenuItem(value: m, child: Text(label(m))),
       ],
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: kSurface2,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: kStroke),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.sort_rounded, size: 18, color: kMuted),
+          SizedBox(width: 8),
+          Text(label(value)),
+        ]),
+      ),
     );
   }
 }

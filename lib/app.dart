@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/layout.dart';
 import 'core/strings.dart';
 import 'core/theme.dart';
 import 'data/models.dart';
@@ -10,11 +11,13 @@ import 'state/app_state.dart';
 import 'ui/screens/browse.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/login.dart';
+import 'ui/screens/matches.dart';
+import 'ui/screens/my_list.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 
 class SahraApp extends StatelessWidget {
-  const SahraApp({super.key});
+  SahraApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -27,22 +30,25 @@ class SahraApp extends StatelessWidget {
         theme: buildTheme(),
         scrollBehavior: const _AppScrollBehavior(),
         locale: app.locale,
-        supportedLocales: const [Locale('ar'), Locale('en')],
-        localizationsDelegates: const [
+        supportedLocales: [Locale('ar'), Locale('en')],
+        localizationsDelegates: [
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        home: app.account == null ? const LoginScreen() : const Shell(),
+        home: KeyedSubtree(
+          key: ValueKey('${Palette.current.id}-${app.account != null}'),
+          child: app.account == null ? LoginScreen() : Shell(),
+        ),
       ),
     );
   }
 }
 
-enum _Tab { home, movies, series, live, search, settings }
+enum _Tab { home, series, movies, matches, live, myList, search, settings }
 
 class Shell extends StatefulWidget {
-  const Shell({super.key});
+  Shell({super.key});
 
   @override
   State<Shell> createState() => _ShellState();
@@ -50,18 +56,24 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   _Tab _tab = _Tab.home;
+  bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
-    _Tab.home: const HomeScreen(),
-    _Tab.movies: const BrowseScreen(kind: MediaKind.movie),
-    _Tab.series: const BrowseScreen(kind: MediaKind.series),
-    _Tab.live: const BrowseScreen(kind: MediaKind.live),
+    _Tab.home: HomeScreen(),
+    _Tab.series: BrowseScreen(kind: MediaKind.series),
+    _Tab.movies: BrowseScreen(kind: MediaKind.movie),
+    _Tab.matches: MatchesScreen(),
+    _Tab.live: BrowseScreen(kind: MediaKind.live),
+    _Tab.myList: MyListScreen(),
     _Tab.search: SearchScreen(key: _searchKey),
-    _Tab.settings: const SettingsScreen(),
+    _Tab.settings: SettingsScreen(),
   };
 
   void _select(_Tab t) {
-    setState(() => _tab = t);
+    setState(() {
+      _tab = t;
+      _scrolled = false;
+    });
     if (t == _Tab.search) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _searchKey.currentState?.focus());
     }
@@ -69,44 +81,57 @@ class _ShellState extends State<Shell> {
 
   (IconData, IconData, String) _meta(_Tab t, S s) => switch (t) {
         _Tab.home => (Icons.home_outlined, Icons.home_rounded, s.home),
-        _Tab.movies => (Icons.movie_outlined, Icons.movie_rounded, s.movies),
         _Tab.series => (Icons.video_library_outlined, Icons.video_library_rounded, s.series),
+        _Tab.movies => (Icons.movie_outlined, Icons.movie_rounded, s.movies),
+        _Tab.matches => (Icons.sports_soccer_outlined, Icons.sports_soccer_rounded, s.matches),
         _Tab.live => (Icons.live_tv_outlined, Icons.live_tv_rounded, s.live),
+        _Tab.myList => (Icons.bookmark_outline_rounded, Icons.bookmark_rounded, s.myList),
         _Tab.search => (Icons.search_rounded, Icons.search_rounded, s.search),
-        _Tab.settings => (Icons.settings_outlined, Icons.settings_rounded, s.settings),
+        _Tab.settings => (Icons.person_outline_rounded, Icons.person_rounded, s.settings),
       };
+
+  bool _onScroll(ScrollUpdateNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    final scrolled = n.metrics.pixels > 24;
+    if (scrolled != _scrolled) setState(() => _scrolled = scrolled);
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final body = IndexedStack(
+    final pages = IndexedStack(
       index: _Tab.values.indexOf(_tab),
       children: [for (final t in _Tab.values) _pages[t]!],
     );
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _select(_Tab.search),
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _select(_Tab.search),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _select(_Tab.search),
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => _select(_Tab.search),
       },
       child: Focus(
         autofocus: true,
         child: LayoutBuilder(builder: (context, c) {
           if (c.maxWidth < 760) {
-            final tabs = [_Tab.home, _Tab.movies, _Tab.series, _Tab.live, _Tab.search];
+            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.myList];
             return Scaffold(
-              body: SafeArea(bottom: false, child: body),
+              body: SafeArea(
+                bottom: false,
+                child: TopInset(value: 12, child: pages),
+              ),
               bottomNavigationBar: NavigationBar(
                 backgroundColor: kSurface,
+                indicatorColor: kAccent.withValues(alpha: 0.18),
                 selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
                 onDestinationSelected: (i) => _select(tabs[i]),
                 destinations: [
                   for (final t in tabs)
                     NavigationDestination(
                       icon: Icon(_meta(t, s).$1),
-                      selectedIcon: Icon(_meta(t, s).$2),
+                      selectedIcon: Icon(_meta(t, s).$2, color: kAccent),
                       label: _meta(t, s).$3,
                     ),
                 ],
@@ -114,15 +139,23 @@ class _ShellState extends State<Shell> {
             );
           }
           return Scaffold(
-            body: Row(
+            body: Stack(
               children: [
-                _Sidebar(
-                  selected: _tab,
-                  onSelect: _select,
-                  meta: (t) => _meta(t, s),
+                NotificationListener<ScrollUpdateNotification>(
+                  onNotification: _onScroll,
+                  child: TopInset(value: kTopNavHeight + 8, child: pages),
                 ),
-                const VerticalDivider(width: 1, thickness: 1, color: kStroke),
-                Expanded(child: body),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _TopNav(
+                    selected: _tab,
+                    solid: _scrolled,
+                    onSelect: _select,
+                    label: (t) => _meta(t, s).$3,
+                  ),
+                ),
               ],
             ),
           );
@@ -132,116 +165,138 @@ class _ShellState extends State<Shell> {
   }
 }
 
-class _Sidebar extends StatelessWidget {
+/// Netflix / Shahid style floating top bar: transparent over the billboard,
+/// solid once the page scrolls.
+class _TopNav extends StatelessWidget {
   final _Tab selected;
+  final bool solid;
   final ValueChanged<_Tab> onSelect;
-  final (IconData, IconData, String) Function(_Tab) meta;
+  final String Function(_Tab) label;
 
-  const _Sidebar({required this.selected, required this.onSelect, required this.meta});
+  const _TopNav({
+    required this.selected,
+    required this.solid,
+    required this.onSelect,
+    required this.label,
+  });
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    Widget item(_Tab t) {
-      final m = meta(t);
-      final active = t == selected;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-        child: Material(
-          color: active ? kAccent.withValues(alpha: 0.14) : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => onSelect(t),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(active ? m.$2 : m.$1, color: active ? kAccent : kMuted, size: 22),
-                  const SizedBox(width: 14),
-                  Text(m.$3,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                        color: active ? Colors.white : kMuted,
-                      )),
-                ],
+    return AnimatedContainer(
+      duration: Duration(milliseconds: 250),
+      height: kTopNavHeight,
+      padding: EdgeInsets.symmetric(horizontal: 32),
+      decoration: BoxDecoration(
+        color: solid ? kBg.withValues(alpha: 0.97) : null,
+        gradient: solid
+            ? null
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xCC000000), Color(0x00000000)],
               ),
+        boxShadow: solid ? [BoxShadow(color: Color(0x66000000), blurRadius: 12)] : [],
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => onSelect(_Tab.home),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Row(children: [
+                Icon(Icons.nightlight_round, color: kAccent, size: 26),
+                SizedBox(width: 8),
+                Text(s.appName,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kAccent)),
+              ]),
             ),
           ),
-        ),
-      );
-    }
-
-    return Container(
-      width: 232,
-      color: kSurface,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(26, 28, 26, 22),
-              child: Row(
-                children: [
-                  const Icon(Icons.nightlight_round, color: kAccent, size: 26),
-                  const SizedBox(width: 10),
-                  Text(s.appName,
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
-                ],
-              ),
+          SizedBox(width: 28),
+          for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.myList])
+            _NavLink(text: label(t), active: t == selected, onTap: () => onSelect(t)),
+          Spacer(),
+          const _SyncDot(),
+          IconButton(
+            tooltip: s.search,
+            onPressed: () => onSelect(_Tab.search),
+            icon: Icon(Icons.search_rounded,
+                size: 26, color: selected == _Tab.search ? kAccent : Colors.white),
+          ),
+          SizedBox(width: 6),
+          InkWell(
+            customBorder: CircleBorder(),
+            onTap: () => onSelect(_Tab.settings),
+            child: CircleAvatar(
+              radius: 17,
+              backgroundColor: selected == _Tab.settings ? kAccent : kSurface2,
+              child: Icon(Icons.person_rounded,
+                  size: 20, color: selected == _Tab.settings ? Colors.black : Colors.white),
             ),
-            // Search pill: always one click away.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => onSelect(_Tab.search),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: kSurface2,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: kStroke),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.search_rounded, color: kMuted, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Text(s.search,
-                              style: const TextStyle(color: kMuted, fontSize: 14))),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: kStroke),
-                        ),
-                        child: const Text('⌘K',
-                            style: TextStyle(color: kMuted, fontSize: 11)),
-                      ),
-                    ],
-                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavLink extends StatefulWidget {
+  final String text;
+  final bool active;
+  final VoidCallback onTap;
+  const _NavLink({required this.text, required this.active, required this.onTap});
+
+  @override
+  State<_NavLink> createState() => _NavLinkState();
+}
+
+class _NavLinkState extends State<_NavLink> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedDefaultTextStyle(
+                duration: Duration(milliseconds: 150),
+                style: TextStyle(
+                  fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+                  fontSize: 15.5,
+                  fontWeight: widget.active ? FontWeight.w800 : FontWeight.w600,
+                  color: widget.active || _hover ? Colors.white : Color(0xB3FFFFFF),
+                ),
+                child: Text(widget.text),
+              ),
+              SizedBox(height: 4),
+              AnimatedContainer(
+                duration: Duration(milliseconds: 200),
+                height: 3,
+                width: widget.active ? 22 : 0,
+                decoration: BoxDecoration(
+                  color: kAccent,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-            item(_Tab.home),
-            item(_Tab.movies),
-            item(_Tab.series),
-            item(_Tab.live),
-            const Spacer(),
-            const _SyncIndicator(),
-            item(_Tab.settings),
-            const SizedBox(height: 14),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _SyncIndicator extends StatelessWidget {
-  const _SyncIndicator();
+class _SyncDot extends StatelessWidget {
+  const _SyncDot();
 
   @override
   Widget build(BuildContext context) {
@@ -249,19 +304,16 @@ class _SyncIndicator extends StatelessWidget {
     return ValueListenableBuilder<SyncState>(
       valueListenable: AppState.instance.sync,
       builder: (context, st, _) {
-        if (!st.running) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(26, 0, 26, 12),
-          child: Row(
-            children: [
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2, color: kAccent),
-              ),
-              const SizedBox(width: 10),
-              Text(s.syncing, style: const TextStyle(color: kMuted, fontSize: 12.5)),
-            ],
+        if (!st.running) return SizedBox.shrink();
+        return Tooltip(
+          message: s.syncing,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 10),
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: kAccent),
+            ),
           ),
         );
       },

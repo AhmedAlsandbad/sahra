@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -12,7 +13,7 @@ import 'details_common.dart';
 
 class SeriesDetailsScreen extends StatefulWidget {
   final MediaItem item;
-  const SeriesDetailsScreen({super.key, required this.item});
+  SeriesDetailsScreen({super.key, required this.item});
 
   @override
   State<SeriesDetailsScreen> createState() => _SeriesDetailsScreenState();
@@ -29,7 +30,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   late bool _fav = app.catalog.isFavorite(MediaKind.series, widget.item.id);
 
   Map<String, dynamic> get _info =>
-      _details?['info'] is Map ? Map<String, dynamic>.from(_details!['info'] as Map) : const {};
+      _details?['info'] is Map ? Map<String, dynamic>.from(_details!['info'] as Map) : {};
 
   @override
   void initState() {
@@ -42,6 +43,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   void _apply(Map<String, dynamic> d) {
     _details = d;
     _episodes = parseEpisodes(d);
+    app.progress.setSeriesTotal(widget.item.id, _episodes.length);
     if (_season == null && _episodes.isNotEmpty) {
       _season = _episodes[nextEpisodeIndex(widget.item.id, _episodes)].season;
     }
@@ -52,7 +54,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     try {
       final d = await app.catalog
           .details('series:${widget.item.id}', () => app.api.seriesInfo(widget.item.id),
-              maxAge: const Duration(hours: 6));
+              maxAge: Duration(hours: 6));
       _apply(d);
     } catch (_) {}
     if (!mounted) return;
@@ -120,12 +122,20 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   ? '${s.resume} ${s.se(next.season, next.number)}'
                   : '${s.play} ${s.se(next.season, next.number)}';
           final eps = _episodes.where((e) => e.season == _season).toList();
+          final watchedCount = _episodes.where((e) => progress[e.id]?.watched ?? false).length;
+          String seasonLabel(int n) {
+            final inSeason = _episodes.where((e) => e.season == n).toList();
+            final done = inSeason.where((e) => progress[e.id]?.watched ?? false).length;
+            if (done == 0) return '${s.season} $n';
+            if (done == inSeason.length) return '${s.season} $n  ✓';
+            return '${s.season} $n  ($done/${inSeason.length})';
+          }
 
           return CustomScrollView(
             slivers: [
               SliverToBoxAdapter(
                 child: DetailHeader(
-                  title: it.name,
+                  title: it.title,
                   backdrop: backdrop,
                   logo: _tmdb?.logo,
                   meta: meta,
@@ -143,11 +153,14 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                           () => _fav = app.catalog.toggleFavorite(MediaKind.series, it.id)),
                     ),
                   ],
-                  below: next != null && started
-                      ? Text(next.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70))
+                  below: started
+                      ? _SeriesProgressSummary(
+                          watched: watchedCount,
+                          total: _episodes.length,
+                          nextTitle: next == null
+                              ? null
+                              : '${s.se(next.season, next.number)} · ${episodeTitle(next.title, next.number, s.ar)}',
+                        )
                       : null,
                 ),
               ),
@@ -155,15 +168,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               // ---- Episodes header + season picker
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(40, 20, 40, 8),
+                  padding: EdgeInsets.fromLTRB(40, 20, 40, 8),
                   child: Row(
                     children: [
                       Text(s.ar ? 'الحلقات' : 'Episodes',
-                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                      const Spacer(),
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                      Spacer(),
                       if (seasons.length > 1)
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          padding: EdgeInsets.symmetric(horizontal: 14),
                           decoration: BoxDecoration(
                             color: kSurface2,
                             borderRadius: BorderRadius.circular(10),
@@ -171,18 +184,18 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                           ),
                           child: DropdownButton<int>(
                             value: _season,
-                            underline: const SizedBox.shrink(),
+                            underline: SizedBox.shrink(),
                             dropdownColor: kSurface2,
                             items: [
                               for (final n in seasons)
-                                DropdownMenuItem(value: n, child: Text('${s.season} $n')),
+                                DropdownMenuItem(value: n, child: Text(seasonLabel(n))),
                             ],
                             onChanged: (v) => setState(() => _season = v),
                           ),
                         )
                       else if (seasons.length == 1)
-                        Text('${s.season} ${seasons.first}',
-                            style: const TextStyle(color: kMuted)),
+                        Text(seasonLabel(seasons.first),
+                            style: TextStyle(color: kMuted)),
                     ],
                   ),
                 ),
@@ -193,9 +206,9 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   child: _loading
                       ? LoadState(loading: true, onRetry: _load)
                       : Padding(
-                          padding: const EdgeInsets.all(40),
+                          padding: EdgeInsets.all(40),
                           child: Center(
-                              child: Text(s.noEpisodes, style: const TextStyle(color: kMuted)))),
+                              child: Text(s.noEpisodes, style: TextStyle(color: kMuted)))),
                 )
               else
                 SliverList.builder(
@@ -219,8 +232,8 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                             seriesId: it.id,
                             season: e.season,
                             episode: e.number,
-                            title: it.name,
-                            subtitle: 'S${e.season}:E${e.number} · ${e.title}',
+                            title: it.title,
+                            subtitle: 'S${e.season}:E${e.number} · ${episodeTitle(e.title, e.number, s.ar)}',
                             image: e.image ?? it.image,
                             ext: e.ext,
                             positionMs: 1,
@@ -239,12 +252,12 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
 
               SliverToBoxAdapter(
                 child: CastSection(
-                  cast: _tmdb?.cast ?? const [],
+                  cast: _tmdb?.cast ?? [],
                   fallback: toStr(info['cast']),
                 ),
               ),
               SliverToBoxAdapter(child: MoreLikeThis(items: _related)),
-              const SliverToBoxAdapter(child: SizedBox(height: 60)),
+              SliverToBoxAdapter(child: SizedBox(height: 60)),
             ],
           );
         },
@@ -293,9 +306,9 @@ class _EpisodeRowState extends State<_EpisodeRow> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          margin: const EdgeInsets.symmetric(horizontal: 28, vertical: 4),
-          padding: const EdgeInsets.all(12),
+          duration: Duration(milliseconds: 150),
+          margin: EdgeInsets.symmetric(horizontal: 28, vertical: 4),
+          padding: EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: _hover || widget.isNext ? kSurface2 : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
@@ -307,13 +320,13 @@ class _EpisodeRowState extends State<_EpisodeRow> {
               SizedBox(
                 width: 34,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 30),
+                  padding: EdgeInsets.only(top: 30),
                   child: Text('${e.number}',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 22, color: kMuted, fontWeight: FontWeight.w700)),
+                      style: TextStyle(fontSize: 22, color: kMuted, fontWeight: FontWeight.w700)),
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
@@ -324,7 +337,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                     children: [
                       NetImage(e.image ?? widget.fallbackImage, decodeWidth: 180),
                       if (_hover)
-                        const ColoredBox(
+                        ColoredBox(
                           color: Color(0x66000000),
                           child: Center(
                             child: Icon(Icons.play_circle_fill_rounded, size: 42, color: Colors.white),
@@ -336,7 +349,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                   ),
                 ),
               ),
-              const SizedBox(width: 16),
+              SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,13 +357,13 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(e.title,
+                          child: Text(episodeTitle(e.title, e.number, s.ar),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
                         ),
                         if (mins != null && mins > 0)
-                          Text(s.minutes(mins), style: const TextStyle(color: kMuted)),
+                          Text(s.minutes(mins), style: TextStyle(color: kMuted)),
                         IconButton(
                           tooltip: watched ? 'Unwatched' : 'Watched',
                           visualDensity: VisualDensity.compact,
@@ -367,13 +380,58 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                       Text(e.plot!,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: kMuted, fontSize: 13.5, height: 1.5)),
+                          style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.5)),
                   ],
                 ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+class _SeriesProgressSummary extends StatelessWidget {
+  final int watched;
+  final int total;
+  final String? nextTitle;
+  const _SeriesProgressSummary({required this.watched, required this.total, this.nextTitle});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final frac = total == 0 ? 0.0 : (watched / total).clamp(0.0, 1.0);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: 380),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Text(s.watchedOf(watched, total),
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            Spacer(),
+            Text('${(frac * 100).round()}%', style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
+          ]),
+          SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: frac,
+              minHeight: 5,
+              color: kAccent,
+              backgroundColor: Color(0x33FFFFFF),
+            ),
+          ),
+          if (nextTitle != null) ...[
+            SizedBox(height: 8),
+            Text('${s.nextEpisode}: $nextTitle',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white70, fontSize: 13.5)),
+          ],
+        ],
       ),
     );
   }

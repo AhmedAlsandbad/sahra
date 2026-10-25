@@ -29,7 +29,9 @@ String? ftsQuery(String input) {
   return tokens.join(' ');
 }
 
-final _prefix = RegExp(r'^\s*(\|?[A-Za-z]{2,4}\|?\s*[-|:]\s*|\|[^|]{1,6}\|\s*)');
+// Only upper-case country/quality codes ("AR | ", "EN - ", "4K: ") so real titles
+// like "Thor: Ragnarok" are left intact.
+final _prefix = RegExp(r'^\s*(\|?[A-Z0-9]{2,3}\|?\s*[-|:]\s+|\|[^|]{1,6}\|\s*)+');
 final _brackets = RegExp(r'[\[\(\{][^\]\)\}]*[\]\)\}]');
 final _year = RegExp(r'\b(19|20)\d{2}\b');
 
@@ -46,4 +48,41 @@ String? extractYear(String? input) {
   if (input == null) return null;
   final m = _year.allMatches(input).toList();
   return m.isEmpty ? null : m.last.group(0);
+}
+
+// ---------- display helpers ----------
+
+final _catNoise = RegExp(
+    r'^\s*(?:[\|\[\(]?\s*(?:[A-Z]{2,3}|VOD|VIP|SERIES|MOVIES?|FILMS?|TV|4K|FHD|HD|SD)\s*[\|\]\)\:\-–•]+\s*)+',
+    caseSensitive: false);
+final _qualityTag = RegExp(r'\b(4K|UHD|FHD|HD|SD|HEVC|H265|1080P?|720P?|MULTI|VIP)\b', caseSensitive: false);
+final _sepEdge = RegExp(r'^[\s\|\-–:•]+|[\s\|\-–:•]+$');
+
+/// "VOD | AR | ACTION ⭐" -> "ACTION ⭐"
+String cleanCategory(String input) {
+  var s = input.replaceFirst(_catNoise, '');
+  s = s.replaceAll(_sepEdge, '').replaceAll(_spaces, ' ').trim();
+  return s.isEmpty ? input.trim() : s;
+}
+
+/// Human title for cards: strips provider prefixes, years, quality tags.
+String displayTitle(String input) {
+  var s = cleanTitle(input);
+  s = s.replaceAll(_qualityTag, ' ').replaceAll(_sepEdge, '').replaceAll(_spaces, ' ').trim();
+  return s.isEmpty ? input.trim() : s;
+}
+
+/// Key used to collapse duplicate copies of the same title.
+String dedupeKey(String name, String? year) =>
+    '${normalizeForSearch(displayTitle(name))}|${year ?? ''}';
+
+final _seTag = RegExp(r'S\d{1,2}\s*E\d{1,3}', caseSensitive: false);
+
+/// Episode titles are often "Show Name - S01E03"; fall back to a clean label.
+String episodeTitle(String raw, int number, bool ar) {
+  final t = raw.trim();
+  if (t.isEmpty || _seTag.hasMatch(t) || RegExp(r'^(episode|ep)\s*\d+$', caseSensitive: false).hasMatch(t)) {
+    return ar ? 'الحلقة $number' : 'Episode $number';
+  }
+  return t;
 }

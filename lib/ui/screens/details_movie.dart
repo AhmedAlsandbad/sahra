@@ -92,7 +92,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
             slivers: [
               SliverToBoxAdapter(
                 child: DetailHeader(
-                  title: it.name,
+                  title: it.title,
                   backdrop: backdrop,
                   logo: _tmdb?.logo,
                   meta: meta,

@@ -31,7 +31,7 @@ Future<void> main() async {
       runApp(_StartupError('$e'));
       return;
     }
-    runApp(const SahraApp());
+    runApp(SahraApp());
   }, (error, stack) {
     debugPrint('Zone error: $error');
   });
@@ -43,8 +43,8 @@ class _SoftError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (kDebugMode) return const ColoredBox(color: Color(0x33FF0000));
-    return const ColoredBox(color: kSurface);
+    if (kDebugMode) return ColoredBox(color: Color(0x33FF0000));
+    return ColoredBox(color: kSurface);
   }
 }
 
@@ -60,17 +60,17 @@ class _StartupError extends StatelessWidget {
       home: Scaffold(
         body: Center(
           child: Padding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.all(32),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.error_outline_rounded, size: 48, color: kAccent),
-                const SizedBox(height: 16),
-                const Text('Sahra could not start',
+                Icon(Icons.error_outline_rounded, size: 48, color: kAccent),
+                SizedBox(height: 16),
+                Text('Sahra could not start',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
+                SizedBox(height: 8),
                 SelectableText(message,
-                    textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                    textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
               ],
             ),
           ),

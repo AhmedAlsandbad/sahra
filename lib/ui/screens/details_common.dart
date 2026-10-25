@@ -20,7 +20,7 @@ class DetailHeader extends StatelessWidget {
   final List<Widget> actions;
   final Widget? below;
 
-  const DetailHeader({
+  DetailHeader({
     super.key,
     required this.title,
     this.backdrop,
@@ -42,7 +42,7 @@ class DetailHeader extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           NetImage(backdrop, alignment: Alignment.topCenter),
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
@@ -57,8 +57,8 @@ class DetailHeader extends StatelessWidget {
               gradient: LinearGradient(
                 begin: AlignmentDirectional.centerStart.resolve(dir),
                 end: AlignmentDirectional.centerEnd.resolve(dir),
-                colors: const [Color(0xF00A0B10), Color(0x000A0B10)],
-                stops: const [0, 0.7],
+                colors: [Color(0xF00A0B10), Color(0x000A0B10)],
+                stops: [0, 0.7],
               ),
             ),
           ),
@@ -72,7 +72,7 @@ class DetailHeader extends StatelessWidget {
               children: [
                 if (logo != null)
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 140, maxWidth: 440),
+                    constraints: BoxConstraints(maxHeight: 140, maxWidth: 440),
                     child: NetImage(logo,
                         fit: BoxFit.contain,
                         alignment: AlignmentDirectional.centerStart.resolve(dir)),
@@ -81,25 +81,25 @@ class DetailHeader extends StatelessWidget {
                   Text(title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                           fontSize: 40,
                           fontWeight: FontWeight.w900,
                           height: 1.1,
                           shadows: [Shadow(blurRadius: 18, color: Colors.black54)])),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 if (meta.isNotEmpty)
                   Text(meta.join('  •  '),
-                      style: const TextStyle(color: Color(0xD9FFFFFF), fontSize: 14.5)),
+                      style: TextStyle(color: Color(0xD9FFFFFF), fontSize: 14.5)),
                 if (plot != null) ...[
-                  const SizedBox(height: 12),
+                  SizedBox(height: 12),
                   Text(plot!,
                       maxLines: 4,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, height: 1.55, color: Color(0xE6FFFFFF))),
+                      style: TextStyle(fontSize: 15, height: 1.55, color: Color(0xE6FFFFFF))),
                 ],
-                const SizedBox(height: 20),
+                SizedBox(height: 20),
                 Wrap(spacing: 12, runSpacing: 10, children: actions),
-                if (below != null) ...[const SizedBox(height: 14), below!],
+                if (below != null) ...[SizedBox(height: 14), below!],
               ],
             ),
           ),
@@ -108,8 +108,8 @@ class DetailHeader extends StatelessWidget {
             start: 16,
             child: SafeArea(
               child: IconButton.filledTonal(
-                style: IconButton.styleFrom(backgroundColor: const Color(0x80000000)),
-                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                style: IconButton.styleFrom(backgroundColor: Color(0x80000000)),
+                icon: Icon(Icons.arrow_back_rounded, color: Colors.white),
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
             ),
@@ -124,7 +124,7 @@ class PlayButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final double? progress;
-  const PlayButton({super.key, required this.label, this.onPressed, this.progress});
+  PlayButton({super.key, required this.label, this.onPressed, this.progress});
 
   @override
   Widget build(BuildContext context) {
@@ -134,11 +134,11 @@ class PlayButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.play_arrow_rounded, size: 28),
-          const SizedBox(width: 6),
-          Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          Icon(Icons.play_arrow_rounded, size: 28),
+          SizedBox(width: 6),
+          Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
           if (progress != null && progress! > 0) ...[
-            const SizedBox(width: 12),
+            SizedBox(width: 12),
             SizedBox(
               width: 60,
               child: ClipRRect(
@@ -146,7 +146,7 @@ class PlayButton extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 4,
-                  backgroundColor: const Color(0x33000000),
+                  backgroundColor: Color(0x33000000),
                   color: Colors.black,
                 ),
               ),
@@ -162,30 +162,30 @@ class SecondaryButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
-  const SecondaryButton({super.key, required this.icon, required this.label, this.onPressed});
+  SecondaryButton({super.key, required this.icon, required this.label, this.onPressed});
 
   @override
   Widget build(BuildContext context) {
     return FilledButton.icon(
       style: FilledButton.styleFrom(
-        backgroundColor: const Color(0x59808080),
+        backgroundColor: Color(0x59808080),
         foregroundColor: Colors.white,
       ),
       onPressed: onPressed,
       icon: Icon(icon),
-      label: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      label: Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
     );
   }
 }
 
 class SectionTitle extends StatelessWidget {
   final String text;
-  const SectionTitle(this.text, {super.key});
+  SectionTitle(this.text, {super.key});
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(40, 28, 40, 14),
-        child: Text(text, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        padding: EdgeInsets.fromLTRB(40, 28, 40, 14),
+        child: Text(text, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
       );
 }
 
@@ -193,17 +193,17 @@ class SectionTitle extends StatelessWidget {
 class CastSection extends StatelessWidget {
   final List<CastMember> cast;
   final String? fallback;
-  const CastSection({super.key, required this.cast, this.fallback});
+  CastSection({super.key, required this.cast, this.fallback});
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     if (cast.isEmpty) {
-      if (fallback == null) return const SizedBox.shrink();
+      if (fallback == null) return SizedBox.shrink();
       return Padding(
-        padding: const EdgeInsets.fromLTRB(40, 20, 40, 0),
+        padding: EdgeInsets.fromLTRB(40, 20, 40, 0),
         child: Text.rich(TextSpan(children: [
-          TextSpan(text: '${s.cast}: ', style: const TextStyle(color: kMuted)),
+          TextSpan(text: '${s.cast}: ', style: TextStyle(color: kMuted)),
           TextSpan(text: fallback),
         ])),
       );
@@ -216,9 +216,9 @@ class CastSection extends StatelessWidget {
           height: 170,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 40),
+            padding: EdgeInsets.symmetric(horizontal: 40),
             itemCount: cast.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 18),
+            separatorBuilder: (_, __) => SizedBox(width: 18),
             itemBuilder: (context, i) {
               final c = cast[i];
               return SizedBox(
@@ -234,23 +234,23 @@ class CastSection extends StatelessWidget {
                                 color: kSurface2,
                                 alignment: Alignment.center,
                                 child: Text(c.name.characters.first,
-                                    style: const TextStyle(fontSize: 30, color: kMuted)),
+                                    style: TextStyle(fontSize: 30, color: kMuted)),
                               )
                             : NetImage(c.photo, decodeWidth: 96, alignment: Alignment.topCenter),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                     Text(c.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                     if (c.character != null)
                       Text(c.character!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: kMuted, fontSize: 12)),
+                          style: TextStyle(color: kMuted, fontSize: 12)),
                   ],
                 ),
               );
@@ -264,11 +264,11 @@ class CastSection extends StatelessWidget {
 
 class MoreLikeThis extends StatelessWidget {
   final List<MediaItem> items;
-  const MoreLikeThis({super.key, required this.items});
+  MoreLikeThis({super.key, required this.items});
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
+    if (items.isEmpty) return SizedBox.shrink();
     final s = S.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -278,9 +278,9 @@ class MoreLikeThis extends StatelessWidget {
           height: 290,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 40),
+            padding: EdgeInsets.symmetric(horizontal: 40),
             itemCount: items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 16),
+            separatorBuilder: (_, __) => SizedBox(width: 16),
             itemBuilder: (c, i) => SizedBox(
               width: 160,
               child: PosterCard(
@@ -299,21 +299,21 @@ class MoreLikeThis extends StatelessWidget {
 class LoadState extends StatelessWidget {
   final bool loading;
   final VoidCallback onRetry;
-  const LoadState({super.key, required this.loading, required this.onRetry});
+  LoadState({super.key, required this.loading, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Padding(
-      padding: const EdgeInsets.all(40),
+      padding: EdgeInsets.all(40),
       child: Center(
         child: loading
-            ? const CircularProgressIndicator(color: kAccent)
+            ? CircularProgressIndicator(color: kAccent)
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(s.loadFailed, style: const TextStyle(color: kMuted)),
-                  const SizedBox(height: 12),
+                  Text(s.loadFailed, style: TextStyle(color: kMuted)),
+                  SizedBox(height: 12),
                   OutlinedButton(onPressed: onRetry, child: Text(s.retry)),
                 ],
               ),

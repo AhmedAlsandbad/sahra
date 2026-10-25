@@ -30,10 +30,30 @@ if [[ "$(uname)" == "Darwin" ]]; then
   fi
 fi
 
+# ---------- icons ----------
+ICON_SET=macos/Runner/Assets.xcassets/AppIcon.appiconset
+if [[ -d "$ICON_SET" ]]; then
+  for n in 16 32 64 128 256 512 1024; do
+    cp "tool/icons/app_icon_${n}.png" "$ICON_SET/app_icon_${n}.png"
+  done
+fi
+if [[ -f windows/runner/resources/app_icon.ico ]]; then
+  cp tool/icons/app_icon.ico windows/runner/resources/app_icon.ico
+fi
+
 # ---------- Windows ----------
 if [[ -f windows/runner/main.cpp ]]; then
   sed -i.bak 's/L"sahra"/L"Sahra"/' windows/runner/main.cpp && rm -f windows/runner/main.cpp.bak
   sed -i.bak 's/Win32Window::Size size(1280, 720);/Win32Window::Size size(1440, 900);/' windows/runner/main.cpp && rm -f windows/runner/main.cpp.bak
+fi
+
+if [[ -f windows/runner/Runner.rc ]]; then
+  sed -i.bak -E \
+    -e 's/VALUE "CompanyName", "[^"]*"/VALUE "CompanyName", "Sahra"/' \
+    -e 's/VALUE "FileDescription", "[^"]*"/VALUE "FileDescription", "Sahra - TV, movies \& series"/' \
+    -e 's/VALUE "ProductName", "[^"]*"/VALUE "ProductName", "Sahra"/' \
+    -e 's/VALUE "LegalCopyright", "[^"]*"/VALUE "LegalCopyright", "Ahmed Gamal"/' \
+    windows/runner/Runner.rc && rm -f windows/runner/Runner.rc.bak
 fi
 
 echo "platform patches applied"
