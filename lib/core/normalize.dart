@@ -60,7 +60,8 @@ final _sepEdge = RegExp(r'^[\s\|\-–:•]+|[\s\|\-–:•]+$');
 
 /// "VOD | AR | ACTION ⭐" -> "ACTION ⭐"
 String cleanCategory(String input) {
-  var s = input.replaceFirst(_catNoise, '');
+  var s = input.replaceAll(RegExp(r'[\[\]\{\}【】«»]'), ' ');
+  s = s.replaceFirst(_catNoise, '');
   s = s.replaceAll(_sepEdge, '').replaceAll(_spaces, ' ').trim();
   return s.isEmpty ? input.trim() : s;
 }
@@ -73,7 +74,7 @@ String displayTitle(String input) {
 }
 
 /// Key used to collapse duplicate copies of the same title.
-String dedupeKey(String name, String? year) =>
+String dedupeKeyOf(String name, String? year) =>
     '${normalizeForSearch(displayTitle(name))}|${year ?? ''}';
 
 final _seTag = RegExp(r'S\d{1,2}\s*E\d{1,3}', caseSensitive: false);

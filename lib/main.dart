@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:window_manager/window_manager.dart';
+import 'dart:io' show Platform;
 
 import 'app.dart';
 import 'core/theme.dart';
@@ -25,6 +27,13 @@ Future<void> main() async {
     ErrorWidget.builder = (details) => const _SoftError();
 
     MediaKit.ensureInitialized();
+    if (Platform.isWindows || Platform.isMacOS) {
+      try {
+        await windowManager.ensureInitialized();
+        await windowManager.setMinimumSize(const Size(900, 600));
+        await windowManager.setTitle('Sahra');
+      } catch (_) {}
+    }
     try {
       await AppState.instance.init();
     } catch (e) {

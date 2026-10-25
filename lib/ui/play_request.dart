@@ -1,3 +1,5 @@
+import '../data/models.dart';
+
 /// Everything the player needs to play, persist progress, and scrobble.
 class PlayRequest {
   final String kind; // live | movie | episode
@@ -14,6 +16,8 @@ class PlayRequest {
   final String? year;
   final int startMs;
   final List<PlayRequest> queue; // following episodes
+  final List<MediaItem> channels; // live: the list being zapped through
+  final int channelIndex;
 
   const PlayRequest({
     required this.kind,
@@ -30,6 +34,8 @@ class PlayRequest {
     this.year,
     this.startMs = 0,
     this.queue = const [],
+    this.channels = const [],
+    this.channelIndex = 0,
   });
 
   bool get isLive => kind == 'live';
@@ -50,5 +56,7 @@ class PlayRequest {
         year: year,
         startMs: startMs ?? this.startMs,
         queue: queue ?? this.queue,
+        channels: channels,
+        channelIndex: channelIndex,
       );
 }

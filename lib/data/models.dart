@@ -103,17 +103,40 @@ class Category {
   String get title => cleanCategory(name);
 }
 
-/// Keeps the first occurrence of each title (drops FHD/4K/SD duplicates).
+/// Collapses FHD/4K/SD copies of the same title, keeping the best quality
+/// copy at the position of the first one seen.
 List<MediaItem> dedupeItems(Iterable<MediaItem> items, {int? limit}) {
-  final seen = <String>{};
+  final index = <String, int>{};
   final out = <MediaItem>[];
   for (final m in items) {
-    if (!seen.add(dedupeKey(m.name, m.year))) continue;
+    final k = m.dedupeKey;
+    final at = index[k];
+    if (at != null) {
+      if (m.quality > out[at].quality) out[at] = m;
+      continue;
+    }
+    if (limit != null && out.length >= limit) continue;
+    index[k] = out.length;
     out.add(m);
-    if (limit != null && out.length >= limit) break;
   }
   return out;
 }
+
+final _q4k = RegExp(r'\b(4K|UHD|2160P?)\b', caseSensitive: false);
+final _qFhd = RegExp(r'\b(FHD|1080P?)\b', caseSensitive: false);
+final _qHd = RegExp(r'\b(HD|720P?)\b', caseSensitive: false);
+final _qLow = RegExp(r'\b(SD|LOW|480P?|360P?)\b', caseSensitive: false);
+
+/// 4 = 4K, 3 = FHD, 2 = HD / unknown, 1 = SD / low.
+int qualityOf(String name) {
+  if (_q4k.hasMatch(name)) return 4;
+  if (_qFhd.hasMatch(name)) return 3;
+  if (_qLow.hasMatch(name)) return 1;
+  if (_qHd.hasMatch(name)) return 2;
+  return 2;
+}
+
+String qualityLabel(int q) => switch (q) { 4 => '4K', 3 => 'FHD', 1 => 'SD', _ => 'HD' };
 
 class MediaItem {
   final MediaKind kind;
@@ -130,7 +153,7 @@ class MediaItem {
   final String? plot;
   final String? genre;
 
-  const MediaItem({
+  MediaItem({
     required this.kind,
     required this.id,
     required this.name,
@@ -146,8 +169,13 @@ class MediaItem {
     this.genre,
   });
 
-  /// Clean, user-facing title.
-  String get title => displayTitle(name);
+  /// Clean, user-facing title (computed once).
+  late final String title = displayTitle(name);
+  late final String dedupeKey = dedupeKeyOf(name, year);
+  late final int quality = qualityOf(name);
+
+  /// Provider ratings are often junk (years, 10.0 defaults): keep only 0 < r < 10.
+  bool get hasRating => rating > 0 && rating < 10;
 
   factory MediaItem.fromRow(Map<String, dynamic> r) => MediaItem(
         kind: MediaKindX.parse(r['kind'] as String),
@@ -155,7 +183,7 @@ class MediaItem {
         name: r['name'] as String,
         image: r['icon'] as String?,
         categoryId: r['category_id'] as String?,
-        rating: (r['rating'] as num?)?.toDouble() ?? 0,
+        rating: _sane((r['rating'] as num?)?.toDouble() ?? 0),
         added: (r['added'] as int?) ?? 0,
         ext: r['ext'] as String?,
         year: r['year'] as String?,
@@ -165,6 +193,8 @@ class MediaItem {
         genre: r['genre'] as String?,
       );
 }
+
+double _sane(double r) => (r > 0 && r < 10) ? r : 0;
 
 // ---------- series episodes ----------
 

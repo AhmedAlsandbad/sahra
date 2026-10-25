@@ -36,7 +36,7 @@ class _HoverableState extends State<Hoverable> {
             decoration: BoxDecoration(
               borderRadius: widget.radius,
               boxShadow: _hover
-                  ? [BoxShadow(color: kAccent.withValues(alpha: 0.25), blurRadius: 18)]
+                  ? [BoxShadow(color: kAccent.withValues(alpha: 0.25), blurRadius: 12)]
                   : [],
             ),
             child: widget.child,
@@ -70,8 +70,8 @@ class PosterCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: 200, fallbackText: item.title),
-                  if (item.rating > 0)
+                  NetImage(item.image, decodeWidth: 300, fallbackText: item.title),
+                  if (item.hasRating)
                     PositionedDirectional(
                       top: 8,
                       start: 8,
@@ -105,29 +105,53 @@ class PosterCard extends StatelessWidget {
 class ChannelCard extends StatelessWidget {
   final MediaItem item;
   final VoidCallback onTap;
-  ChannelCard({super.key, required this.item, required this.onTap});
+  final bool favorite;
+  final VoidCallback? onFavorite;
+  ChannelCard({super.key, required this.item, required this.onTap, this.favorite = false, this.onFavorite});
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(14);
     return Hoverable(
       onTap: onTap,
       radius: radius,
       child: Container(
-        decoration: BoxDecoration(color: kSurface2, borderRadius: radius),
-        padding: EdgeInsets.all(12),
-        child: Column(
+        decoration: BoxDecoration(
+          color: kSurface2,
+          borderRadius: radius,
+          border: Border.all(color: kStroke),
+        ),
+        child: Stack(
           children: [
-            Expanded(
-              child: NetImage(item.image,
-                  fit: BoxFit.contain, decodeWidth: 160, fallbackText: item.title),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: NetImage(item.image,
+                        fit: BoxFit.contain, decodeWidth: 200, fallbackText: item.title),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ],
+              ),
             ),
-            SizedBox(height: 8),
-            Text(item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            if (onFavorite != null)
+              PositionedDirectional(
+                top: 2,
+                end: 2,
+                child: IconButton(
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  onPressed: onFavorite,
+                  icon: Icon(favorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                      color: favorite ? kAccent : const Color(0x80FFFFFF)),
+                ),
+              ),
           ],
         ),
       ),
@@ -339,8 +363,9 @@ class _ShelfRowState extends State<ShelfRow> {
                     padding: EdgeInsets.symmetric(horizontal: 32, vertical: 6),
                     itemCount: widget.count,
                     separatorBuilder: (_, __) => SizedBox(width: 16),
-                    itemBuilder: (c, i) =>
-                        SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
+                    itemBuilder: (c, i) => RepaintBoundary(
+                      child: SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
+                    ),
                   ),
                   // Physical left / right arrows regardless of text direction.
                   _arrow(Icons.chevron_left_rounded, -1, left: true),

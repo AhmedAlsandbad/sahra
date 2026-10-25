@@ -96,14 +96,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     final genre = (_tmdb?.genres.isNotEmpty ?? false)
         ? _tmdb!.genres.take(3).join(' / ')
         : (toStr(info['genre']) ?? it.genre);
-    final rating = _tmdb?.vote ?? it.rating;
+    final rating = _tmdb?.vote ?? (it.hasRating ? it.rating : 0.0);
     final meta = <String>[
       if (rating > 0) '★ ${rating.toStringAsFixed(1)}',
       if (it.year != null) it.year!,
       if (seasons.isNotEmpty) s.ar ? '${seasons.length} مواسم' : '${seasons.length} seasons',
       if (genre != null) genre,
     ];
-    final backdrop = _tmdb?.backdrop ?? firstStr(info['backdrop_path']) ?? it.backdrop ?? it.image;
+    final backdrop = firstStr(info['backdrop_path']) ?? it.backdrop;
+    final poster = _tmdb?.poster ?? it.image ?? toStr(info['cover']);
 
     return Scaffold(
       body: ValueListenableBuilder<int>(
@@ -137,6 +138,8 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                 child: DetailHeader(
                   title: it.title,
                   backdrop: backdrop,
+                  hd: _tmdb?.backdrop,
+                  poster: poster,
                   logo: _tmdb?.logo,
                   meta: meta,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? it.plot,

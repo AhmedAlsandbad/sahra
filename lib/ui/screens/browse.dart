@@ -34,9 +34,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
   bool get _live => widget.kind == MediaKind.live;
 
   void _reload() {
-    if (_version == app.catalogTick.value) return;
-    _version = app.catalogTick.value;
-    _cats = app.catalog.categories(widget.kind);
+    final v = app.catalogTick.value * 1000 + app.layoutTick.value;
+    if (_version == v) return;
+    _version = v;
+    final hidden = app.prefs.hiddenSections;
+    _cats = app.catalog
+        .categories(widget.kind)
+        .where((c) => !hidden.contains('${widget.kind.key}:${c.id}'))
+        .toList();
     if (_cat != null && !_cats.any((c) => c.id == _cat)) _cat = null;
     if (!_live) {
       final withArt = app.db.raw
@@ -86,6 +91,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int>(
+      valueListenable: app.layoutTick,
+      builder: (context, _, __) => ValueListenableBuilder<int>(
       valueListenable: app.catalogTick,
       builder: (context, _, __) {
         _reload();
@@ -183,7 +190,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     final it = _grid[i];
                     return _live
                         ? ChannelCard(item: it, onTap: () => openItem(context, it))
-                        : PosterCard(item: it, onTap: () => openItem(context, it));
+                        : RepaintBoundary(child: PosterCard(item: it, onTap: () => openItem(context, it)));
                   },
                 ),
               ),
@@ -192,21 +199,31 @@ class _BrowseScreenState extends State<BrowseScreen> {
           ],
         );
       },
+    ),
     );
   }
 }
 
-class _SectionShelf extends StatelessWidget {
+class _SectionShelf extends StatefulWidget {
   final MediaKind kind;
   final Category category;
   final VoidCallback onSeeAll;
   const _SectionShelf({required this.kind, required this.category, required this.onSeeAll});
 
   @override
+  State<_SectionShelf> createState() => _SectionShelfState();
+}
+
+class _SectionShelfState extends State<_SectionShelf> {
+  late final List<MediaItem> items = dedupeItems(
+      AppState.instance.catalog.items(widget.kind, categoryId: widget.category.id, limit: 80),
+      limit: 30);
+
+  @override
   Widget build(BuildContext context) {
-    final app = AppState.instance;
     final s = S.of(context);
-    final items = dedupeItems(app.catalog.items(kind, categoryId: category.id, limit: 60), limit: 30);
+    final category = widget.category;
+    final onSeeAll = widget.onSeeAll;
     if (items.isEmpty) return SizedBox.shrink();
     return Stack(
       children: [

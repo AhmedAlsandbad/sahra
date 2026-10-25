@@ -11,7 +11,31 @@ class CastMember {
   final String name;
   final String? character;
   final String? photo;
-  const CastMember(this.name, this.character, this.photo);
+  final int? id;
+  const CastMember(this.name, this.character, this.photo, [this.id]);
+}
+
+class PersonInfo {
+  final int id;
+  final String name;
+  final String? photo;
+  final String? bio;
+  final String? birthday;
+  final String? place;
+  final String? department;
+  final List<TmdbRef> movies;
+  final List<TmdbRef> shows;
+  const PersonInfo({
+    required this.id,
+    required this.name,
+    this.photo,
+    this.bio,
+    this.birthday,
+    this.place,
+    this.department,
+    this.movies = const [],
+    this.shows = const [],
+  });
 }
 
 class TmdbRef {
@@ -144,7 +168,7 @@ class TmdbService {
         final name = toStr(c['name']);
         if (name == null) continue;
         final p = path(c['profile_path']);
-        cast.add(CastMember(name, toStr(c['character']), p == null ? null : img(p, 'w185')));
+        cast.add(CastMember(name, toStr(c['character']), p == null ? null : img(p, 'w185'), toInt(c['id'])));
       }
     }
 
@@ -188,6 +212,57 @@ class TmdbService {
       cast: cast,
       related: related,
     );
+  }
+
+  /// Actor / crew page data (bio + filmography), cached for 30 days.
+  Future<PersonInfo?> person(int id, String language) async {
+    if (!enabled) return null;
+    try {
+      final j = await catalog.details('tmdb:person:$id:$language', () async {
+        final r = await _get('/person/$id', {
+          'language': language == 'ar' ? 'ar' : 'en-US',
+          'append_to_response': 'combined_credits',
+        });
+        if (r == null) return <String, dynamic>{'_none': true};
+        // Arabic bios are often empty: fall back to English.
+        if (language == 'ar' && (toStr(r['biography']) == null)) {
+          final en = await _get('/person/$id', {'language': 'en-US'});
+          if (en != null) r['biography'] = en['biography'];
+        }
+        return r;
+      }, maxAge: const Duration(days: 30));
+      if (j['_none'] == true) return null;
+
+      final movies = <TmdbRef>[];
+      final shows = <TmdbRef>[];
+      final credits = j['combined_credits'];
+      if (credits is Map && credits['cast'] is List) {
+        final list = (credits['cast'] as List).whereType<Map>().toList()
+          ..sort((a, b) => ((b['popularity'] as num?) ?? 0).compareTo((a['popularity'] as num?) ?? 0));
+        for (final c in list) {
+          final cid = toInt(c['id']);
+          final t = toStr(c['title']) ?? toStr(c['name']);
+          if (cid == null || t == null) continue;
+          final ref = TmdbRef(cid, t, toStr(c['original_title']) ?? toStr(c['original_name']),
+              extractYear(toStr(c['release_date']) ?? toStr(c['first_air_date'])));
+          (c['media_type'] == 'tv' ? shows : movies).add(ref);
+        }
+      }
+      final p = toStr(j['profile_path']);
+      return PersonInfo(
+        id: id,
+        name: toStr(j['name']) ?? '',
+        photo: p == null ? null : img(p, 'h632'),
+        bio: toStr(j['biography']),
+        birthday: toStr(j['birthday']),
+        place: toStr(j['place_of_birth']),
+        department: toStr(j['known_for_department']),
+        movies: movies,
+        shows: shows,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Maps TMDB recommendations onto titles that exist in the user's library,

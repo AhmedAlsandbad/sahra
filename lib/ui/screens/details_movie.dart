@@ -21,6 +21,20 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
   bool _loading = true;
+  late final List<MediaItem> _versions = _findVersions();
+  late MediaItem _selected = _versions.isNotEmpty ? _versions.first : widget.item;
+
+  /// Other copies of the same movie (4K / FHD / HD / SD), best first.
+  List<MediaItem> _findVersions() {
+    final it = widget.item;
+    final same = app.catalog
+        .search(it.title, limit: 60)
+        .where((m) => m.kind == MediaKind.movie && m.dedupeKey == it.dedupeKey)
+        .toList();
+    if (!same.any((m) => m.id == it.id)) same.add(it);
+    same.sort((a, b) => b.quality.compareTo(a.quality));
+    return same;
+  }
   late bool _fav = app.catalog.isFavorite(MediaKind.movie, widget.item.id);
 
   Map<String, dynamic> get _info =>
@@ -69,18 +83,16 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     final genre = (_tmdb?.genres.isNotEmpty ?? false)
         ? _tmdb!.genres.take(3).join(' / ')
         : toStr(info['genre']);
-    final rating = _tmdb?.vote ?? (it.rating > 0 ? it.rating : toDouble(info['rating']));
+    final rawRating = _tmdb?.vote ?? (it.hasRating ? it.rating : toDouble(info['rating']));
+    final rating = (rawRating > 0 && rawRating < 10) ? rawRating : 0.0;
     final meta = <String>[
       if (rating > 0) '★ ${rating.toStringAsFixed(1)}',
       if (it.year != null) it.year!,
       if (formatRuntime(s, runtime).isNotEmpty) formatRuntime(s, runtime),
       if (genre != null) genre,
     ];
-    final backdrop = _tmdb?.backdrop ??
-        firstStr(info['backdrop_path']) ??
-        toStr(info['cover_big']) ??
-        toStr(info['movie_image']) ??
-        it.image;
+    final backdrop = firstStr(info['backdrop_path']) ?? toStr(info['cover_big']) ?? toStr(info['movie_image']);
+    final poster = _tmdb?.poster ?? it.image ?? toStr(info['movie_image']);
 
     return Scaffold(
       body: ValueListenableBuilder<int>(
@@ -94,6 +106,8 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                 child: DetailHeader(
                   title: it.title,
                   backdrop: backdrop,
+                  hd: _tmdb?.backdrop,
+                  poster: poster,
                   logo: _tmdb?.logo,
                   meta: meta,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? toStr(info['description']),
@@ -101,7 +115,9 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                     PlayButton(
                       label: canResume ? s.resume : s.play,
                       progress: canResume ? saved!.fraction : null,
-                      onPressed: () => playMovie(context, it, _details),
+                      onPressed: () => _selected.id == it.id
+                          ? playMovie(context, it, _details)
+                          : playMovie(context, _selected, null),
                     ),
                     if (canResume)
                       SecondaryButton(
@@ -116,7 +132,17 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                           () => _fav = app.catalog.toggleFavorite(MediaKind.movie, it.id)),
                     ),
                   ],
-                  below: canResume
+                  below: _versions.length > 1
+                      ? Wrap(spacing: 8, runSpacing: 8, children: [
+                          for (final v in _versions)
+                            ChoiceChip(
+                              label: Text(qualityLabel(v.quality)),
+                              selected: v.id == _selected.id,
+                              showCheckmark: false,
+                              onSelected: (_) => setState(() => _selected = v),
+                            ),
+                        ])
+                      : canResume
                       ? Text(s.minutesLeft(saved!.minutesLeft),
                           style: const TextStyle(color: Colors.white70))
                       : null,

@@ -5,6 +5,16 @@ import 'package:http/http.dart' as http;
 
 import 'models.dart';
 
+class EpgEntry {
+  final String title;
+  final DateTime start;
+  final DateTime end;
+  final String description;
+  const EpgEntry(this.title, this.start, this.end, this.description);
+
+  bool isNow(DateTime t) => !t.isBefore(start) && t.isBefore(end);
+}
+
 class XtreamException implements Exception {
   final String message;
   XtreamException(this.message);
@@ -69,6 +79,37 @@ class XtreamApi {
     final j = await _get({'action': 'get_series_info', 'series_id': '$id'},
         timeout: const Duration(seconds: 30));
     return j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{};
+  }
+
+  /// Now / next programmes for a live channel (titles are base64 on most panels).
+  Future<List<EpgEntry>> shortEpg(int streamId, {int limit = 4}) async {
+    final j = await _get({'action': 'get_short_epg', 'stream_id': '$streamId', 'limit': '$limit'},
+        timeout: const Duration(seconds: 12));
+    final list = j is Map ? j['epg_listings'] : null;
+    if (list is! List) return const [];
+    final out = <EpgEntry>[];
+    for (final e in list.whereType<Map>()) {
+      final start = toInt(e['start_timestamp']);
+      final end = toInt(e['stop_timestamp']);
+      if (start == null || end == null) continue;
+      out.add(EpgEntry(
+        _b64(toStr(e['title']) ?? ''),
+        DateTime.fromMillisecondsSinceEpoch(start * 1000),
+        DateTime.fromMillisecondsSinceEpoch(end * 1000),
+        _b64(toStr(e['description']) ?? ''),
+      ));
+    }
+    out.sort((a, b) => a.start.compareTo(b.start));
+    return out;
+  }
+
+  static String _b64(String s) {
+    if (s.isEmpty) return s;
+    try {
+      return utf8.decode(base64.decode(base64.normalize(s)), allowMalformed: true).trim();
+    } catch (_) {
+      return s;
+    }
   }
 
   String get _cred =>

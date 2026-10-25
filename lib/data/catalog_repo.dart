@@ -34,10 +34,30 @@ class CatalogRepo {
       .map((r) => Category(r['id'] as String, r['name'] as String))
       .toList();
 
+  Map<String, int> categoryCounts(MediaKind kind) => {
+        for (final r in db.raw.select(
+            'SELECT category_id AS c, COUNT(*) AS n FROM items WHERE kind = ? GROUP BY category_id',
+            [kind.key]))
+          if (r['c'] != null) (r['c'] as String): (r['n'] as int),
+      };
+
+  List<MediaItem> byIds(MediaKind kind, List<int> ids) {
+    if (ids.isEmpty) return const [];
+    final rows = db.raw.select(
+        'SELECT * FROM items WHERE kind = ? AND id IN (${List.filled(ids.length, '?').join(',')})',
+        [kind.key, ...ids]);
+    final map = {for (final r in rows) r['id'] as int: MediaItem.fromRow(r)};
+    return [for (final id in ids) if (map[id] != null) map[id]!];
+  }
+
+  Set<int> favoriteIds(MediaKind kind) => {
+        for (final r in db.raw.select('SELECT id FROM favorites WHERE kind = ?', [kind.key])) r['id'] as int,
+      };
+
   String _order(SortMode s, MediaKind kind) => switch (s) {
         SortMode.recent => kind == MediaKind.live ? 'num, name' : 'added DESC',
         SortMode.name => 'name COLLATE NOCASE',
-        SortMode.rating => 'rating DESC, added DESC',
+        SortMode.rating => 'CASE WHEN rating > 0 AND rating < 10 THEN rating ELSE 0 END DESC, added DESC',
       };
 
   List<MediaItem> items(MediaKind kind,

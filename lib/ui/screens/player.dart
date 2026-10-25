@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -12,6 +14,8 @@ import '../../data/models.dart';
 import '../../data/progress_repo.dart';
 import '../../data/trakt.dart';
 import '../../state/app_state.dart';
+import '../../data/xtream_api.dart';
+import '../launcher.dart' show liveRequest;
 import '../play_request.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -124,6 +128,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'stream-lavf-o':
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
       'hwdec': 'auto-safe',
+      // Sharper scaling than mpv's bilinear default.
+      'scale': 'spline36',
+      'cscale': 'spline36',
+      'dscale': 'mitchell',
+      'correct-downscaling': 'yes',
+      'linear-downscaling': 'yes',
     };
     try {
       await player.setVolume(_volume);
@@ -191,6 +201,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _ready = true;
     if (!r.isLive) unawaited(_resolveTrakt(r, session));
+    if (r.isLive) unawaited(_loadEpg(r));
   }
 
   Future<void> _resolveTrakt(PlayRequest r, int session) async {
@@ -385,8 +396,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _closing = true;
+    if (_fullscreen) {
+      try {
+        windowManager.setFullScreen(false);
+      } catch (_) {}
+    }
     _saveTimer?.cancel();
     _toastTimer?.cancel();
+    _epgTimer?.cancel();
     _save();
     _scrobble('stop');
     for (final s in _subs) {
@@ -396,6 +413,118 @@ class _PlayerScreenState extends State<PlayerScreen> {
     player.dispose();
     super.dispose();
   }
+
+  // ------------------------------------------------------ live: EPG + zapping
+
+  List<EpgEntry> _epg = const [];
+  Timer? _epgTimer;
+
+  Future<void> _loadEpg(PlayRequest r) async {
+    _epgTimer?.cancel();
+    _epg = const [];
+    if (!r.isLive) return;
+    Future<void> fetch() async {
+      try {
+        final e = await app.api.shortEpg(r.id);
+        if (mounted && current.id == r.id) setState(() => _epg = e);
+      } catch (_) {}
+    }
+    await fetch();
+    _epgTimer = Timer.periodic(const Duration(minutes: 5), (_) => fetch());
+  }
+
+  String? _epgLine(S s) {
+    if (_epg.isEmpty) return null;
+    final now = DateTime.now();
+    final i = _epg.indexWhere((e) => e.isNow(now));
+    String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    if (i < 0) return '${s.ar ? 'بعده' : 'Next'}: ${_epg.first.title} (${hm(_epg.first.start)})';
+    final cur = _epg[i];
+    final next = i + 1 < _epg.length ? _epg[i + 1] : null;
+    return '${s.ar ? 'الآن' : 'Now'}: ${cur.title} ${hm(cur.start)}–${hm(cur.end)}'
+        '${next != null ? '   ·   ${s.ar ? 'بعده' : 'Next'}: ${next.title} ${hm(next.start)}' : ''}';
+  }
+
+  /// Channel up / down through the list the channel was opened from.
+  void _zap(int delta) {
+    final r = current;
+    if (!r.isLive || r.channels.length < 2) return;
+    final n = r.channels.length;
+    final idx = (r.channelIndex + delta) % n;
+    final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
+    setState(() => current = next);
+    _flash(next.title);
+    _open(next);
+  }
+
+  // ------------------------------------------------------------ fullscreen
+
+  bool _fullscreen = false;
+  static bool get _desktop => Platform.isWindows || Platform.isMacOS;
+
+  /// Real window fullscreen (the player stays on the same screen, so overlays
+  /// like Skip intro / Next episode keep working).
+  Future<void> _toggleFullscreen([bool? value]) async {
+    if (!_desktop) return;
+    final next = value ?? !_fullscreen;
+    _fullscreen = next;
+    try {
+      await windowManager.setFullScreen(next);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  void _seekBy(int seconds) {
+    final d = player.state.duration;
+    var target = player.state.position + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (d > Duration.zero && target > d) target = d;
+    player.seek(target);
+  }
+
+  Map<ShortcutActivator, VoidCallback> get _keys => {
+        const SingleActivator(LogicalKeyboardKey.space): () => player.playOrPause(),
+        const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () => player.playOrPause(),
+        const SingleActivator(LogicalKeyboardKey.keyK): () => player.playOrPause(),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seekBy(-10),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seekBy(10),
+        const SingleActivator(LogicalKeyboardKey.keyJ): () => _seekBy(-10),
+        const SingleActivator(LogicalKeyboardKey.keyL): () => _seekBy(10),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _setVolume(_volume + 5),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _setVolume(_volume - 5),
+        const SingleActivator(LogicalKeyboardKey.keyF): () => _toggleFullscreen(),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_fullscreen) {
+            _toggleFullscreen(false);
+          } else {
+            Navigator.of(context).maybePop();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyB): () => _setBrightness(_brightness + 5),
+        const SingleActivator(LogicalKeyboardKey.keyB, shift: true): () => _setBrightness(_brightness - 5),
+        const SingleActivator(LogicalKeyboardKey.keyM): () => _setVolume(_volume > 0 ? 0 : 100),
+        const SingleActivator(LogicalKeyboardKey.keyN): () => _playNext(),
+        const SingleActivator(LogicalKeyboardKey.pageUp): () => _zap(-1),
+        const SingleActivator(LogicalKeyboardKey.pageDown): () => _zap(1),
+        const SingleActivator(LogicalKeyboardKey.channelUp): () => _zap(-1),
+        const SingleActivator(LogicalKeyboardKey.channelDown): () => _zap(1),
+        const SingleActivator(LogicalKeyboardKey.keyS): () {
+          if (_showSkip) _skipIntro();
+        },
+      };
+
+  List<Widget> _bottomBar() => [
+        const MaterialDesktopPlayOrPauseButton(),
+        const MaterialDesktopVolumeButton(),
+        const MaterialDesktopPositionIndicator(),
+        const Spacer(),
+        IconButton(
+          tooltip: 'F',
+          onPressed: () => _toggleFullscreen(),
+          icon: Icon(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+              color: Colors.white, size: 28),
+        ),
+      ];
 
   // ------------------------------------------------------ picture & sound
 
@@ -443,7 +572,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         IconButton(
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(Icons.arrow_back_rounded, color: Colors.white),
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: () =>
+              _fullscreen ? _toggleFullscreen(false) : Navigator.of(context).maybePop(),
         ),
       SizedBox(width: 8),
       Expanded(
@@ -456,14 +586,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
-            if (current.subtitle != null)
-              Text(current.subtitle!,
+            if ((current.isLive ? _epgLine(s) : current.subtitle) case final sub?)
+              Text(sub,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
           ],
         ),
       ),
+      if (current.isLive && current.channels.length > 1) ...[
+        IconButton(
+          tooltip: 'PageUp',
+          icon: Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white),
+          onPressed: () => _zap(-1),
+        ),
+        IconButton(
+          tooltip: 'PageDown',
+          icon: Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white),
+          onPressed: () => _zap(1),
+        ),
+      ],
       IconButton(
         tooltip: s.ar ? 'الصوت والصورة' : 'Picture & sound',
         icon: Icon(Icons.tune_rounded, color: _panel ? kAccent : Colors.white),
@@ -487,11 +629,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final desktopNormal = MaterialDesktopVideoControlsThemeData(
+      toggleFullscreenOnDoublePress: false,
+      keyboardShortcuts: _keys,
+      bottomButtonBar: _bottomBar(),
       seekBarThumbColor: kAccent,
       seekBarPositionColor: kAccent,
       topButtonBar: _topBar(context, fullscreen: false),
     );
     final desktopFull = MaterialDesktopVideoControlsThemeData(
+      toggleFullscreenOnDoublePress: false,
+      keyboardShortcuts: _keys,
+      bottomButtonBar: _bottomBar(),
       seekBarThumbColor: kAccent,
       seekBarPositionColor: kAccent,
       topButtonBar: _topBar(context, fullscreen: true),
@@ -537,9 +685,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Directionality(
                 // Seek bars / transport controls stay LTR even in Arabic UI.
                 textDirection: TextDirection.ltr,
-                child: Video(
-                  controller: controller,
-                  fill: Colors.black,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onDoubleTap: _desktop ? () => _toggleFullscreen() : null,
+                  child: Video(
+                    controller: controller,
+                    fill: Colors.black,
+                  ),
                 ),
               ),
               if (_toast != null)

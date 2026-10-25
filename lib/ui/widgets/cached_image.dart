@@ -111,7 +111,7 @@ class NetImage extends StatelessWidget {
       fit: fit,
       alignment: alignment,
       gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
+      filterQuality: FilterQuality.high,
       frameBuilder: (context, child, frame, sync) {
         if (sync) return child;
         return AnimatedOpacity(

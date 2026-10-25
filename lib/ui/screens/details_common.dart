@@ -7,6 +7,8 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/tmdb.dart';
 import '../launcher.dart';
+import 'person.dart';
+import '../widgets/backdrop.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 
@@ -14,6 +16,8 @@ import '../widgets/cards.dart';
 class DetailHeader extends StatelessWidget {
   final String title;
   final String? backdrop;
+  final String? hd;
+  final String? poster;
   final String? logo;
   final List<String> meta;
   final String? plot;
@@ -24,6 +28,8 @@ class DetailHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.backdrop,
+    this.hd,
+    this.poster,
     this.logo,
     this.meta = const [],
     this.plot,
@@ -41,27 +47,7 @@ class DetailHeader extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          NetImage(backdrop, alignment: Alignment.topCenter),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x330A0B10), Color(0x000A0B10), Color(0xB30A0B10), kBg],
-                stops: [0, 0.3, 0.75, 1],
-              ),
-            ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.centerStart.resolve(dir),
-                end: AlignmentDirectional.centerEnd.resolve(dir),
-                colors: [Color(0xF00A0B10), Color(0x000A0B10)],
-                stops: [0, 0.7],
-              ),
-            ),
-          ),
+          ArtBackdrop(hd: hd, fallback: backdrop, poster: poster),
           PositionedDirectional(
             start: 40,
             bottom: 36,
@@ -221,7 +207,12 @@ class CastSection extends StatelessWidget {
             separatorBuilder: (_, __) => SizedBox(width: 18),
             itemBuilder: (context, i) {
               final c = cast[i];
-              return SizedBox(
+              return InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => PersonScreen(member: c)),
+                ),
+                child: SizedBox(
                 width: 96,
                 child: Column(
                   children: [
@@ -253,6 +244,7 @@ class CastSection extends StatelessWidget {
                           style: TextStyle(color: kMuted, fontSize: 12)),
                   ],
                 ),
+              ),
               );
             },
           ),

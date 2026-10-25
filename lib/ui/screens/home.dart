@@ -11,7 +11,10 @@ import '../../data/models.dart';
 import '../../data/progress_repo.dart';
 import '../../data/tmdb.dart';
 import '../../state/app_state.dart';
+import '../../state/home_rows.dart';
 import '../launcher.dart';
+import '../widgets/backdrop.dart';
+import 'customize_home.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 
@@ -26,8 +29,11 @@ class HomeScreen extends StatelessWidget {
       builder: (context, _, __) {
         if (app.catalog.isEmpty) return const _FirstSync();
         return ValueListenableBuilder<int>(
-          valueListenable: app.progressTick,
-          builder: (context, _, __) => const _HomeBody(),
+          valueListenable: app.layoutTick,
+          builder: (context, _, __) => ValueListenableBuilder<int>(
+            valueListenable: app.progressTick,
+            builder: (context, _, __) => const _HomeBody(),
+          ),
         );
       },
     );
@@ -42,90 +48,77 @@ class _HomeBody extends StatefulWidget {
 }
 
 class _HomeBodyState extends State<_HomeBody> {
+  final app = AppState.instance;
   List<MediaItem> _featured = const [];
-  List<(String, List<MediaItem>)> _categoryRows = const [];
-  int _catalogVersion = -1;
+  List<String> _rows = const [];
+  final Map<String, List<MediaItem>> _catalogRows = {};
+  int _version = -1;
 
-  /// Catalog-derived rows only change after a sync, so cache them.
+  /// Catalog-derived rows only change after a sync or a layout edit, so they
+  /// are computed once and reused across rebuilds (no DB work while scrolling).
   void _prepare() {
-    final app = AppState.instance;
-    if (_catalogVersion == app.catalogTick.value) return;
-    _catalogVersion = app.catalogTick.value;
+    final v = app.catalogTick.value * 1000 + app.layoutTick.value;
+    if (_version == v) return;
+    _version = v;
+    _catalogRows.clear();
 
-    final rows = app.db.raw
+    final art = app.db.raw
         .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop IS NOT NULL "
-            'ORDER BY added DESC LIMIT 40')
-        .map(MediaItem.fromRow)
-        .toList();
-    var featured = dedupeItems(rows, limit: 6);
-    if (featured.isEmpty) {
-      featured = dedupeItems(app.catalog.recent(MediaKind.series, limit: 20), limit: 6);
-    }
-    if (featured.isEmpty) {
-      featured = dedupeItems(app.catalog.recent(MediaKind.movie, limit: 20), limit: 6);
-    }
+            'ORDER BY added DESC LIMIT 60')
+        .map(MediaItem.fromRow);
+    var featured = dedupeItems(art, limit: 6);
+    if (featured.isEmpty) featured = dedupeItems(app.catalog.recent(MediaKind.series, limit: 30), limit: 6);
     _featured = featured;
 
-    final out = <(String, List<MediaItem>)>[];
-    for (final kind in [MediaKind.series, MediaKind.movie]) {
-      var added = 0;
-      for (final c in app.catalog.categories(kind)) {
-        if (added >= 4) break;
-        final items = dedupeItems(app.catalog.items(kind, categoryId: c.id, limit: 60), limit: 24);
-        if (items.length < 8) continue;
-        out.add((c.title, items));
-        added++;
+    _rows = HomeRows.current(app);
+    for (final id in _rows) {
+      switch (id) {
+        case 'top10':
+          _catalogRows[id] = dedupeItems(app.catalog.recent(MediaKind.series, limit: 40), limit: 10);
+        case 'new_series':
+          _catalogRows[id] = dedupeItems(app.catalog.recent(MediaKind.series, limit: 80), limit: 30);
+        case 'new_movies':
+          _catalogRows[id] = dedupeItems(app.catalog.recent(MediaKind.movie, limit: 80), limit: 30);
+        case 'top_rated':
+          _catalogRows[id] = dedupeItems(
+              app.catalog.items(MediaKind.movie, sort: SortMode.rating, limit: 120).where((m) => m.hasRating),
+              limit: 30);
+        default:
+          final c = HomeRows.parseCat(id);
+          if (c != null) {
+            _catalogRows[id] = dedupeItems(app.catalog.items(c.$1, categoryId: c.$2, limit: 80), limit: 30);
+          }
       }
     }
-    _categoryRows = out;
   }
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final app = AppState.instance;
     _prepare();
-
-    final cont = app.progress.continueWatching();
-    final watching = app.progress.watchingSeries(limit: 20);
-    final watchingItems = <(MediaItem, SeriesProgress)>[
-      for (final w in watching)
-        if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
-    ];
-    final series = dedupeItems(app.catalog.recent(MediaKind.series, limit: 60), limit: 30);
-    final movies = dedupeItems(app.catalog.recent(MediaKind.movie, limit: 60), limit: 30);
-    final top = dedupeItems(
-      app.catalog.items(MediaKind.movie, sort: SortMode.rating, limit: 80).where((m) => m.rating > 0),
-      limit: 30,
-    );
-    final top10 = dedupeItems(
-      app.catalog.items(MediaKind.series, sort: SortMode.rating, limit: 60).where((m) => m.rating > 0),
-      limit: 10,
-    );
-    final favs = app.catalog.favorites();
     final inset = TopInset.of(context);
 
-    return CustomScrollView(
-      slivers: [
-        if (_featured.isNotEmpty)
-          SliverToBoxAdapter(child: HeroCarousel(items: _featured))
-        else
-          SliverToBoxAdapter(child: SizedBox(height: inset)),
-        SliverToBoxAdapter(
-          child: ShelfRow(
+    Widget rowFor(String id) {
+      switch (id) {
+        case 'continue':
+          final cont = app.progress.continueWatching();
+          return ShelfRow(
             title: s.continueWatching,
             count: cont.length,
             height: 236,
             itemWidth: 290,
             builder: (c, i) => ContinueCard(entry: cont[i], onTap: () => resumeEntry(c, cont[i])),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: ShelfRow(
+          );
+        case 'watching':
+          final watching = <(MediaItem, SeriesProgress)>[
+            for (final w in app.progress.watchingSeries(limit: 20))
+              if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
+          ];
+          return ShelfRow(
             title: s.watchingNow,
-            count: watchingItems.length,
+            count: watching.length,
             builder: (c, i) {
-              final (m, p) = watchingItems[i];
+              final (m, p) = watching[i];
               return PosterCard(
                 item: m,
                 progress: p.total == null ? null : p.fraction,
@@ -133,24 +126,50 @@ class _HomeBodyState extends State<_HomeBody> {
                 onTap: () => openItem(c, m),
               );
             },
-          ),
-        ),
-        SliverToBoxAdapter(child: _posterRow(s.favorites, favs)),
-        SliverToBoxAdapter(
-          child: ShelfRow(
+          );
+        case 'mylist':
+          final favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
+          return _posterRow(s.favorites, favs);
+        case 'top10':
+          final top = _catalogRows[id] ?? const [];
+          return ShelfRow(
             title: s.top10,
-            count: top10.length,
+            count: top.length,
             height: 230,
             itemWidth: 250,
-            builder: (c, i) => Top10Card(rank: i + 1, item: top10[i], onTap: () => openItem(c, top10[i])),
+            builder: (c, i) => Top10Card(rank: i + 1, item: top[i], onTap: () => openItem(c, top[i])),
+          );
+        default:
+          return _posterRow(HomeRows.label(app, s, id), _catalogRows[id] ?? const []);
+      }
+    }
+
+    return CustomScrollView(
+      cacheExtent: 600,
+      slivers: [
+        if (_featured.isNotEmpty)
+          SliverToBoxAdapter(child: HeroCarousel(items: _featured))
+        else
+          SliverToBoxAdapter(child: SizedBox(height: inset)),
+        SliverList.builder(
+          itemCount: _rows.length,
+          itemBuilder: (c, i) => rowFor(_rows[i]),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 30, 32, 56),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const CustomizeHomeScreen()),
+                ),
+                icon: const Icon(Icons.tune_rounded),
+                label: Text(s.customizeHome),
+              ),
+            ),
           ),
         ),
-        SliverToBoxAdapter(child: _posterRow(s.recentSeries, series)),
-        SliverToBoxAdapter(child: _posterRow(s.recentMovies, movies)),
-        SliverToBoxAdapter(child: _posterRow(s.topRated, top)),
-        for (final (title, items) in _categoryRows)
-          SliverToBoxAdapter(child: _posterRow(title, items)),
-        SliverToBoxAdapter(child: SizedBox(height: 56)),
       ],
     );
   }
@@ -203,7 +222,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
       child: Stack(
         children: [
           AnimatedSwitcher(
-            duration: Duration(milliseconds: 700),
+            duration: Duration(milliseconds: 450),
             child: HeroBanner(key: ValueKey('${items[_index].kind.key}:${items[_index].id}'), item: items[_index]),
           ),
           if (items.length > 1)
@@ -282,7 +301,6 @@ class _HeroBannerState extends State<HeroBanner> {
     final it = widget.item;
     final size = MediaQuery.sizeOf(context);
     final h = (size.height * 0.62).clamp(380.0, 640.0);
-    final backdrop = _tmdb?.backdrop ?? it.backdrop ?? it.image;
     final plot = _tmdb?.overview ?? it.plot;
 
     return SizedBox(
@@ -290,29 +308,7 @@ class _HeroBannerState extends State<HeroBanner> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          NetImage(backdrop, fallbackText: null, alignment: Alignment.topCenter),
-          // bottom fade into background
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00000000), Color(0x660A0B10), kBg],
-                stops: [0.35, 0.72, 1],
-              ),
-            ),
-          ),
-          // side fade behind the text
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.centerStart.resolve(Directionality.of(context)),
-                end: AlignmentDirectional.centerEnd.resolve(Directionality.of(context)),
-                colors: [Color(0xE60A0B10), Color(0x000A0B10)],
-                stops: [0.0, 0.65],
-              ),
-            ),
-          ),
+          ArtBackdrop(hd: _tmdb?.backdrop, fallback: it.backdrop, poster: _tmdb?.poster ?? it.image),
           PositionedDirectional(
             start: 40,
             bottom: 44,
@@ -338,7 +334,7 @@ class _HeroBannerState extends State<HeroBanner> {
                 Wrap(
                   spacing: 12,
                   children: [
-                    if (it.rating > 0)
+                    if (it.hasRating)
                       Text('★ ${it.rating.toStringAsFixed(1)}',
                           style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
                     if (it.year != null) Text(it.year!, style: TextStyle(color: Colors.white70)),

@@ -10,6 +10,7 @@ import 'data/models.dart';
 import 'state/app_state.dart';
 import 'ui/screens/browse.dart';
 import 'ui/screens/home.dart';
+import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
 import 'ui/screens/matches.dart';
 import 'ui/screens/my_list.dart';
@@ -63,7 +64,7 @@ class _ShellState extends State<Shell> {
     _Tab.series: BrowseScreen(kind: MediaKind.series),
     _Tab.movies: BrowseScreen(kind: MediaKind.movie),
     _Tab.matches: MatchesScreen(),
-    _Tab.live: BrowseScreen(kind: MediaKind.live),
+    _Tab.live: LiveScreen(),
     _Tab.myList: MyListScreen(),
     _Tab.search: SearchScreen(key: _searchKey),
     _Tab.settings: SettingsScreen(),

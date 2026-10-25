@@ -32,16 +32,22 @@ void openItem(BuildContext context, MediaItem item) {
 Future<void> _play(BuildContext context, PlayRequest r) =>
     Navigator.of(context, rootNavigator: true).push(_fade(PlayerScreen(request: r)));
 
-void playLive(BuildContext context, MediaItem item) {
-  _play(
-    context,
-    PlayRequest(
-      kind: 'live',
-      id: item.id,
-      url: _app.api.liveUrl(item.id),
-      title: item.title,
-      image: item.image,
-    ),
+void playLive(BuildContext context, MediaItem item, {List<MediaItem>? list}) {
+  _play(context, liveRequest(item, list: list));
+}
+
+PlayRequest liveRequest(MediaItem item, {List<MediaItem>? list}) {
+  _app.prefs.addRecentLive(item.id);
+  final channels = list ?? const <MediaItem>[];
+  final idx = channels.indexWhere((c) => c.id == item.id);
+  return PlayRequest(
+    kind: 'live',
+    id: item.id,
+    url: _app.api.liveUrl(item.id),
+    title: item.title,
+    image: item.image,
+    channels: idx < 0 ? const [] : channels,
+    channelIndex: idx < 0 ? 0 : idx,
   );
 }
 

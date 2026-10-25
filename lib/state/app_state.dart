@@ -16,6 +16,7 @@ import '../data/tmdb.dart';
 import '../data/trakt.dart';
 import '../data/xtream_api.dart';
 import '../ui/widgets/cached_image.dart';
+import 'prefs.dart';
 
 class SyncState {
   final bool running;
@@ -34,6 +35,10 @@ class AppState extends ChangeNotifier {
   late final ProgressRepo progress;
   late final TraktService trakt;
   late final TmdbService tmdb;
+  late final Prefs prefs;
+
+  /// Bumped when home layout / hidden sections change.
+  final layoutTick = ValueNotifier<int>(0);
 
   Account? account;
   XtreamApi? _api;
@@ -66,6 +71,7 @@ class AppState extends ChangeNotifier {
     progress = ProgressRepo(db);
     trakt = TraktService(db);
     tmdb = TmdbService(db, catalog);
+    prefs = Prefs(db);
 
     locale = Locale(db.getKv('locale') ?? 'ar');
     Palette.current = Palette.byId(db.getKv('theme'));
