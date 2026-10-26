@@ -1,0 +1,125 @@
+import 'dart:async';
+import 'dart:isolate';
+
+import '../core/db.dart';
+import '../core/normalize.dart';
+import 'models.dart';
+import 'xtream_api.dart';
+
+class EpgProgram {
+  final int streamId;
+  final DateTime start;
+  final DateTime end;
+  final String title;
+  final String? description;
+  const EpgProgram(this.streamId, this.start, this.end, this.title, this.description);
+
+  bool isLiveAt(DateTime t) => !t.isBefore(start) && t.isBefore(end);
+}
+
+/// Per-channel EPG cache in SQLite. Channels are fetched lazily (only the
+/// ones you look at, or the sports channels for match detection) and kept
+/// for a few hours, so the guide stays light.
+class EpgRepo {
+  final Db db;
+  EpgRepo(this.db);
+
+  static const maxAge = Duration(hours: 4);
+
+  bool _fresh(int id) {
+    final r = db.raw.select('SELECT fetched_at FROM epg_fetch WHERE stream_id = ?', [id]);
+    if (r.isEmpty) return false;
+    return DateTime.now().millisecondsSinceEpoch - (r.first['fetched_at'] as int) < maxAge.inMilliseconds;
+  }
+
+  void _store(int id, List<EpgEntry> list) {
+    db.raw.execute('BEGIN');
+    try {
+      db.raw.execute('DELETE FROM epg WHERE stream_id = ?', [id]);
+      final st = db.raw.prepare(
+          'INSERT OR REPLACE INTO epg(stream_id, start, stop, title, descr, norm) VALUES(?, ?, ?, ?, ?, ?)');
+      for (final e in list) {
+        st.execute([
+          id,
+          e.start.millisecondsSinceEpoch,
+          e.end.millisecondsSinceEpoch,
+          e.title,
+          e.description.isEmpty ? null : e.description,
+          normalizeForSearch(e.title),
+        ]);
+      }
+      st.dispose();
+      db.raw.execute('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)',
+          [id, DateTime.now().millisecondsSinceEpoch]);
+      db.raw.execute('COMMIT');
+    } catch (_) {
+      db.raw.execute('ROLLBACK');
+    }
+  }
+
+  /// Makes sure the given channels have fresh EPG, a few requests at a time.
+  Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6}) async {
+    final todo = ids.where((id) => !_fresh(id)).toList();
+    var i = 0;
+    Future<void> worker() async {
+      while (i < todo.length) {
+        final id = todo[i++];
+        try {
+          final list = await api.fullEpg(id);
+          _store(id, list);
+        } catch (_) {
+          // Mark as fetched anyway so a dead channel isn't retried constantly.
+          db.raw.execute('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)',
+              [id, DateTime.now().millisecondsSinceEpoch]);
+        }
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < concurrency; w++) worker()]);
+  }
+
+  List<EpgProgram> forChannel(int id, DateTime from, DateTime to) => db.raw
+      .select(
+        'SELECT * FROM epg WHERE stream_id = ? AND stop > ? AND start < ? ORDER BY start',
+        [id, from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
+      )
+      .map(_row)
+      .toList();
+
+  /// Programmes on the given channels whose (normalised) title contains any
+  /// of [terms], from now on.
+  List<EpgProgram> search(List<int> channels, List<String> terms, {Duration horizon = const Duration(days: 7)}) {
+    if (channels.isEmpty || terms.isEmpty) return const [];
+    final now = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch;
+    final until = DateTime.now().add(horizon).millisecondsSinceEpoch;
+    final like = terms.map((_) => 'norm LIKE ?').join(' OR ');
+    final rows = db.raw.select(
+      'SELECT * FROM epg WHERE stream_id IN (${List.filled(channels.length, '?').join(',')}) '
+      'AND stop > ? AND start < ? AND ($like) ORDER BY start',
+      [...channels, now, until, ...terms.map((t) => '%${normalizeForSearch(t)}%')],
+    );
+    return rows.map(_row).toList();
+  }
+
+  EpgProgram _row(Map<String, dynamic> r) => EpgProgram(
+        r['stream_id'] as int,
+        DateTime.fromMillisecondsSinceEpoch(r['start'] as int),
+        DateTime.fromMillisecondsSinceEpoch(r['stop'] as int),
+        r['title'] as String,
+        r['descr'] as String?,
+      );
+}
+
+/// Fetches EPG for [ids] on a background isolate (JSON parsing of hundreds
+/// of channels never touches the UI thread).
+Future<void> refreshEpgInBackground(String dbPath, Account account, List<int> ids) {
+  if (ids.isEmpty) return Future.value();
+  return Isolate.run(() async {
+    final db = Db.open(dbPath);
+    try {
+      await EpgRepo(db).ensure(XtreamApi(account), ids);
+    } finally {
+      db.raw.dispose();
+    }
+  });
+}

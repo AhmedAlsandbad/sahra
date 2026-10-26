@@ -1,7 +1,7 @@
 name: sahra
 description: Sahra - a fast, personal Xtream IPTV player for macOS, Windows and iOS.
 publish_to: "none"
-version: 0.3.0+4
+version: 0.4.0+5
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -28,6 +28,7 @@ dependencies:
   url_launcher: ^6.3.0
   google_fonts: ^6.2.1
   window_manager: ^0.4.3
+  local_notifier: ^0.1.6
 
 dev_dependencies:
   flutter_lints: ^4.0.0

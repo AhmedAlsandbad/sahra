@@ -1,0 +1,338 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../../core/normalize.dart';
+import '../../core/strings.dart';
+import '../../core/theme.dart';
+import '../../data/models.dart';
+import '../../state/app_state.dart';
+import '../launcher.dart';
+import '../widgets/cached_image.dart';
+
+/// Watch up to 4 live channels at once. Only the focused tile plays sound.
+class MultiviewScreen extends StatefulWidget {
+  final List<MediaItem> initial;
+  final List<MediaItem> pool;
+  const MultiviewScreen({super.key, required this.initial, required this.pool});
+
+  @override
+  State<MultiviewScreen> createState() => _MultiviewScreenState();
+}
+
+class _Slot {
+  final Player player;
+  final VideoController controller;
+  MediaItem? channel;
+  _Slot(this.player, this.controller);
+}
+
+class _MultiviewScreenState extends State<MultiviewScreen> {
+  final app = AppState.instance;
+  static const _max = 4;
+  final List<_Slot> _slots = [];
+  int _focus = 0;
+  bool _fullscreen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final ch in widget.initial.take(_max)) {
+      _addSlot(ch);
+    }
+    if (_slots.isEmpty) _addSlot(null);
+    _applyAudio();
+  }
+
+  _Slot _addSlot(MediaItem? ch) {
+    final p = Player(configuration: PlayerConfiguration(bufferSize: 24 * 1024 * 1024));
+    final slot = _Slot(p, VideoController(p));
+    _slots.add(slot);
+    _configure(p);
+    if (ch != null) _play(slot, ch);
+    return slot;
+  }
+
+  Future<void> _configure(Player p) async {
+    const props = {
+      'cache': 'yes',
+      'cache-secs': '30',
+      'demuxer-readahead-secs': '20',
+      'network-timeout': '20',
+      'hwdec': 'auto-safe',
+      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
+    };
+    try {
+      final dynamic native = p.platform;
+      for (final e in props.entries) {
+        try {
+          await native.setProperty(e.key, e.value);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _play(_Slot slot, MediaItem ch) {
+    slot.channel = ch;
+    app.prefs.addRecentLive(ch.id);
+    slot.player.open(Media(app.api.liveUrl(ch.id)));
+    _applyAudio();
+  }
+
+  void _applyAudio() {
+    for (var i = 0; i < _slots.length; i++) {
+      _slots[i].player.setVolume(i == _focus ? 100 : 0);
+    }
+  }
+
+  void _remove(int i) {
+    final s = _slots.removeAt(i);
+    s.player.dispose();
+    if (_focus >= _slots.length) _focus = _slots.isEmpty ? 0 : _slots.length - 1;
+    if (_slots.isEmpty) _addSlot(null);
+    _applyAudio();
+    setState(() {});
+  }
+
+  Future<void> _pick(int? index) async {
+    final ch = await showDialog<MediaItem>(
+      context: context,
+      builder: (_) => _ChannelPicker(pool: widget.pool),
+    );
+    if (ch == null || !mounted) return;
+    setState(() {
+      if (index == null) {
+        if (_slots.length < _max) {
+          _addSlot(ch);
+          _focus = _slots.length - 1;
+        }
+      } else {
+        _play(_slots[index], ch);
+        _focus = index;
+      }
+      _applyAudio();
+    });
+  }
+
+  Future<void> _toggleFullscreen() async {
+    if (!(Platform.isWindows || Platform.isMacOS)) return;
+    _fullscreen = !_fullscreen;
+    try {
+      await windowManager.setFullScreen(_fullscreen);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    if (_fullscreen) {
+      try {
+        windowManager.setFullScreen(false);
+      } catch (_) {}
+    }
+    for (final s in _slots) {
+      s.player.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final n = _slots.length;
+    final cols = n == 1 ? 1 : 2;
+    final rows = n <= 2 ? 1 : 2;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_fullscreen) {
+            _toggleFullscreen();
+          } else {
+            Navigator.of(context).maybePop();
+          }
+        },
+        for (var i = 0; i < 4; i++)
+          SingleActivator(LogicalKeyboardKey(0x00000000031 + i)): () {
+            if (i < _slots.length) setState(() {
+              _focus = i;
+              _applyAudio();
+            });
+          },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          appBar: _fullscreen
+              ? null
+              : AppBar(
+                  backgroundColor: kSurface,
+                  title: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview',
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  actions: [
+                    if (n < _max)
+                      TextButton.icon(
+                        onPressed: () => _pick(null),
+                        icon: const Icon(Icons.add_rounded),
+                        label: Text(s.ar ? 'ضيف قناة' : 'Add channel'),
+                      ),
+                    IconButton(
+                      tooltip: 'F',
+                      onPressed: _toggleFullscreen,
+                      icon: const Icon(Icons.fullscreen_rounded),
+                    ),
+                  ],
+                ),
+          body: LayoutBuilder(builder: (context, c) {
+            final w = c.maxWidth / cols;
+            final h = c.maxHeight / rows;
+            return Stack(children: [
+              for (var i = 0; i < n; i++)
+                Positioned(
+                  left: (i % cols) * w,
+                  top: (i ~/ cols) * h,
+                  width: w,
+                  height: h,
+                  child: _tile(context, i),
+                ),
+            ]);
+          }),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, int i) {
+    final s = S.of(context);
+    final slot = _slots[i];
+    final focused = i == _focus;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _focus = i;
+        _applyAudio();
+      }),
+      onDoubleTap: slot.channel == null ? null : () => playLive(context, slot.channel!, list: widget.pool),
+      child: Container(
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          border: Border.all(color: focused ? kAccent : Colors.transparent, width: 2),
+        ),
+        child: Stack(fit: StackFit.expand, children: [
+          if (slot.channel == null)
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: () => _pick(i),
+                icon: const Icon(Icons.add_rounded),
+                label: Text(s.ar ? 'اختار قناة' : 'Pick a channel'),
+              ),
+            )
+          else
+            Video(controller: slot.controller, controls: NoVideoControls, fill: Colors.black),
+          if (slot.channel != null)
+            Positioned(
+              left: 8,
+              top: 8,
+              right: 8,
+              child: Row(children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: Colors.white),
+                    const SizedBox(width: 6),
+                    Text(slot.channel!.title,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+                const Spacer(),
+                _iconBtn(Icons.swap_horiz_rounded, () => _pick(i)),
+                _iconBtn(Icons.open_in_full_rounded, () => playLive(context, slot.channel!, list: widget.pool)),
+                _iconBtn(Icons.close_rounded, () => _remove(i)),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _iconBtn(IconData icon, VoidCallback f) => IconButton(
+        onPressed: f,
+        iconSize: 18,
+        style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
+        icon: Icon(icon, color: Colors.white),
+      );
+}
+
+class _ChannelPicker extends StatefulWidget {
+  final List<MediaItem> pool;
+  const _ChannelPicker({required this.pool});
+
+  @override
+  State<_ChannelPicker> createState() => _ChannelPickerState();
+}
+
+class _ChannelPickerState extends State<_ChannelPicker> {
+  final app = AppState.instance;
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final List<MediaItem> list;
+    if (_q.trim().isEmpty) {
+      final recent = app.catalog.byIds(MediaKind.live, app.prefs.recentLive);
+      final favs = app.catalog.favorites().where((m) => m.kind == MediaKind.live);
+      final seen = <int>{};
+      list = [
+        for (final m in [...favs, ...recent, ...widget.pool])
+          if (seen.add(m.id)) m,
+      ].take(200).toList();
+    } else {
+      final f = normalizeForSearch(_q);
+      final local = widget.pool.where((m) => normalizeForSearch(m.name).contains(f));
+      final global = app.catalog.search(_q, limit: 200).where((m) => m.kind == MediaKind.live);
+      final seen = <int>{};
+      list = [for (final m in [...local, ...global]) if (seen.add(m.id)) m];
+    }
+    return Dialog(
+      backgroundColor: kSurface,
+      child: SizedBox(
+        width: 520,
+        height: 600,
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => _q = v),
+              decoration: InputDecoration(
+                hintText: s.ar ? 'دوّر على قناة…' : 'Search channels…',
+                prefixIcon: const Icon(Icons.search_rounded),
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: list.length,
+              itemExtent: 60,
+              itemBuilder: (c, i) {
+                final m = list[i];
+                return ListTile(
+                  leading: SizedBox(width: 48, height: 36, child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 60)),
+                  title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.of(context).pop(m),
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}

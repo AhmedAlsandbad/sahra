@@ -41,4 +41,32 @@ class Prefs {
   // ---- home rows (ordered ids); null = not customised yet
   List<String>? get homeRows => db.getKv('home_rows') == null ? null : _list('home_rows');
   set homeRows(List<String>? v) => v == null ? db.setKv('home_rows', null) : _setList('home_rows', v);
+
+  // ---- match reminders
+  List<Map<String, dynamic>> get reminders {
+    final raw = db.getKv('reminders');
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  set reminders(List<Map<String, dynamic>> v) => db.setKv('reminders', jsonEncode(v));
+
+  bool hasReminder(String key) => reminders.any((r) => r['key'] == key);
+
+  void toggleReminder(String key, String title, DateTime start, int channelId) {
+    final list = reminders;
+    if (list.any((r) => r['key'] == key)) {
+      list.removeWhere((r) => r['key'] == key);
+    } else {
+      list.add({'key': key, 'title': title, 'start': start.millisecondsSinceEpoch, 'channel': channelId, 'done': false});
+    }
+    // Drop reminders older than a day.
+    final cutoff = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;
+    list.removeWhere((r) => ((r['start'] as num?) ?? 0) < cutoff);
+    reminders = list;
+  }
 }

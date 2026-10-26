@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:local_notifier/local_notifier.dart';
 import 'dart:io' show Platform;
 
 import 'app.dart';
@@ -32,6 +33,9 @@ Future<void> main() async {
         await windowManager.ensureInitialized();
         await windowManager.setMinimumSize(const Size(900, 600));
         await windowManager.setTitle('Sahra');
+      } catch (_) {}
+      try {
+        await localNotifier.setup(appName: 'Sahra', shortcutPolicy: ShortcutPolicy.requireCreate);
       } catch (_) {}
     }
     try {

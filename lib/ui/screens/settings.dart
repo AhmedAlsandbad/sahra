@@ -243,7 +243,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               SizedBox(height: 8),
               Center(
-                child: Text('Sahra 0.3.0', style: TextStyle(color: kMuted, fontSize: 12)),
+                child: Text('Sahra 0.4.0', style: TextStyle(color: kMuted, fontSize: 12)),
               ),
             ],
           ),

@@ -5,11 +5,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:local_notifier/local_notifier.dart';
 
 import '../core/db.dart';
 import '../core/theme.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
+import '../data/epg_repo.dart';
 import '../data/models.dart';
 import '../data/progress_repo.dart';
 import '../data/tmdb.dart';
@@ -36,6 +38,7 @@ class AppState extends ChangeNotifier {
   late final TraktService trakt;
   late final TmdbService tmdb;
   late final Prefs prefs;
+  late final EpgRepo epg;
 
   /// Bumped when home layout / hidden sections change.
   final layoutTick = ValueNotifier<int>(0);
@@ -47,6 +50,48 @@ class AppState extends ChangeNotifier {
   final catalogTick = ValueNotifier<int>(0);
   final progressTick = ValueNotifier<int>(0);
   final sync = ValueNotifier<SyncState>(const SyncState());
+
+  /// Root navigator, so a reminder can open the player from anywhere.
+  final navigatorKey = GlobalKey<NavigatorState>();
+
+  /// In-app banner for a match that is about to start: (title, channelId).
+  final matchBanner = ValueNotifier<(String, int)?>(null);
+  Timer? _reminderTimer;
+
+  /// Called when the user taps a reminder (set by the UI layer).
+  void Function(int channelId)? onOpenChannel;
+
+  void startReminders() {
+    _reminderTimer?.cancel();
+    _reminderTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkReminders());
+    _checkReminders();
+  }
+
+  void _checkReminders() {
+    final list = prefs.reminders;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+    for (final r in list) {
+      if (r['done'] == true) continue;
+      final start = (r['start'] as num).toInt();
+      if (now >= start - const Duration(minutes: 15).inMilliseconds && now < start + const Duration(minutes: 100).inMilliseconds) {
+        r['done'] = true;
+        changed = true;
+        final title = '${r['title']}';
+        final ch = (r['channel'] as num).toInt();
+        matchBanner.value = (title, ch);
+        try {
+          final n = LocalNotification(
+            title: locale.languageCode == 'ar' ? 'الماتش هيبدأ كمان شوية ⚽' : 'Match starting soon ⚽',
+            body: title,
+          );
+          n.onClick = () => onOpenChannel?.call(ch);
+          n.show();
+        } catch (_) {}
+      }
+    }
+    if (changed) prefs.reminders = list;
+  }
 
   XtreamApi get api => _api!;
 
@@ -72,6 +117,7 @@ class AppState extends ChangeNotifier {
     trakt = TraktService(db);
     tmdb = TmdbService(db, catalog);
     prefs = Prefs(db);
+    epg = EpgRepo(db);
 
     locale = Locale(db.getKv('locale') ?? 'ar');
     Palette.current = Palette.byId(db.getKv('theme'));
@@ -80,6 +126,7 @@ class AppState extends ChangeNotifier {
       account = Account.fromJson(jsonDecode(acc) as Map<String, dynamic>);
       _api = XtreamApi(account!);
       if (catalog.isStale || catalog.isEmpty) unawaited(refreshCatalog());
+      startReminders();
     }
   }
 
@@ -92,6 +139,7 @@ class AppState extends ChangeNotifier {
     db.setKv('exp_date', '${info['exp_date'] ?? ''}');
     notifyListeners();
     unawaited(refreshCatalog());
+    startReminders();
   }
 
   void logout() {

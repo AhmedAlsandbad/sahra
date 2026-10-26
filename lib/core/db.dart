@@ -79,6 +79,18 @@ class Db {
          updated_at INTEGER NOT NULL)''',
     'CREATE INDEX IF NOT EXISTS progress_recent ON progress(updated_at DESC)',
     'CREATE INDEX IF NOT EXISTS progress_series ON progress(series_id)',
+    '''CREATE TABLE IF NOT EXISTS epg(
+         stream_id INTEGER NOT NULL,
+         start INTEGER NOT NULL,
+         stop INTEGER NOT NULL,
+         title TEXT NOT NULL,
+         descr TEXT,
+         norm TEXT NOT NULL,
+         PRIMARY KEY(stream_id, start))''',
+    'CREATE INDEX IF NOT EXISTS epg_time ON epg(start, stop)',
+    '''CREATE TABLE IF NOT EXISTS epg_fetch(
+         stream_id INTEGER PRIMARY KEY,
+         fetched_at INTEGER NOT NULL)''',
     '''CREATE TABLE IF NOT EXISTS favorites(
          kind TEXT NOT NULL,
          id INTEGER NOT NULL,

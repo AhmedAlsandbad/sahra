@@ -103,6 +103,27 @@ class XtreamApi {
     return out;
   }
 
+  /// Full EPG for one channel (all days the panel keeps).
+  Future<List<EpgEntry>> fullEpg(int streamId) async {
+    final j = await _get({'action': 'get_simple_data_table', 'stream_id': '$streamId'},
+        timeout: const Duration(seconds: 20));
+    final list = j is Map ? j['epg_listings'] : null;
+    if (list is! List) return const [];
+    final out = <EpgEntry>[];
+    for (final e in list.whereType<Map>()) {
+      final start = toInt(e['start_timestamp']);
+      final end = toInt(e['stop_timestamp']);
+      if (start == null || end == null || end <= start) continue;
+      out.add(EpgEntry(
+        _b64(toStr(e['title']) ?? ''),
+        DateTime.fromMillisecondsSinceEpoch(start * 1000),
+        DateTime.fromMillisecondsSinceEpoch(end * 1000),
+        _b64(toStr(e['description']) ?? ''),
+      ));
+    }
+    return out;
+  }
+
   static String _b64(String s) {
     if (s.isEmpty) return s;
     try {

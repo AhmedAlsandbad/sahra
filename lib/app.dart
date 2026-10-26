@@ -8,6 +8,7 @@ import 'core/strings.dart';
 import 'core/theme.dart';
 import 'data/models.dart';
 import 'state/app_state.dart';
+import 'ui/launcher.dart';
 import 'ui/screens/browse.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
@@ -27,6 +28,7 @@ class SahraApp extends StatelessWidget {
       listenable: app,
       builder: (context, _) => MaterialApp(
         title: 'Sahra',
+        navigatorKey: app.navigatorKey,
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         scrollBehavior: const _AppScrollBehavior(),
@@ -69,6 +71,64 @@ class _ShellState extends State<Shell> {
     _Tab.search: SearchScreen(key: _searchKey),
     _Tab.settings: SettingsScreen(),
   };
+
+  @override
+  void initState() {
+    super.initState();
+    final app = AppState.instance;
+    app.onOpenChannel = (id) {
+      final m = app.catalog.item(MediaKind.live, id);
+      final ctx = app.navigatorKey.currentContext;
+      if (m != null && ctx != null) playLive(ctx, m);
+    };
+  }
+
+  Widget _matchBanner() {
+    final app = AppState.instance;
+    return ValueListenableBuilder<(String, int)?>(
+      valueListenable: app.matchBanner,
+      builder: (context, b, _) {
+        if (b == null) return const SizedBox.shrink();
+        final s = S.of(context);
+        return Positioned(
+          top: kTopNavHeight + 10,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: Material(
+              color: kSurface2,
+              elevation: 12,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('⚽', style: TextStyle(fontSize: 22)),
+                  const SizedBox(width: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Text(b.$1, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(width: 14),
+                  FilledButton(
+                    onPressed: () {
+                      app.matchBanner.value = null;
+                      app.onOpenChannel?.call(b.$2);
+                    },
+                    child: Text(s.play),
+                  ),
+                  IconButton(
+                    onPressed: () => app.matchBanner.value = null,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   void _select(_Tab t) {
     setState(() {
@@ -146,6 +206,7 @@ class _ShellState extends State<Shell> {
                   onNotification: _onScroll,
                   child: TopInset(value: kTopNavHeight + 8, child: pages),
                 ),
+                _matchBanner(),
                 Positioned(
                   left: 0,
                   right: 0,

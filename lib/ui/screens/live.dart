@@ -8,6 +8,8 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
+import 'guide.dart';
+import 'multiview.dart';
 
 /// Live TV with a TiviMate-style folder sidebar:
 /// Favorites, Recently watched, then every section with its channel count.
@@ -229,6 +231,22 @@ class _LiveScreenState extends State<LiveScreen> {
                 else
                   Text(_selName(s), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
                 Text(s.items(list.length), style: const TextStyle(color: kMuted)),
+                OutlinedButton.icon(
+                  onPressed: list.isEmpty
+                      ? null
+                      : () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => GuideScreen(title: _selName(s), channels: list),
+                          )),
+                  icon: const Icon(Icons.view_timeline_rounded),
+                  label: Text(s.ar ? 'دليل البرامج' : 'TV guide'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => MultiviewScreen(initial: list.take(2).toList(), pool: list),
+                  )),
+                  icon: const Icon(Icons.grid_view_rounded),
+                  label: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview'),
+                ),
                 SizedBox(
                   width: 260,
                   child: TextField(
