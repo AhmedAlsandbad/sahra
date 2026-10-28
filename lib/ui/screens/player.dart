@@ -108,7 +108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
-    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save());
+    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false));
 
     _lifecycle = AppLifecycleListener(
       onInactive: _save,
@@ -347,6 +347,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   static const _introWindowMs = 6 * 60 * 1000;
 
+  late final bool _autoSkipPref = app.db.getKv('auto_skip_intro') == '1';
+
   void _onPosition(Duration d) {
     if (!mounted) return;
     final pos = d.inMilliseconds;
@@ -376,7 +378,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ? isInsideIntro(pos, _introStartMs ?? 0, intro)
             : pos < 5 * 60 * 1000);
     final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 30000 && dur - pos > 0;
-    if (skip && intro != null && !_autoSkipped && app.db.getKv('auto_skip_intro') == '1') {
+    if (skip && intro != null && !_autoSkipped && _autoSkipPref) {
       _autoSkipped = true;
       _skipIntro();
       _flash(S.of(context).ar ? 'تم تخطي المقدمة' : 'Intro skipped');
@@ -460,7 +462,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Persists the current position synchronously (SQLite), so closing the
   /// player or the app at any moment keeps your place.
-  void _save({bool forceWatched = false}) {
+  /// [notify] refreshes the pages behind the player; the 10-second autosave
+  /// skips it so home / details never rebuild while video is playing.
+  void _save({bool forceWatched = false, bool notify = true}) {
     final r = current;
     if (r.isLive || !_ready) return;
     final pos = player.state.position.inMilliseconds;
@@ -490,7 +494,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _markedWatched = true;
       _queueNext();
     }
-    app.bumpProgress();
+    if (notify) app.bumpProgress();
   }
 
   void _queueNext() {

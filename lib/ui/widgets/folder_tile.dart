@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 
@@ -124,6 +125,95 @@ class SidePanel extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
+    );
+  }
+}
+
+/// Full-width grid with the folder list as a slide-in drawer: it opens from
+/// the folder button, and hides itself after a pick or a tap outside.
+class FolderDrawerLayout extends StatelessWidget {
+  final bool open;
+  final VoidCallback onClose;
+  final Widget panel;
+  final Widget child;
+  const FolderDrawerLayout({
+    super.key,
+    required this.open,
+    required this.onClose,
+    required this.panel,
+    required this.child,
+  });
+
+  static const _width = 320.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {if (open) const SingleActivator(LogicalKeyboardKey.escape): onClose},
+      child: Stack(children: [
+        Positioned.fill(child: child),
+        Positioned.fill(
+          child: IgnorePointer(
+            ignoring: !open,
+            child: AnimatedOpacity(
+              opacity: open ? 1 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: GestureDetector(
+                onTap: onClose,
+                child: const ColoredBox(color: Color(0x8C000000)),
+              ),
+            ),
+          ),
+        ),
+        AnimatedPositionedDirectional(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          top: 0,
+          bottom: 0,
+          start: open ? 0 : -_width - 20,
+          width: _width,
+          child: RepaintBoundary(child: Focus(autofocus: open, child: panel)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Header button that shows the current folder and opens the drawer.
+class FolderButton extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  const FolderButton({super.key, required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 10, 6),
+          decoration: BoxDecoration(
+            color: kSurface2.withValues(alpha: 0.75),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: kStroke),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.grid_view_rounded, size: 20, color: kAccent),
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+            ),
+            const SizedBox(width: 6),
+            const Icon(Icons.keyboard_arrow_down_rounded, size: 26, color: Colors.white70),
+          ]),
+        ),
+      ),
     );
   }
 }

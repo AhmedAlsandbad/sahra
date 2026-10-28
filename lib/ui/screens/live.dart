@@ -9,6 +9,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
 import '../widgets/folder_tile.dart';
+import '../widgets/smooth_scroll.dart';
 import 'guide.dart';
 import 'multiview.dart';
 
@@ -27,7 +28,7 @@ const _recentId = '__recent__';
 class _LiveScreenState extends State<LiveScreen> {
   final app = AppState.instance;
   int _version = -1;
-  late bool _sidebarOpen = app.db.getKv('sidebar_live') != 'hidden';
+  bool _drawer = false;
   List<Category> _cats = const [];
   Map<String, int> _counts = const {};
   Set<int> _favs = {};
@@ -35,7 +36,8 @@ class _LiveScreenState extends State<LiveScreen> {
   List<MediaItem> _channels = const [];
   String _folderFilter = '';
   String _channelFilter = '';
-  final _scroll = ScrollController();
+  final _scroll = SmoothScrollController();
+  final _folderScroll = SmoothScrollController();
   final _channelFilterController = TextEditingController();
 
   void _reload() {
@@ -71,6 +73,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   void _select(String id) {
     setState(() {
+      _drawer = false;
       _sel = id;
       _channelFilter = '';
       _channelFilterController.clear();
@@ -99,6 +102,7 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _folderScroll.dispose();
     _channelFilterController.dispose();
     super.dispose();
   }
@@ -111,19 +115,15 @@ class _LiveScreenState extends State<LiveScreen> {
         valueListenable: app.layoutTick,
         builder: (context, _, __) {
           _reload();
-          return LayoutBuilder(builder: (context, c) {
-            final wide = c.maxWidth >= 860;
-            return Padding(
-              padding: EdgeInsets.only(top: TopInset.of(context)),
-              child: wide
-                  ? Row(children: [
-                      if (_sidebarOpen)
-                        SizedBox(width: 300, child: SidePanel(child: _folders(context))),
-                      Expanded(child: _grid(context, compactHeader: !_sidebarOpen, wide: true)),
-                    ])
-                  : _grid(context, compactHeader: true),
-            );
-          });
+          return Padding(
+            padding: EdgeInsets.only(top: TopInset.of(context)),
+            child: FolderDrawerLayout(
+              open: _drawer,
+              onClose: () => setState(() => _drawer = false),
+              panel: SidePanel(child: _folders(context)),
+              child: _grid(context),
+            ),
+          );
         },
       ),
     );
@@ -163,6 +163,7 @@ class _LiveScreenState extends State<LiveScreen> {
       ),
       Expanded(
         child: ListView.builder(
+          controller: _folderScroll,
           padding: const EdgeInsets.only(bottom: 24),
           itemCount: cats.length + 3,
           itemBuilder: (context, index) {
@@ -182,7 +183,7 @@ class _LiveScreenState extends State<LiveScreen> {
     ]);
   }
 
-  Widget _grid(BuildContext context, {required bool compactHeader, bool wide = false}) {
+  Widget _grid(BuildContext context) {
     final s = S.of(context);
     final f = normalizeForSearch(_channelFilter);
     final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
@@ -198,33 +199,7 @@ class _LiveScreenState extends State<LiveScreen> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (wide)
-                  IconButton(
-                    tooltip: _sidebarOpen
-                        ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
-                        : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
-                    onPressed: () => setState(() {
-                      _sidebarOpen = !_sidebarOpen;
-                      app.db.setKv('sidebar_live', _sidebarOpen ? 'open' : 'hidden');
-                    }),
-                    icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
-                  ),
-                if (compactHeader)
-                  DropdownButton<String>(
-                    value: _sel,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      DropdownMenuItem(value: _favId, child: Text(s.favorites)),
-                      DropdownMenuItem(value: _recentId, child: Text(s.recentChannels)),
-                      for (final c in _cats)
-                        DropdownMenuItem(value: c.id, child: Text(c.title, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) _select(v);
-                    },
-                  )
-                else
-                  Text(_selName(s), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
                 Text(s.items(list.length), style: const TextStyle(color: kMuted)),
                 OutlinedButton.icon(
                   onPressed: list.isEmpty

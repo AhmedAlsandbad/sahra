@@ -17,11 +17,10 @@ import '../widgets/backdrop.dart';
 import 'customize_home.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
+import '../widgets/smooth_scroll.dart';
 
 class HomeScreen extends StatelessWidget {
-  final VoidCallback onLive;
-  final ValueChanged<MediaKind> onBrowse;
-  const HomeScreen({super.key, required this.onLive, required this.onBrowse});
+  const HomeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +33,7 @@ class HomeScreen extends StatelessWidget {
           valueListenable: app.layoutTick,
           builder: (context, _, __) => ValueListenableBuilder<int>(
             valueListenable: app.progressTick,
-            builder: (context, _, __) => _HomeBody(onLive: onLive, onBrowse: onBrowse),
+            builder: (context, _, __) => const _HomeBody(),
           ),
         );
       },
@@ -43,15 +42,20 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _HomeBody extends StatefulWidget {
-  final VoidCallback onLive;
-  final ValueChanged<MediaKind> onBrowse;
-  const _HomeBody({required this.onLive, required this.onBrowse});
+  const _HomeBody();
 
   @override
   State<_HomeBody> createState() => _HomeBodyState();
 }
 
 class _HomeBodyState extends State<_HomeBody> {
+  final _sc = SmoothScrollController();
+  @override
+  void dispose() {
+    _sc.dispose();
+    super.dispose();
+  }
+
   final app = AppState.instance;
   List<MediaItem> _featured = const [];
   List<String> _rows = const [];
@@ -166,6 +170,7 @@ class _HomeBodyState extends State<_HomeBody> {
     }
 
     return CustomScrollView(
+      controller: _sc,
       key: const PageStorageKey<String>('home-scroll'),
       cacheExtent: 600,
       slivers: [
@@ -176,10 +181,7 @@ class _HomeBodyState extends State<_HomeBody> {
           )
         else
           SliverToBoxAdapter(child: SizedBox(height: inset)),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(32, 18, 32, 8),
-          sliver: SliverToBoxAdapter(child: _HomeShortcuts(onLive: widget.onLive, onBrowse: widget.onBrowse)),
-        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 12)),
         SliverList.builder(
           itemCount: _rows.length,
           itemBuilder: (c, i) => rowFor(_rows[i]),
@@ -208,70 +210,6 @@ class _HomeBodyState extends State<_HomeBody> {
         count: items.length,
         builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
       );
-}
-
-class _HomeShortcuts extends StatelessWidget {
-  final VoidCallback onLive;
-  final ValueChanged<MediaKind> onBrowse;
-  const _HomeShortcuts({required this.onLive, required this.onBrowse});
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    return LayoutBuilder(builder: (context, constraints) {
-      final columns = constraints.maxWidth < 600 ? 1 : 3;
-      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
-      Widget card(String title, String subtitle, IconData icon, VoidCallback onTap) => SizedBox(
-        width: width,
-        child: Material(
-          color: kSurface2,
-          borderRadius: BorderRadius.circular(20),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(20),
-            child: Ink(
-              height: 118,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: kStroke),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft, end: Alignment.bottomRight,
-                  colors: [Palette.current.glow.withValues(alpha: 0.75), kSurface2],
-                ),
-              ),
-              child: Row(children: [
-                Expanded(child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 5),
-                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: kMuted, fontSize: 12)),
-                  ],
-                )),
-                Container(
-                  width: 58, height: 58,
-                  decoration: BoxDecoration(
-                    color: kAccent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Icon(icon, size: 32, color: kAccent),
-                ),
-              ]),
-            ),
-          ),
-        ),
-      );
-      return Wrap(spacing: 12, runSpacing: 12, children: [
-        card(s.live, s.ar ? 'شاهد القنوات مباشرة' : 'Watch live channels', Icons.live_tv_rounded, onLive),
-        card(s.movies, s.ar ? 'تصفح الأفلام' : 'Browse movies', Icons.movie_filter_rounded, () => onBrowse(MediaKind.movie)),
-        card(s.series, s.ar ? 'اكتشف المسلسلات' : 'Browse series', Icons.video_library_rounded, () => onBrowse(MediaKind.series)),
-      ]);
-    });
-  }
 }
 
 /// Shahid / Apple TV style slider: big rounded cards with the neighbours
@@ -549,21 +487,6 @@ class _HeroBannerState extends State<HeroBanner> {
                       icon: Icon(Icons.info_outline_rounded),
                       label: Text(s.moreInfo,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                    ),
-                    ValueListenableBuilder<int>(
-                      valueListenable: AppState.instance.progressTick,
-                      builder: (context, _, __) {
-                        final app = AppState.instance;
-                        final saved = app.catalog.isFavorite(it.kind, it.id);
-                        return IconButton(
-                          tooltip: saved ? (s.ar ? 'إزالة من قائمتي' : 'Remove from My List') : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
-                          onPressed: () {
-                            app.catalog.toggleFavorite(it.kind, it.id);
-                            app.bumpProgress();
-                          },
-                          icon: Icon(saved ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded, color: Colors.white, size: 30),
-                        );
-                      },
                     ),
                   ],
                 ),

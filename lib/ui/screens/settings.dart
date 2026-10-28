@@ -8,6 +8,7 @@ import '../../data/trakt.dart';
 import 'customize_home.dart';
 import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
+import '../widgets/smooth_scroll.dart';
 
 class SettingsScreen extends StatefulWidget {
   SettingsScreen({super.key});
@@ -17,6 +18,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _sc = SmoothScrollController();
   final app = AppState.instance;
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
@@ -28,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _sc.dispose();
     _traktId.dispose();
     _tmdbKey.dispose();
     _footballKey.dispose();
@@ -64,6 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final exp = expTs == null ? null : DateTime.fromMillisecondsSinceEpoch(expTs * 1000);
 
     return ListView(
+      controller: _sc,
       padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 48),
       children: [
         Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),

@@ -8,6 +8,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
+import '../widgets/smooth_scroll.dart';
 
 /// Actor page (Chillio style): photo, bio, and their work in your library.
 class PersonScreen extends StatefulWidget {
@@ -19,6 +20,13 @@ class PersonScreen extends StatefulWidget {
 }
 
 class _PersonScreenState extends State<PersonScreen> {
+  final _sc = SmoothScrollController();
+  @override
+  void dispose() {
+    _sc.dispose();
+    super.dispose();
+  }
+
   final app = AppState.instance;
   PersonInfo? _info;
   bool _loading = true;
@@ -61,6 +69,7 @@ class _PersonScreenState extends State<PersonScreen> {
       appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
       extendBodyBehindAppBar: true,
       body: ListView(
+      controller: _sc,
         padding: const EdgeInsets.fromLTRB(40, 80, 40, 60),
         children: [
           Row(

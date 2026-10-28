@@ -15,7 +15,6 @@ import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
 import 'ui/screens/matches.dart';
-import 'ui/screens/my_list.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 
@@ -49,7 +48,7 @@ class SahraApp extends StatelessWidget {
   }
 }
 
-enum _Tab { home, series, movies, matches, live, myList, search, settings }
+enum _Tab { home, series, movies, matches, live, search, settings }
 
 class Shell extends StatefulWidget {
   Shell({super.key});
@@ -63,15 +62,11 @@ class _ShellState extends State<Shell> {
   bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
-    _Tab.home: HomeScreen(
-      onLive: () => _select(_Tab.live),
-      onBrowse: (kind) => _select(kind == MediaKind.movie ? _Tab.movies : _Tab.series),
-    ),
+    _Tab.home: const HomeScreen(),
     _Tab.series: BrowseScreen(kind: MediaKind.series),
     _Tab.movies: BrowseScreen(kind: MediaKind.movie),
     _Tab.matches: MatchesScreen(),
     _Tab.live: LiveScreen(),
-    _Tab.myList: MyListScreen(),
     _Tab.search: SearchScreen(key: _searchKey),
     _Tab.settings: SettingsScreen(),
   };
@@ -150,7 +145,6 @@ class _ShellState extends State<Shell> {
         _Tab.movies => (Icons.movie_outlined, Icons.movie_rounded, s.movies),
         _Tab.matches => (Icons.sports_soccer_outlined, Icons.sports_soccer_rounded, s.matches),
         _Tab.live => (Icons.live_tv_outlined, Icons.live_tv_rounded, s.live),
-        _Tab.myList => (Icons.bookmark_outline_rounded, Icons.bookmark_rounded, s.myList),
         _Tab.search => (Icons.search_rounded, Icons.search_rounded, s.search),
         _Tab.settings => (Icons.person_outline_rounded, Icons.person_rounded, s.settings),
       };
@@ -221,7 +215,6 @@ class _ShellState extends State<Shell> {
                     solid: _scrolled,
                     onSelect: _select,
                     label: (t) => _meta(t, s).$3,
-                    icon: (t) => _meta(t, s).$2,
                   ),
                 ),
               ],
@@ -240,14 +233,12 @@ class _TopNav extends StatelessWidget {
   final bool solid;
   final ValueChanged<_Tab> onSelect;
   final String Function(_Tab) label;
-  final IconData Function(_Tab) icon;
 
   const _TopNav({
     required this.selected,
     required this.solid,
     required this.onSelect,
     required this.label,
-    required this.icon,
   });
 
   @override
@@ -287,11 +278,11 @@ class _TopNav extends StatelessWidget {
                   child: Palette.current.id == 'red'
                       ? Padding(
                           padding: const EdgeInsets.all(3),
-                          child: Image.asset('assets/al_ahly.png', fit: BoxFit.contain),
+                          child: Image.asset('assets/al_ahly.png', fit: BoxFit.contain, cacheWidth: 96),
                         )
                       : ClipRRect(
                           borderRadius: BorderRadius.circular(10),
-                          child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover),
+                          child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover, cacheWidth: 96),
                         ),
                 ),
                 const SizedBox(width: 10),
@@ -299,67 +290,31 @@ class _TopNav extends StatelessWidget {
               ]),
             ),
           ),
-          const SizedBox(width: 22),
-          // ---- section pills
+          // ---- sections: text links with a glowing indicator (TV / Netflix style)
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: kSurface2.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: kStroke.withValues(alpha: 0.8)),
-                ),
-                child: Row(children: [
-                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.myList])
-                    _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
+            child: Center(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
+                    _NavLink(text: label(t), active: t == selected, onTap: () => onSelect(t)),
                 ]),
               ),
             ),
           ),
-          const SizedBox(width: 12),
           const _SyncDot(),
-          // ---- search pill
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
+          _RoundAction(
+            icon: Icons.search_rounded,
+            tooltip: '${s.search}  (Ctrl K)',
+            active: selected == _Tab.search,
             onTap: () => onSelect(_Tab.search),
-            child: Container(
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: selected == _Tab.search ? kAccent.withValues(alpha: 0.16) : kSurface2.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: selected == _Tab.search ? kAccent : kStroke),
-              ),
-              child: Row(children: [
-                const Icon(Icons.search_rounded, size: 20, color: Colors.white),
-                const SizedBox(width: 8),
-                Text(s.search, style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 14)),
-                const SizedBox(width: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: kStroke)),
-                  child: const Text('Ctrl K', style: TextStyle(color: kMuted, fontSize: 10.5)),
-                ),
-              ]),
-            ),
           ),
           const SizedBox(width: 10),
-          // ---- profile / settings
-          InkWell(
-            customBorder: const CircleBorder(),
+          _RoundAction(
+            icon: Icons.tune_rounded,
+            tooltip: s.settings,
+            active: selected == _Tab.settings,
             onTap: () => onSelect(_Tab.settings),
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(colors: [Palette.current.glow, kSurface2]),
-                border: Border.all(color: selected == _Tab.settings ? kAccent : kStroke, width: 1.5),
-              ),
-              child: const Icon(Icons.tune_rounded, size: 21, color: Colors.white),
-            ),
           ),
         ],
       ),
@@ -367,12 +322,41 @@ class _TopNav extends StatelessWidget {
   }
 }
 
-class _NavLink extends StatefulWidget {
-  final String text;
+class _RoundAction extends StatelessWidget {
   final IconData icon;
+  final String tooltip;
   final bool active;
   final VoidCallback onTap;
-  const _NavLink({required this.text, required this.icon, required this.active, required this.onTap});
+  const _RoundAction({required this.icon, required this.tooltip, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: active ? kAccent : Colors.white.withValues(alpha: 0.08),
+            border: Border.all(color: active ? kAccent : Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Icon(icon, size: 22, color: active ? kOnAccent : Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavLink extends StatefulWidget {
+  final String text;
+  final bool active;
+  final VoidCallback onTap;
+  const _NavLink({required this.text, required this.active, required this.onTap});
 
   @override
   State<_NavLink> createState() => _NavLinkState();
@@ -384,36 +368,39 @@ class _NavLinkState extends State<_NavLink> {
   @override
   Widget build(BuildContext context) {
     final a = widget.active;
+    final lit = a || _hover;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: InkWell(
-        // No ink: avoids repainting the page layer on every hover.
-        splashFactory: NoSplash.splashFactory,
-        hoverColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        borderRadius: BorderRadius.circular(999),
-        onFocusChange: (focused) => setState(() => _hover = focused),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: a ? kAccent : (_hover ? Colors.white.withValues(alpha: 0.08) : Colors.transparent),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(widget.icon, size: 18, color: a ? kOnAccent : (_hover ? Colors.white : const Color(0xB3FFFFFF))),
-            const SizedBox(width: 7),
-            Text(widget.text,
-                style: TextStyle(
-                  fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                  fontSize: 14.5,
-                  fontWeight: a ? FontWeight.w800 : FontWeight.w600,
-                  color: a ? kOnAccent : (_hover ? Colors.white : const Color(0xCCFFFFFF)),
-                )),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 160),
+              style: TextStyle(
+                fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+                fontSize: 16,
+                fontWeight: a ? FontWeight.w800 : FontWeight.w600,
+                color: lit ? Colors.white : const Color(0x99FFFFFF),
+              ),
+              child: Text(widget.text),
+            ),
+            const SizedBox(height: 6),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              height: 3,
+              width: a ? 24 : (_hover ? 10 : 0),
+              decoration: BoxDecoration(
+                color: kAccent,
+                borderRadius: BorderRadius.circular(2),
+                boxShadow: a ? [BoxShadow(color: kAccent.withValues(alpha: 0.7), blurRadius: 10)] : null,
+              ),
+            ),
           ]),
         ),
       ),
