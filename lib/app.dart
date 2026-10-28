@@ -281,7 +281,12 @@ class _TopNav extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                     gradient: LinearGradient(colors: [kAccent, Color.lerp(kAccent, Palette.current.glow, 0.55)!]),
                   ),
-                  child: Icon(Icons.nightlight_round, color: kOnAccent, size: 20),
+                  child: Palette.current.id == 'red'
+                      ? Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Image.asset('assets/al_ahly.png', fit: BoxFit.contain),
+                        )
+                      : Icon(Icons.nightlight_round, color: kOnAccent, size: 20),
                 ),
                 const SizedBox(width: 10),
                 Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),

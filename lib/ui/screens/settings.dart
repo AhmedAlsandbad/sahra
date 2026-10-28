@@ -191,7 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _ThemeSwatch(
                       palette: pal,
                       label: switch (pal.id) {
-                        'red' => s.ar ? 'الأحمر' : 'Red',
+                        'red' => s.ar ? 'الأهلي' : 'Al Ahly',
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',
                         'midnight' => s.ar ? 'ليل سينمائي' : 'Midnight',
@@ -441,6 +441,10 @@ class _ThemeSwatch extends StatelessWidget {
               padding: const EdgeInsets.all(10),
               alignment: AlignmentDirectional.bottomStart,
               child: Row(children: [
+                if (palette.id == 'red') ...[
+                  Image.asset('assets/al_ahly.png', width: 31, height: 42, fit: BoxFit.contain),
+                  const SizedBox(width: 8),
+                ],
                 Container(width: 34, height: 8, decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(4))),
                 const SizedBox(width: 6),
                 Container(width: 18, height: 8, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(4))),

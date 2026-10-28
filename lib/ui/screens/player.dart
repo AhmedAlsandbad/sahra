@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../core/strings.dart';
+import '../../core/intro_timing.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/progress_repo.dart';
@@ -50,6 +51,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _session = 0;
 
   // Skip-intro / up-next overlay state
+  int? _introStartMs;
   int? _introEndMs;
   int _lastPosMs = 0;
   int _naturalTicks = 0;
@@ -213,7 +215,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _naturalTicks = 0;
     _lastPosMs = 0;
     _autoSkipped = false;
-    _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
+    _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
+    _introEndMs = _introStartMs == null || r.seriesId == null
+        ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
     if (_showSkip || _showNext) {
       setState(() {
         _showSkip = false;
@@ -222,6 +226,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     await _configured;
+    if (session != _session || _closing) return;
+    // Live favours a short buffer; on-demand favours a longer read-ahead.
+    try {
+      final dynamic native = player.platform;
+      final options = <String, String>{
+        'cache-secs': r.isLive ? '3' : '120',
+        'demuxer-readahead-secs': r.isLive ? '3' : '60',
+        'cache-pause-initial': r.isLive ? 'no' : 'yes',
+      };
+      for (final option in options.entries) {
+        if (session != _session || _closing) return;
+        try {
+          await native.setProperty(option.key, option.value);
+        } catch (_) {}
+      }
+    } catch (_) {}
     if (session != _session || _closing) return;
     await player.open(Media(r.url), play: r.startMs <= 0);
     if (session != _session || _closing) return;
@@ -319,7 +339,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         delta <= 200000 &&
         current.seriesId != null) {
       // User manually jumped over the opening: learn it for this show.
-      _learnIntro(pos);
+      _learnIntro(prev, pos);
       _naturalTicks = 0;
     } else {
       _naturalTicks = 0;
@@ -328,7 +348,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final dur = player.state.duration.inMilliseconds;
     final intro = _introEndMs;
     final skip = pos > 3000 &&
-        (intro != null ? pos < intro - 1500 : pos < 5 * 60 * 1000);
+        (intro != null && _introStartMs != null
+            ? isInsideIntro(pos, _introStartMs, intro)
+            : pos < 5 * 60 * 1000);
     final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 30000 && dur - pos > 0;
     if (skip && intro != null && !_autoSkipped && app.db.getKv('auto_skip_intro') == '1') {
       _autoSkipped = true;
@@ -345,10 +367,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _learnIntro(int endMs) {
+  void _learnIntro(int startMs, int endMs) {
     final sid = current.seriesId;
-    if (sid == null) return;
+    if (sid == null || endMs <= startMs) return;
+    _introStartMs = startMs;
     _introEndMs = endMs;
+    app.db.setKv('intro_start:$sid', '$startMs');
     app.db.setKv('intro:$sid', '$endMs');
   }
 
@@ -356,7 +380,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = player.state.position.inMilliseconds;
     final learned = _introEndMs != null;
     final target = _introEndMs ?? (pos + 85000);
-    if (!learned) _learnIntro(target);
+    if (!learned) _learnIntro(pos, target);
     _naturalTicks = 0;
     await player.seek(Duration(milliseconds: target));
     if (!learned) {
@@ -371,8 +395,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _nudgeIntro(int seconds) {
     final cur = _introEndMs ?? player.state.position.inMilliseconds;
-    final next = (cur + seconds * 1000).clamp(5000, 15 * 60 * 1000);
-    _learnIntro(next);
+    final start = _introStartMs ?? 0;
+    final next = (cur + seconds * 1000).clamp(start + 1000, 15 * 60 * 1000);
+    _learnIntro(start, next);
     _naturalTicks = 0;
     player.seek(Duration(milliseconds: next));
     _adjustTimer?.cancel();
@@ -395,12 +420,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       for (var i = 0; i < count - 1; i++) {
         final title = '${await native.getProperty('chapter-list/$i/title')}';
         if (!re.hasMatch(title.trim())) continue;
+        final start = double.tryParse('${await native.getProperty('chapter-list/$i/time')}');
         final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
-        if (next == null || next <= 0 || next > 15 * 60) return;
-        if (session != _session) return;
-        // Chapter data is per file: use it for this episode without overwriting a learned value.
-        _introEndMs ??= (next * 1000).round();
-        if (_introEndMs! < (next * 1000).round()) _introEndMs = (next * 1000).round();
+        if (start == null || next == null || start < 0 || next <= start || next > 15 * 60) return;
+        if (session != _session || _closing) return;
+        // Chapter data applies to this file and takes precedence over learned timings.
+        _introStartMs = (start * 1000).round();
+        _introEndMs = (next * 1000).round();
         return;
       }
     } catch (_) {}

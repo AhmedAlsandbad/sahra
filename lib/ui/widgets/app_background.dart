@@ -36,6 +36,17 @@ class AppBackground extends StatelessWidget {
           ),
         ),
       ),
+      if (p.id == 'red')
+        PositionedDirectional(
+          end: 32,
+          bottom: 26,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: 0.06,
+              child: Image.asset('assets/al_ahly.png', width: 210, height: 210, fit: BoxFit.contain),
+            ),
+          ),
+        ),
       child,
     ]);
   }
