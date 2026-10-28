@@ -125,7 +125,13 @@ class AppState extends ChangeNotifier {
     if (acc != null) {
       account = Account.fromJson(jsonDecode(acc) as Map<String, dynamic>);
       _api = XtreamApi(account!);
-      if (catalog.isStale || catalog.isEmpty) unawaited(refreshCatalog());
+      if (catalog.isStale || catalog.isEmpty) {
+        unawaited(refreshCatalog());
+      } else {
+        unawaited(backfillDerived(dbPath).then((n) {
+          if (n > 0) catalogTick.value++;
+        }, onError: (_) {}));
+      }
       startReminders();
     }
   }

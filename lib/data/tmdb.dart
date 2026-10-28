@@ -103,6 +103,26 @@ class TmdbService {
     return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
   }
 
+  /// Null when the key works, otherwise a short reason.
+  Future<String?> testConnection() async {
+    final key = apiKey;
+    if (key == null || key.isEmpty) return 'No key';
+    try {
+      final bearer = key.length > 40;
+      final uri = Uri.parse('$_base/configuration')
+          .replace(queryParameters: bearer ? null : {'api_key': key});
+      final r = await _client.get(uri, headers: {
+        'Accept': 'application/json',
+        if (bearer) 'Authorization': 'Bearer $key',
+      }).timeout(const Duration(seconds: 12));
+      if (r.statusCode == 200) return null;
+      if (r.statusCode == 401) return 'Invalid key (401)';
+      return 'HTTP ${r.statusCode}';
+    } catch (e) {
+      return 'Network error';
+    }
+  }
+
   Future<int?> _findId(String type, String title, String? year) async {
     final q = cleanTitle(title);
     if (q.isEmpty) return null;

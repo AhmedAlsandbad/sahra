@@ -1,6 +1,8 @@
 import 'dart:math';
 
+import 'package:flutter/gestures.dart' show kBackMouseButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -87,17 +89,6 @@ class DetailHeader extends StatelessWidget {
                 Wrap(spacing: 12, runSpacing: 10, children: actions),
                 if (below != null) ...[SizedBox(height: 14), below!],
               ],
-            ),
-          ),
-          PositionedDirectional(
-            top: 16,
-            start: 16,
-            child: SafeArea(
-              child: IconButton.filledTonal(
-                style: IconButton.styleFrom(backgroundColor: Color(0x80000000)),
-                icon: Icon(Icons.arrow_back_rounded, color: Colors.white),
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
             ),
           ),
         ],
@@ -323,3 +314,53 @@ String formatRuntime(S s, int? minutes) {
 }
 
 void openRelated(BuildContext context, MediaItem item) => openItem(context, item);
+
+
+/// Detail page shell: the back button stays pinned while the page scrolls,
+/// and Esc / Backspace / the mouse "back" button also go back.
+class DetailScaffold extends StatelessWidget {
+  final Widget body;
+  const DetailScaffold({super.key, required this.body});
+
+  @override
+  Widget build(BuildContext context) {
+    void back() => Navigator.of(context).maybePop();
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): back,
+        const SingleActivator(LogicalKeyboardKey.browserBack): back,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Listener(
+          onPointerDown: (e) {
+            if (e.buttons & kBackMouseButton != 0) back();
+          },
+          child: Scaffold(
+            body: Stack(children: [
+              Positioned.fill(child: body),
+              PositionedDirectional(
+                top: 16,
+                start: 16,
+                child: SafeArea(
+                  child: Tooltip(
+                    message: 'Esc',
+                    child: IconButton.filledTonal(
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0xB3000000),
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+                        fixedSize: const Size(46, 46),
+                      ),
+                      icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                      onPressed: back,
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

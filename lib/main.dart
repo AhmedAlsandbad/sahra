@@ -28,6 +28,10 @@ Future<void> main() async {
     ErrorWidget.builder = (details) => const _SoftError();
 
     MediaKit.ensureInitialized();
+    // Keep more decoded posters in memory so going back never re-decodes.
+    PaintingBinding.instance.imageCache
+      ..maximumSize = 1500
+      ..maximumSizeBytes = 350 << 20;
     if (Platform.isWindows || Platform.isMacOS) {
       try {
         await windowManager.ensureInitialized();

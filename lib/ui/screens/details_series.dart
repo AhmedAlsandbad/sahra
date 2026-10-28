@@ -145,7 +145,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     final backdrop = firstStr(info['backdrop_path']) ?? it.backdrop;
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['cover']);
 
-    return Scaffold(
+    return DetailScaffold(
       body: ValueListenableBuilder<int>(
         valueListenable: app.progressTick,
         builder: (context, _, __) {

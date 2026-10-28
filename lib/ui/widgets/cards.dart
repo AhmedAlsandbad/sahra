@@ -26,6 +26,11 @@ class _HoverableState extends State<Hoverable> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: InkWell(
+        // No ink: avoids repainting the page layer on every hover.
+        splashFactory: NoSplash.splashFactory,
+        hoverColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        focusColor: Colors.transparent,
         borderRadius: widget.radius,
         onFocusChange: (focused) => setState(() => _hover = focused),
         onTap: widget.onTap,
@@ -334,6 +339,11 @@ class _ShelfRowState extends State<ShelfRow> {
           child: Material(
             color: const Color(0x99000000),
             child: InkWell(
+              // No ink: avoids repainting the page layer on every hover.
+              splashFactory: NoSplash.splashFactory,
+              hoverColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              focusColor: Colors.transparent,
               onTap: () => _page(dir),
               child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
             ),

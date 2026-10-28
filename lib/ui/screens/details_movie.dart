@@ -95,7 +95,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     final backdrop = firstStr(info['backdrop_path']) ?? toStr(info['cover_big']) ?? toStr(info['movie_image']);
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['movie_image']);
 
-    return Scaffold(
+    return DetailScaffold(
       body: ValueListenableBuilder<int>(
         valueListenable: app.progressTick,
         builder: (context, _, __) {

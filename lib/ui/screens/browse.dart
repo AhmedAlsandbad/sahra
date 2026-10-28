@@ -175,7 +175,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   Widget _grid(BuildContext context, {required bool compact, bool wide = false}) {
     final s = S.of(context);
     final f = normalizeForSearch(_itemFilter);
-    final list = f.isEmpty ? _items : _items.where((m) => normalizeForSearch(m.name).contains(f)).toList();
+    final list = f.isEmpty ? _items : _items.where((m) => m.norm.contains(f)).toList();
 
     return CustomScrollView(
       controller: _scroll,

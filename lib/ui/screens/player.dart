@@ -216,8 +216,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _lastPosMs = 0;
     _autoSkipped = false;
     _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
-    _introEndMs = _introStartMs == null || r.seriesId == null
-        ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
+    _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
     if (_showSkip || _showNext) {
       setState(() {
         _showSkip = false;
@@ -231,8 +230,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final dynamic native = player.platform;
       final options = <String, String>{
-        'cache-secs': r.isLive ? '3' : '120',
-        'demuxer-readahead-secs': r.isLive ? '3' : '60',
+        'cache-secs': r.isLive ? '20' : '120',
+        'demuxer-readahead-secs': r.isLive ? '10' : '60',
         'cache-pause-initial': r.isLive ? 'no' : 'yes',
       };
       for (final option in options.entries) {
@@ -300,7 +299,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
     unawaited(app.trakt.scrobble(action, t, progress ?? _percent()));
   }
 
+  bool _wasPaused = false;
+  int _videoKey = 0;
+
+  /// Windows: the video texture can stop updating after pause -> play until
+  /// the window is resized. Re-create the surface the same way a resize does.
+  Future<void> _refreshVideoSurface() async {
+    if (!_desktop) return;
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    if (!mounted || _closing) return;
+    try {
+      final w = player.state.width, h = player.state.height;
+      if (w != null && h != null && w > 16 && h > 16) {
+        final dynamic c = controller;
+        await c.setSize(width: w - 2, height: h - 2);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await c.setSize(width: null, height: null);
+      }
+    } catch (_) {}
+    if (mounted && !_closing) setState(() => _videoKey++);
+  }
+
   void _onPlaying(bool playing) {
+    if (playing && _wasPaused && _ready) unawaited(_refreshVideoSurface());
+    _wasPaused = !playing && _ready;
     if (mounted) {
       if (playing) {
         _poke();
@@ -348,8 +370,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final dur = player.state.duration.inMilliseconds;
     final intro = _introEndMs;
     final skip = pos > 3000 &&
-        (intro != null && _introStartMs != null
-            ? isInsideIntro(pos, _introStartMs, intro)
+        (intro != null
+            ? isInsideIntro(pos, _introStartMs ?? 0, intro)
             : pos < 5 * 60 * 1000);
     final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 30000 && dur - pos > 0;
     if (skip && intro != null && !_autoSkipped && app.db.getKv('auto_skip_intro') == '1') {
@@ -524,7 +546,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _closing = true;
     if (_fullscreen) {
       try {
-        windowManager.setFullScreen(false);
+        if (_fakeFullscreen) {
+          windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        } else {
+          windowManager.setFullScreen(false).then((_) {
+            if (_wasMaximized) windowManager.maximize();
+          });
+        }
       } catch (_) {}
     }
     if (_pip) _exitPip();
@@ -590,6 +618,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   bool _fullscreen = false;
   bool _fullscreenChanging = false;
+  bool _wasMaximized = false;
+  bool _fakeFullscreen = false;
   static bool get _desktop => Platform.isWindows || Platform.isMacOS;
 
   /// Real window fullscreen (the player stays on the same screen, so overlays
@@ -611,8 +641,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         await windowManager.setMinimumSize(const Size(320, 180));
         await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
         await windowManager.setAlwaysOnTop(true);
-        await windowManager.setSize(const Size(512, 288));
+        final w = double.tryParse(app.db.getKv('pip_w') ?? '') ?? 512;
+        await windowManager.setSize(Size(w, w * 9 / 16));
         await windowManager.setAlignment(Alignment.bottomRight);
+        try {
+          await windowManager.setAspectRatio(16 / 9);
+        } catch (_) {}
         _pip = true;
         _panel = false;
       } else {
@@ -622,9 +656,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Grow / shrink the mini player, keeping 16:9 and its bottom-right corner.
+  Future<void> _pipResize(double step) async {
+    if (!_pip || _pipResizing) return;
+    _pipResizing = true;
+    try {
+      final b = await windowManager.getBounds();
+      final w = (b.width + step).clamp(320.0, 1280.0);
+      final h = w * 9 / 16;
+      await windowManager.setBounds(Rect.fromLTWH(b.right - w, b.bottom - h, w, h));
+      app.db.setKv('pip_w', w.round().toString());
+    } catch (_) {
+    } finally {
+      _pipResizing = false;
+    }
+  }
+
+  bool _pipResizing = false;
+
   Future<void> _exitPip() async {
     _pip = false;
     try {
+      try {
+        final b = await windowManager.getBounds();
+        app.db.setKv('pip_w', b.width.round().toString());
+        await windowManager.setAspectRatio(0);
+      } catch (_) {}
       await windowManager.setAlwaysOnTop(false);
       await windowManager.setTitleBarStyle(TitleBarStyle.normal);
       await windowManager.setMinimumSize(const Size(900, 600));
@@ -640,7 +697,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
           icon: Icon(i, color: Colors.white),
         );
-    return MouseRegion(
+    return Listener(
+      onPointerSignal: (e) {
+        if (e is PointerScrollEvent) _pipResize(e.scrollDelta.dy < 0 ? 64 : -64);
+      },
+      child: MouseRegion(
       cursor: _pipHover ? SystemMouseCursors.basic : SystemMouseCursors.none,
       onEnter: (_) => setState(() => _pipHover = true),
       onExit: (_) => setState(() => _pipHover = false),
@@ -683,7 +744,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Positioned(
               left: 10,
               top: 10,
-              right: 100,
+              right: 190,
               child: Text(current.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -693,6 +754,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
               top: 4,
               right: 4,
               child: Row(children: [
+                btn(Icons.remove_rounded, () => _pipResize(-128), size: 17),
+                const SizedBox(width: 4),
+                btn(Icons.add_rounded, () => _pipResize(128), size: 17),
+                const SizedBox(width: 4),
                 btn(Icons.open_in_full_rounded, _togglePip, size: 17),
                 const SizedBox(width: 4),
                 btn(Icons.close_rounded, () async {
@@ -741,6 +806,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ]),
         ),
       ]),
+    ),
     );
   }
 
@@ -750,8 +816,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final currentState = await windowManager.isFullScreen();
       final next = value ?? !currentState;
-      await windowManager.setFullScreen(next);
-      final actual = await windowManager.isFullScreen();
+      if (next) {
+        _wasMaximized = await windowManager.isMaximized();
+        if (_wasMaximized) await windowManager.unmaximize();
+        await windowManager.setFullScreen(true);
+        if (!await windowManager.isFullScreen()) {
+          // Fallback: borderless + maximized covers everything but the taskbar.
+          await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
+          await windowManager.maximize();
+          _fakeFullscreen = true;
+        }
+      } else {
+        if (_fakeFullscreen) {
+          _fakeFullscreen = false;
+          await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        } else {
+          await windowManager.setFullScreen(false);
+        }
+        if (_wasMaximized) await windowManager.maximize();
+      }
+      final actual = await windowManager.isFullScreen() || _fakeFullscreen;
       if (!mounted) {
         if (actual) await windowManager.setFullScreen(false);
         return;
@@ -1027,7 +1111,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Stack(
               fit: StackFit.expand,
               children: [
-                Video(controller: controller, controls: NoVideoControls, fill: Colors.black, fit: _fit),
+                Video(key: ValueKey(_videoKey), controller: controller, controls: NoVideoControls, fill: Colors.black, fit: _fit),
                 if (_pip)
                   _pipOverlay()
                 else ...[

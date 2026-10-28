@@ -102,6 +102,16 @@ class Db {
     for (final stmt in _schema) {
       d.execute(stmt);
     }
+    _migrate(d);
+  }
+
+  /// Derived columns (clean title, dedupe key, quality, search form) are
+  /// computed once at sync time so lists never run regexes on the UI thread.
+  static void _migrate(Database d) {
+    final cols = d.select('PRAGMA table_info(items)').map((r) => r['name'] as String).toSet();
+    for (final c in const ['title TEXT', 'dkey TEXT', 'q INTEGER', 'norm TEXT']) {
+      if (!cols.contains(c.split(' ').first)) d.execute('ALTER TABLE items ADD COLUMN $c');
+    }
   }
 
   String? getKv(String k) {

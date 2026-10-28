@@ -12,6 +12,42 @@ import 'xtream_api.dart';
 Future<int> runCatalogSync(String dbPath, Account account) =>
     Isolate.run(() => CatalogSync(dbPath, account).run());
 
+/// Fills the derived columns for catalogs synced by older versions,
+/// in the background. Returns the number of rows updated.
+Future<int> backfillDerived(String dbPath) => Isolate.run(() {
+      final d = sqlite3.open(dbPath);
+      Db.configure(d);
+      Db.createSchema(d);
+      var n = 0;
+      try {
+        final rows = d.select('SELECT kind, id, name, year FROM items WHERE dkey IS NULL');
+        if (rows.isEmpty) return 0;
+        d.execute('BEGIN IMMEDIATE');
+        final up = d.prepare('UPDATE items SET title = ?, dkey = ?, q = ?, norm = ? WHERE kind = ? AND id = ?');
+        for (final r in rows) {
+          final name = r['name'] as String;
+          up.execute([
+            displayTitle(name),
+            dedupeKeyOf(name, r['year'] as String?),
+            qualityOf(name),
+            normalizeForSearch(name),
+            r['kind'],
+            r['id'],
+          ]);
+          n++;
+        }
+        up.dispose();
+        d.execute('COMMIT');
+      } catch (_) {
+        try {
+          d.execute('ROLLBACK');
+        } catch (_) {}
+      } finally {
+        d.dispose();
+      }
+      return n;
+    });
+
 class CatalogSync {
   final String dbPath;
   final Account account;
@@ -43,8 +79,9 @@ class CatalogSync {
       final cat = d.prepare(
           'INSERT OR REPLACE INTO categories(kind, id, name, sort) VALUES(?, ?, ?, ?)');
       final item = d.prepare('INSERT OR REPLACE INTO items('
-          'kind, id, name, icon, category_id, rating, added, ext, year, backdrop, tmdb, plot, genre, num, epg) '
-          'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+          'kind, id, name, icon, category_id, rating, added, ext, year, backdrop, tmdb, plot, genre, num, epg, '
+          'title, dkey, q, norm) '
+          'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       final idx = d.prepare('INSERT INTO search(norm, kind, ref) VALUES(?, ?, ?)');
 
       void cats(String kind, List<dynamic> list) {
@@ -67,8 +104,13 @@ class CatalogSync {
       }
 
       void add(String kind, int id, String name, List<Object?> rest) {
-        item.execute([kind, id, name, ...rest]);
-        idx.execute([normalizeForSearch(name), kind, id]);
+        final norm = normalizeForSearch(name);
+        final year = rest[5] as String?;
+        item.execute([
+          kind, id, name, ...rest,
+          displayTitle(name), dedupeKeyOf(name, year), qualityOf(name), norm,
+        ]);
+        idx.execute([norm, kind, id]);
         count++;
       }
 

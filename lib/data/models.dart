@@ -167,12 +167,26 @@ class MediaItem {
     this.tmdb,
     this.plot,
     this.genre,
-  });
+    String? pTitle,
+    String? pKey,
+    int? pQuality,
+    String? pNorm,
+  })  : _pTitle = pTitle,
+        _pKey = pKey,
+        _pQuality = pQuality,
+        _pNorm = pNorm;
+
+  // Precomputed at sync time (see CatalogSync); computed lazily as a fallback.
+  final String? _pTitle;
+  final String? _pKey;
+  final int? _pQuality;
+  final String? _pNorm;
 
   /// Clean, user-facing title (computed once).
-  late final String title = displayTitle(name);
-  late final String dedupeKey = dedupeKeyOf(name, year);
-  late final int quality = qualityOf(name);
+  late final String title = _pTitle ?? displayTitle(name);
+  late final String dedupeKey = _pKey ?? dedupeKeyOf(name, year);
+  late final int quality = _pQuality ?? qualityOf(name);
+  late final String norm = _pNorm ?? normalizeForSearch(name);
 
   /// Provider ratings are often junk (years, 10.0 defaults): keep only 0 < r < 10.
   bool get hasRating => rating > 0 && rating < 10;
@@ -191,6 +205,10 @@ class MediaItem {
         tmdb: r['tmdb'] as String?,
         plot: r['plot'] as String?,
         genre: r['genre'] as String?,
+        pTitle: r['title'] as String?,
+        pKey: r['dkey'] as String?,
+        pQuality: r['q'] as int?,
+        pNorm: r['norm'] as String?,
       );
 }
 

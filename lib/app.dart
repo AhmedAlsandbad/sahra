@@ -378,6 +378,11 @@ class _NavLinkState extends State<_NavLink> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: InkWell(
+        // No ink: avoids repainting the page layer on every hover.
+        splashFactory: NoSplash.splashFactory,
+        hoverColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        focusColor: Colors.transparent,
         borderRadius: BorderRadius.circular(999),
         onFocusChange: (focused) => setState(() => _hover = focused),
         onTap: widget.onTap,

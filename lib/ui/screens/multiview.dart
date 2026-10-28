@@ -295,7 +295,7 @@ class _ChannelPickerState extends State<_ChannelPicker> {
       ].take(200).toList();
     } else {
       final f = normalizeForSearch(_q);
-      final local = widget.pool.where((m) => normalizeForSearch(m.name).contains(f));
+      final local = widget.pool.where((m) => m.norm.contains(f));
       final global = app.catalog.search(_q, limit: 200).where((m) => m.kind == MediaKind.live);
       final seen = <int>{};
       list = [for (final m in [...local, ...global]) if (seen.add(m.id)) m];

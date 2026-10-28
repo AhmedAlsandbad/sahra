@@ -86,7 +86,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
       final found = <String, MediaItem>{};
       for (final a in t.include) {
         for (final m in app.catalog.search(a, limit: 120)) {
-          if (t.matches(normalizeForSearch(m.name))) found['${m.kind.key}:${m.id}'] = m;
+          if (t.matches(m.norm)) found['${m.kind.key}:${m.id}'] = m;
         }
       }
       final all = found.values.toList()..sort((a, b) => b.added.compareTo(a.added));

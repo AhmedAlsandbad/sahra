@@ -175,7 +175,7 @@ class _LiveScreenState extends State<LiveScreen> {
   Widget _grid(BuildContext context, {required bool compactHeader}) {
     final s = S.of(context);
     final f = normalizeForSearch(_channelFilter);
-    final list = f.isEmpty ? _channels : _channels.where((m) => normalizeForSearch(m.name).contains(f)).toList();
+    final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
 
     return CustomScrollView(
       controller: _scroll,

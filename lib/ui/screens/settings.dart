@@ -20,6 +20,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _traktSecret = TextEditingController(text: app.trakt.clientSecret ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
+  bool _tmdbTesting = false;
+  bool? _tmdbOk;
+  String? _tmdbStatus;
 
   @override
   void dispose() {
@@ -275,20 +278,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   decoration: InputDecoration(labelText: 'API Key / Read Access Token'),
                 ),
                 SizedBox(height: 14),
-                FilledButton(
-                  onPressed: () {
-                    app.tmdb.setKey(_tmdbKey.text);
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(SnackBar(content: Text(s.save)));
-                    setState(() {});
-                  },
-                  child: Text(s.save),
-                ),
+                Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  FilledButton(
+                    onPressed: () {
+                      app.tmdb.setKey(_tmdbKey.text);
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text(s.save)));
+                      setState(() => _tmdbStatus = null);
+                    },
+                    child: Text(s.save),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _tmdbTesting
+                        ? null
+                        : () async {
+                            app.tmdb.setKey(_tmdbKey.text);
+                            setState(() => _tmdbTesting = true);
+                            final err = await app.tmdb.testConnection();
+                            if (!mounted) return;
+                            setState(() {
+                              _tmdbTesting = false;
+                              _tmdbStatus = err;
+                              _tmdbOk = err == null;
+                            });
+                          },
+                    icon: _tmdbTesting
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.wifi_tethering_rounded, size: 18),
+                    label: Text(s.ar ? 'اختبار الاتصال' : 'Test connection'),
+                  ),
+                  if (_tmdbOk != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(_tmdbOk! ? Icons.check_circle_rounded : Icons.error_rounded,
+                          size: 20, color: _tmdbOk! ? const Color(0xFF3DDC84) : const Color(0xFFFF5A5F)),
+                      const SizedBox(width: 6),
+                      Text(
+                        _tmdbOk!
+                            ? (s.ar ? 'متصل ✓ — المفتاح شغال' : 'Connected ✓ — key works')
+                            : (_tmdbStatus ?? ''),
+                        style: TextStyle(color: _tmdbOk! ? const Color(0xFF3DDC84) : const Color(0xFFFF5A5F)),
+                      ),
+                    ]),
+                ]),
               ]),
 
               SizedBox(height: 8),
               Center(
-                child: Text('Sahra 0.6.0', style: TextStyle(color: kMuted, fontSize: 12)),
+                child: Text('Sahra 0.7.0', style: TextStyle(color: kMuted, fontSize: 12)),
               ),
             ],
           ),
