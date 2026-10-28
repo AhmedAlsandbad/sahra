@@ -6,6 +6,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import 'customize_home.dart';
+import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -453,18 +454,22 @@ class _ThemeSwatch extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              height: 64,
+              height: 72,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                image: DecorationImage(
-                  image: AssetImage(palette.id == 'red' ? 'assets/theme_stadium.png' : palette.id == 'studio' ? 'assets/theme_studio.png' : 'assets/theme_cinema.png'),
-                  fit: BoxFit.cover,
-                  colorFilter: ColorFilter.mode(palette.bg.withValues(alpha: 0.35), BlendMode.darken),
-                ),
+                color: palette.bg,
               ),
-              padding: const EdgeInsets.all(10),
-              alignment: AlignmentDirectional.bottomStart,
-              child: Row(children: [
+              clipBehavior: Clip.antiAlias,
+              child: Stack(fit: StackFit.expand, children: [
+                if (AppState.instance.catalog.featured() case final item?)
+                  if ((item.backdrop ?? item.image) case final imageUrl?)
+                    NetImage(imageUrl, decodeWidth: 160),
+                ColoredBox(color: palette.glow.withValues(alpha: 0.68)),
+                Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(children: [
                 if (palette.id == 'red') ...[
                   Image.asset('assets/al_ahly.png', width: 31, height: 42, fit: BoxFit.contain),
                   const SizedBox(width: 8),
@@ -472,6 +477,9 @@ class _ThemeSwatch extends StatelessWidget {
                 Container(width: 34, height: 8, decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(4))),
                 const SizedBox(width: 6),
                 Container(width: 18, height: 8, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(4))),
+                    ]),
+                  ),
+                ),
               ]),
             ),
             const SizedBox(height: 8),

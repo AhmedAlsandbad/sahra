@@ -39,7 +39,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/al_ahly.png
-    - assets/theme_stadium.png
-    - assets/theme_cinema.png
-    - assets/theme_studio.png
     - assets/sahra_brand.png

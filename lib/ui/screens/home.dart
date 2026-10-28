@@ -169,14 +169,17 @@ class _HomeBodyState extends State<_HomeBody> {
       key: const PageStorageKey<String>('home-scroll'),
       cacheExtent: 600,
       slivers: [
+        if (_featured.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.only(top: inset),
+            sliver: SliverToBoxAdapter(child: HeroCarousel(items: _featured)),
+          )
+        else
+          SliverToBoxAdapter(child: SizedBox(height: inset)),
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(32, inset + 16, 32, 8),
+          padding: const EdgeInsets.fromLTRB(32, 18, 32, 8),
           sliver: SliverToBoxAdapter(child: _HomeShortcuts(onLive: widget.onLive, onBrowse: widget.onBrowse)),
         ),
-        if (_featured.isNotEmpty)
-          SliverToBoxAdapter(child: HeroCarousel(items: _featured))
-        else
-          const SliverToBoxAdapter(child: SizedBox(height: 8)),
         SliverList.builder(
           itemCount: _rows.length,
           itemBuilder: (c, i) => rowFor(_rows[i]),
@@ -249,7 +252,14 @@ class _HomeShortcuts extends StatelessWidget {
                       style: const TextStyle(color: kMuted, fontSize: 12)),
                   ],
                 )),
-                Icon(icon, size: 42, color: kAccent),
+                Container(
+                  width: 58, height: 58,
+                  decoration: BoxDecoration(
+                    color: kAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Icon(icon, size: 32, color: kAccent),
+                ),
               ]),
             ),
           ),
@@ -513,7 +523,10 @@ class _HeroBannerState extends State<HeroBanner> {
                       style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xE6FFFFFF))),
                 ],
                 SizedBox(height: 20),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
@@ -527,7 +540,6 @@ class _HeroBannerState extends State<HeroBanner> {
                       label: Text(s.play,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                     ),
-                    SizedBox(width: 12),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: Color(0x66808080),
@@ -537,6 +549,21 @@ class _HeroBannerState extends State<HeroBanner> {
                       icon: Icon(Icons.info_outline_rounded),
                       label: Text(s.moreInfo,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: AppState.instance.progressTick,
+                      builder: (context, _, __) {
+                        final app = AppState.instance;
+                        final saved = app.catalog.isFavorite(it.kind, it.id);
+                        return IconButton(
+                          tooltip: saved ? (s.ar ? 'إزالة من قائمتي' : 'Remove from My List') : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
+                          onPressed: () {
+                            app.catalog.toggleFavorite(it.kind, it.id);
+                            app.bumpProgress();
+                          },
+                          icon: Icon(saved ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded, color: Colors.white, size: 30),
+                        );
+                      },
                     ),
                   ],
                 ),

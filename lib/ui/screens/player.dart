@@ -1255,6 +1255,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _btn(IconData icon, VoidCallback? onTap, {String? tip, double size = 28, Color? color}) => IconButton(
         tooltip: tip,
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.white.withValues(alpha: 0.08),
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: Colors.transparent,
+          minimumSize: const Size(44, 44),
+        ),
         onPressed: onTap == null
             ? null
             : () {
@@ -1351,27 +1357,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (r.isLive) _liveStrip(s) else _scrubber(),
             const SizedBox(height: 6),
-            Row(children: [
+            Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               StreamBuilder<bool>(
                 stream: player.stream.playing,
                 initialData: player.state.playing,
                 builder: (_, snap) => _btn(
                   (snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   () => player.playOrPause(),
-                  tip: 'Space',
+                  tip: (snap.data ?? false)
+                      ? (s.ar ? 'إيقاف مؤقت (Space)' : 'Pause (Space)')
+                      : (s.ar ? 'تشغيل (Space)' : 'Play (Space)'),
                   size: 32,
                 ),
               ),
               if (!r.isLive) ...[
-                _btn(Icons.replay_10_rounded, () => _seekBy(-10), tip: '←'),
-                _btn(Icons.forward_10_rounded, () => _seekBy(10), tip: '→'),
+                _btn(Icons.replay_10_rounded, () => _seekBy(-10), tip: s.ar ? 'رجوع 10 ثوانٍ' : 'Back 10 seconds'),
+                _btn(Icons.forward_10_rounded, () => _seekBy(10), tip: s.ar ? 'تقديم 10 ثوانٍ' : 'Forward 10 seconds'),
               ],
               if (r.isLive && r.channels.length > 1) ...[
                 _btn(Icons.keyboard_arrow_up_rounded, () => _zap(-1), tip: 'PageUp'),
                 _btn(Icons.keyboard_arrow_down_rounded, () => _zap(1), tip: 'PageDown'),
               ],
               _volumeControl(),
-              const Spacer(),
+              const SizedBox(width: 10),
               if (r.isEpisode && r.queue.isNotEmpty)
                 TextButton.icon(
                   onPressed: () {
@@ -1424,7 +1432,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (_desktop) _btn(Icons.picture_in_picture_alt_rounded, _togglePip, tip: 'P'),
               if (_desktop)
                 _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, () => _toggleFullscreen(),
-                    tip: 'F', size: 32),
+                    tip: _fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen'), size: 32),
             ]),
           ]),
         ),
@@ -1488,28 +1496,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _liveStrip(S s) {
     final now = DateTime.now();
-    final cur = _epg.where((e) => e.isNow(now)).cast<EpgEntry?>().firstWhere((_) => true, orElse: () => null);
-    final frac = cur == null
+    final currentProgram = _epg.where((e) => e.isNow(now)).cast<EpgEntry?>().firstWhere((_) => true, orElse: () => null);
+    final nextProgram = _epg.where((e) => e.start.isAfter(now)).cast<EpgEntry?>().firstWhere((_) => true, orElse: () => null);
+    final seconds = currentProgram == null ? 0 : currentProgram.end.difference(currentProgram.start).inSeconds;
+    final fraction = currentProgram == null || seconds <= 0
         ? null
-        : (now.difference(cur.start).inSeconds / cur.end.difference(cur.start).inSeconds).clamp(0.0, 1.0);
-    return Row(children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
-        child: Text(s.ar ? 'مباشر' : 'LIVE',
-            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900)),
+        : (now.difference(currentProgram.start).inSeconds / seconds).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xB315171D),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        borderRadius: BorderRadius.circular(16),
       ),
-      const SizedBox(width: 14),
-      Expanded(
-        child: frac == null
-            ? const SizedBox.shrink()
-            : ClipRRect(
-                borderRadius: BorderRadius.circular(3),
-                child: LinearProgressIndicator(value: frac, minHeight: 4, color: kAccent,
-                    backgroundColor: const Color(0x40FFFFFF)),
-              ),
-      ),
-    ]);
+      child: Row(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            width: 52, height: 52,
+            child: current.image == null
+                ? const ColoredBox(color: Color(0xFF252831), child: Icon(Icons.live_tv_rounded, color: Colors.white70))
+                : NetImage(current.image, fit: BoxFit.contain, decodeWidth: 104),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
+              child: Text(s.ar ? 'مباشر' : 'LIVE', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(currentProgram?.title ?? current.title,
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
+          ]),
+          if (nextProgram != null) ...[
+            const SizedBox(height: 3),
+            Text('${s.ar ? 'التالي' : 'Next'}: ${nextProgram.title}',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xBFFFFFFF), fontSize: 12)),
+          ],
+          if (fraction != null) ...[
+            const SizedBox(height: 7),
+            ClipRRect(borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: fraction, minHeight: 4, color: kAccent, backgroundColor: const Color(0x40FFFFFF))),
+          ],
+        ])),
+      ]),
+    );
   }
 
   Widget _volumeControl() {
