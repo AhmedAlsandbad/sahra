@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/normalize.dart';
+import '../core/theme.dart';
 import '../data/models.dart';
 import '../data/progress_repo.dart';
 import '../state/app_state.dart';
@@ -51,14 +52,77 @@ PlayRequest liveRequest(MediaItem item, {List<MediaItem>? list}) {
   );
 }
 
+String fmtClock(int ms) {
+  final t = Duration(milliseconds: ms);
+  final h = t.inHours;
+  final m = t.inMinutes.remainder(60).toString().padLeft(h > 0 ? 2 : 1, '0');
+  final sec = t.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:$m:$sec' : '$m:$sec';
+}
+
+/// Chillio-style prompt: resume where you stopped, or start over.
+/// Returns the start position in ms, or null if the user cancelled.
+Future<int?> askResume(BuildContext context, ProgressEntry? saved, String title) async {
+  if (saved == null || saved.watched || saved.queued || saved.positionMs < ProgressRepo.minResumeMs) {
+    return 0;
+  }
+  final ar = _app.locale.languageCode == 'ar';
+  final r = await showDialog<int>(
+    context: context,
+    builder: (c) => Dialog(
+      backgroundColor: kSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: saved.fraction, minHeight: 5, color: kAccent,
+                  backgroundColor: const Color(0x33FFFFFF)),
+            ),
+            const SizedBox(height: 6),
+            Text(ar ? 'وقفت عند ${fmtClock(saved.positionMs)} · فاضل ${saved.minutesLeft} د'
+                    : 'Stopped at ${fmtClock(saved.positionMs)} · ${saved.minutesLeft} min left',
+                style: const TextStyle(color: kMuted, fontSize: 13)),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              autofocus: true,
+              onPressed: () => Navigator.of(c).pop(saved.positionMs),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(ar ? 'كمّل من ${fmtClock(saved.positionMs)}' : 'Resume from ${fmtClock(saved.positionMs)}'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(c).pop(0),
+              icon: const Icon(Icons.replay_rounded),
+              label: Text(ar ? 'ابدأ من الأول' : 'Start over'),
+            ),
+          ]),
+        ),
+      ),
+    ),
+  );
+  return r;
+}
+
 Future<void> playMovie(BuildContext context, MediaItem item, Map<String, dynamic>? details,
-    {bool fromStart = false}) {
+    {bool fromStart = false, bool ask = true}) async {
   final info = details?['info'] is Map ? Map<String, dynamic>.from(details!['info'] as Map) : null;
   final data =
       details?['movie_data'] is Map ? Map<String, dynamic>.from(details!['movie_data'] as Map) : null;
   final ext = toStr(data?['container_extension']) ?? item.ext ?? 'mp4';
   final saved = _app.progress.get(movieKey(item.id));
-  final start = (!fromStart && saved != null && !saved.watched) ? saved.positionMs : 0;
+  var start = (!fromStart && saved != null && !saved.watched) ? saved.positionMs : 0;
+  if (!fromStart && ask && start > 0) {
+    final r = await askResume(context, saved, item.title);
+    if (r == null || !context.mounted) return;
+    start = r;
+  }
   return _play(
     context,
     PlayRequest(
@@ -73,6 +137,14 @@ Future<void> playMovie(BuildContext context, MediaItem item, Map<String, dynamic
       startMs: start,
     ),
   );
+}
+
+/// Builds a ready-to-play episode request (with the following episodes queued).
+PlayRequest episodeRequestAt(MediaItem show, Map<String, dynamic>? details, List<EpisodeInfo> episodes, int index,
+    {int startMs = 0}) {
+  final tmdb = showTmdbFrom(details, show);
+  final queue = [for (final e in episodes.skip(index + 1).take(40)) _episodeRequest(show, tmdb, e)];
+  return _episodeRequest(show, tmdb, episodes[index], startMs: startMs).copyWith(queue: queue);
 }
 
 PlayRequest _episodeRequest(MediaItem show, String? showTmdb, EpisodeInfo ep, {int startMs = 0}) =>
@@ -103,15 +175,18 @@ Future<void> playEpisode(BuildContext context,
     required Map<String, dynamic>? details,
     required List<EpisodeInfo> episodes,
     required int index,
-    bool fromStart = false}) {
-  final tmdb = showTmdbFrom(details, show);
+    bool fromStart = false,
+    bool ask = true}) async {
   final ep = episodes[index];
   final saved = _app.progress.get(episodeKey(ep.id));
-  final start = (!fromStart && saved != null && !saved.watched) ? saved.positionMs : 0;
-  final queue = [
-    for (final e in episodes.skip(index + 1).take(40)) _episodeRequest(show, tmdb, e),
-  ];
-  return _play(context, _episodeRequest(show, tmdb, ep, startMs: start).copyWith(queue: queue));
+  var start = (!fromStart && saved != null && !saved.watched && !saved.queued) ? saved.positionMs : 0;
+  if (!fromStart && ask && start > 0) {
+    final r = await askResume(context, saved,
+        '${show.title} · S${ep.season}:E${ep.number}');
+    if (r == null || !context.mounted) return;
+    start = r;
+  }
+  return _play(context, episodeRequestAt(show, details, episodes, index, startMs: start));
 }
 
 /// Picks the episode to continue: unfinished one, else the one after
@@ -134,7 +209,7 @@ Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
     final item = _app.catalog.item(MediaKind.movie, e.itemId) ??
         MediaItem(kind: MediaKind.movie, id: e.itemId, name: e.title, image: e.image, ext: e.ext);
     final details = _app.catalog.cachedDetails('vod:${e.itemId}');
-    await playMovie(context, item, details);
+    await playMovie(context, item, details, ask: false);
     return;
   }
   final sid = e.seriesId;
@@ -148,7 +223,7 @@ Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
     var idx = eps.indexWhere((x) => x.id == e.itemId);
     if (idx < 0) idx = nextEpisodeIndex(sid, eps);
     if (eps.isEmpty || !context.mounted) return;
-    await playEpisode(context, show: show, details: details, episodes: eps, index: idx);
+    await playEpisode(context, show: show, details: details, episodes: eps, index: idx, ask: false);
   } catch (_) {
     if (context.mounted) {
       Navigator.of(context).push(_fade(SeriesDetailsScreen(item: show)));

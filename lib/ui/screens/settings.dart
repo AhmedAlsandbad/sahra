@@ -126,6 +126,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
 
+              // ---------------- playback
+              _card(s.ar ? 'التشغيل' : 'Playback', [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: app.db.getKv('auto_skip_intro') == '1',
+                  activeColor: kAccent,
+                  title: Text(s.ar ? 'تخطي المقدمة تلقائياً' : 'Skip intros automatically'),
+                  subtitle: Text(
+                      s.ar
+                          ? 'بعد ما تدوس "تخطي المقدمة" مرة في أي مسلسل، الحلقات الجاية هتتخطاها لوحدها.'
+                          : 'Once you skip an intro in a show, later episodes skip it for you.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.db.setKv('auto_skip_intro', v ? '1' : null)),
+                ),
+              ]),
+
               // ---------------- home layout
               _card(s.customizeHome, [
                 Text(s.ar ? 'اختار الصفوف اللي تظهر في الرئيسية ورتّبها، وخبّي الأقسام اللي مش بتستخدمها.'
