@@ -63,7 +63,10 @@ class _ShellState extends State<Shell> {
   bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
-    _Tab.home: HomeScreen(),
+    _Tab.home: HomeScreen(
+      onLive: () => _select(_Tab.live),
+      onBrowse: (kind) => _select(kind == MediaKind.movie ? _Tab.movies : _Tab.series),
+    ),
     _Tab.series: BrowseScreen(kind: MediaKind.series),
     _Tab.movies: BrowseScreen(kind: MediaKind.movie),
     _Tab.matches: MatchesScreen(),

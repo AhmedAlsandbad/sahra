@@ -19,7 +19,9 @@ import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 
 class HomeScreen extends StatelessWidget {
-  HomeScreen({super.key});
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const HomeScreen({super.key, required this.onLive, required this.onBrowse});
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +34,7 @@ class HomeScreen extends StatelessWidget {
           valueListenable: app.layoutTick,
           builder: (context, _, __) => ValueListenableBuilder<int>(
             valueListenable: app.progressTick,
-            builder: (context, _, __) => const _HomeBody(),
+            builder: (context, _, __) => _HomeBody(onLive: onLive, onBrowse: onBrowse),
           ),
         );
       },
@@ -41,7 +43,9 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _HomeBody extends StatefulWidget {
-  const _HomeBody();
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const _HomeBody({required this.onLive, required this.onBrowse});
 
   @override
   State<_HomeBody> createState() => _HomeBodyState();
@@ -165,10 +169,14 @@ class _HomeBodyState extends State<_HomeBody> {
       key: const PageStorageKey<String>('home-scroll'),
       cacheExtent: 600,
       slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(32, inset + 16, 32, 8),
+          sliver: SliverToBoxAdapter(child: _HomeShortcuts(onLive: widget.onLive, onBrowse: widget.onBrowse)),
+        ),
         if (_featured.isNotEmpty)
           SliverToBoxAdapter(child: HeroCarousel(items: _featured))
         else
-          SliverToBoxAdapter(child: SizedBox(height: inset)),
+          const SliverToBoxAdapter(child: SizedBox(height: 8)),
         SliverList.builder(
           itemCount: _rows.length,
           itemBuilder: (c, i) => rowFor(_rows[i]),
@@ -197,6 +205,63 @@ class _HomeBodyState extends State<_HomeBody> {
         count: items.length,
         builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
       );
+}
+
+class _HomeShortcuts extends StatelessWidget {
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const _HomeShortcuts({required this.onLive, required this.onBrowse});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = constraints.maxWidth < 600 ? 1 : 3;
+      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      Widget card(String title, String subtitle, IconData icon, VoidCallback onTap) => SizedBox(
+        width: width,
+        child: Material(
+          color: kSurface2,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Ink(
+              height: 118,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: kStroke),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Palette.current.glow.withValues(alpha: 0.75), kSurface2],
+                ),
+              ),
+              child: Row(children: [
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 5),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ],
+                )),
+                Icon(icon, size: 42, color: kAccent),
+              ]),
+            ),
+          ),
+        ),
+      );
+      return Wrap(spacing: 12, runSpacing: 12, children: [
+        card(s.live, s.ar ? 'شاهد القنوات مباشرة' : 'Watch live channels', Icons.live_tv_rounded, onLive),
+        card(s.movies, s.ar ? 'تصفح الأفلام' : 'Browse movies', Icons.movie_filter_rounded, () => onBrowse(MediaKind.movie)),
+        card(s.series, s.ar ? 'اكتشف المسلسلات' : 'Browse series', Icons.video_library_rounded, () => onBrowse(MediaKind.series)),
+      ]);
+    });
+  }
 }
 
 /// Shahid / Apple TV style slider: big rounded cards with the neighbours
@@ -240,12 +305,11 @@ class _HeroCarouselState extends State<HeroCarousel> {
     final items = widget.items;
     final size = MediaQuery.sizeOf(context);
     final h = (size.height * 0.56).clamp(340.0, 600.0);
-    final inset = TopInset.of(context);
     return MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
       child: Padding(
-        padding: EdgeInsets.only(top: inset + 6),
+        padding: const EdgeInsets.only(top: 6),
         child: Column(children: [
           SizedBox(
             height: h,

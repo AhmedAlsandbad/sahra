@@ -18,7 +18,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final app = AppState.instance;
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
-  late final _traktSecret = TextEditingController(text: app.trakt.clientSecret ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   bool _tmdbTesting = false;
   bool? _tmdbOk;
@@ -27,7 +26,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _traktId.dispose();
-    _traktSecret.dispose();
     _tmdbKey.dispose();
     super.dispose();
   }
@@ -253,27 +251,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   SizedBox(height: 10),
                   Text(s.traktScrobbleNote, style: TextStyle(color: kMuted, fontSize: 13)),
                 ] else ...[
-                  Text(s.traktHelp, style: TextStyle(color: kMuted, fontSize: 13, height: 1.6)),
+                  Text(
+                    s.ar ? 'في إعدادات تطبيق Trakt للتطوير، أضف Redirect URI التالي، ثم أدخل Client ID. لا تحتاج Client Secret.'
+                         : 'Add this Redirect URI to your Trakt development app, then enter its Client ID. No Client Secret is needed.',
+                    style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+                  ),
+                  SelectableText(TraktService.pkceRedirect, textDirection: TextDirection.ltr),
                   SizedBox(height: 14),
                   TextField(
                     controller: _traktId,
                     textDirection: TextDirection.ltr,
                     decoration: InputDecoration(labelText: 'Client ID'),
                   ),
-                  SizedBox(height: 10),
-                  TextField(
-                    controller: _traktSecret,
-                    obscureText: true,
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(labelText: 'Client Secret'),
-                  ),
+
                   SizedBox(height: 14),
                   FilledButton.icon(
                     icon: Icon(Icons.link_rounded),
                     label: Text(s.traktConnect),
                     onPressed: () async {
-                      if (_traktId.text.trim().isEmpty || _traktSecret.text.trim().isEmpty) return;
-                      app.trakt.setCredentials(_traktId.text, _traktSecret.text);
+                      if (_traktId.text.trim().isEmpty) return;
+                      app.trakt.setClientId(_traktId.text);
                       final ok = await showDialog<bool>(
                         context: context,
                         barrierDismissible: false,
@@ -381,10 +378,8 @@ class _TraktDialog extends StatefulWidget {
 }
 
 class _TraktDialogState extends State<_TraktDialog> {
-  final trakt = AppState.instance.trakt;
-  DeviceCode? _code;
-  String? _error;
   bool _cancelled = false;
+  String? _error;
 
   @override
   void initState() {
@@ -394,10 +389,7 @@ class _TraktDialogState extends State<_TraktDialog> {
 
   Future<void> _start() async {
     try {
-      final code = await trakt.requestDeviceCode();
-      if (!mounted) return;
-      setState(() => _code = code);
-      final ok = await trakt.pollForToken(code, cancelled: () => _cancelled || !mounted);
+      final ok = await AppState.instance.trakt.authorizePkce(cancelled: () => _cancelled || !mounted);
       if (mounted && !_cancelled) Navigator.of(context).pop(ok);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -416,48 +408,13 @@ class _TraktDialogState extends State<_TraktDialog> {
     return AlertDialog(
       backgroundColor: kSurface,
       title: Text(s.traktConnect),
-      content: SizedBox(
-        width: 380,
-        child: _error != null
-            ? Text(_error!, style: TextStyle(color: Color(0xFFFF7A7A)))
-            : _code == null
-                ? SizedBox(
-                    height: 80, child: Center(child: CircularProgressIndicator(color: kAccent)))
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(s.traktEnterCode, textAlign: TextAlign.center),
-                      SizedBox(height: 10),
-                      SelectableText(_code!.verificationUrl,
-                          style: TextStyle(color: kMuted)),
-                      SizedBox(height: 16),
-                      SelectableText(
-                        _code!.userCode,
-                        style: TextStyle(
-                            fontSize: 38, fontWeight: FontWeight.w900, letterSpacing: 6, color: kAccent),
-                      ),
-                      SizedBox(height: 16),
-                      FilledButton.icon(
-                        icon: Icon(Icons.open_in_new_rounded),
-                        label: Text(s.openLink),
-                        onPressed: () => launchUrl(Uri.parse(_code!.verificationUrl),
-                            mode: LaunchMode.externalApplication),
-                      ),
-                      SizedBox(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2)),
-                          SizedBox(width: 10),
-                          Text(s.waiting, style: TextStyle(color: kMuted)),
-                        ],
-                      ),
-                    ],
-                  ),
-      ),
+      content: _error != null
+          ? Text(_error!, style: const TextStyle(color: Color(0xFFFF7A7A)))
+          : Column(mainAxisSize: MainAxisSize.min, children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 18),
+              Text(s.ar ? 'كمّل تسجيل الدخول والموافقة في المتصفح.' : 'Complete sign-in and approval in your browser.'),
+            ]),
       actions: [
         TextButton(
           onPressed: () {
@@ -470,7 +427,6 @@ class _TraktDialogState extends State<_TraktDialog> {
     );
   }
 }
-
 
 class _ThemeSwatch extends StatelessWidget {
   final Palette palette;
