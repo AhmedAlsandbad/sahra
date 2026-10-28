@@ -6,6 +6,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import 'customize_home.dart';
+import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -18,8 +19,9 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final app = AppState.instance;
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
-  late final _traktSecret = TextEditingController(text: app.trakt.clientSecret ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
+  String _section = 'account';
+  late final _footballKey = TextEditingController(text: app.db.getKv('football_api_key') ?? '');
   bool _tmdbTesting = false;
   bool? _tmdbOk;
   String? _tmdbStatus;
@@ -27,8 +29,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _traktId.dispose();
-    _traktSecret.dispose();
     _tmdbKey.dispose();
+    _footballKey.dispose();
     super.dispose();
   }
 
@@ -65,6 +67,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 48),
       children: [
         Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+        SizedBox(height: 14),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (id, icon, label) in [
+            ('account', Icons.person_rounded, s.ar ? 'الحساب' : 'Account'),
+            ('playback', Icons.play_circle_rounded, s.ar ? 'التشغيل' : 'Playback'),
+            ('appearance', Icons.palette_rounded, s.ar ? 'الشكل' : 'Appearance'),
+            ('services', Icons.extension_rounded, s.ar ? 'الخدمات' : 'Services'),
+          ])
+            ChoiceChip(
+              avatar: Icon(icon, size: 18, color: _section == id ? kOnAccent : kMuted),
+              label: Text(label), selected: _section == id,
+              onSelected: (_) => setState(() => _section = id),
+              selectedColor: kAccent, showCheckmark: false,
+              labelStyle: TextStyle(color: _section == id ? kOnAccent : Colors.white),
+            ),
+        ]),
         SizedBox(height: 22),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 720),
@@ -72,7 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // ---------------- account
-              _card(s.account, [
+              if (_section == 'account') _card(s.account, [
                 if (acc != null) ...[
                   _kv(s.server, acc.base),
                   _kv(s.username, acc.username),
@@ -86,6 +104,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (at != null) _kv(s.lastSync, _fmtDate(at)),
+                        Text(s.ar ? 'تُراجع المكتبة كل ساعة أثناء فتح التطبيق وتُحدّث بعد 12 ساعة، ويُؤجَّل التحديث أثناء المشاهدة.' : 'The library is checked hourly and refreshed after 12 hours, deferred during playback.',
+                          style: const TextStyle(color: kMuted, fontSize: 12)),
                         if (st.error != null)
                           Padding(
                             padding: EdgeInsets.only(bottom: 8),
@@ -95,7 +115,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SizedBox(height: 8),
                         Wrap(spacing: 12, runSpacing: 10, children: [
                           FilledButton.icon(
-                            onPressed: st.running ? null : app.refreshCatalog,
+                            onPressed: st.running ? null : () async {
+                              await app.refreshCatalog();
+                              if (!context.mounted) return;
+                              final failed = app.sync.value.error != null;
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(failed
+                                    ? (s.ar ? 'تعذّر تحديث المكتبة. راجع تفاصيل الخطأ.' : 'Library update failed. See the error details.')
+                                    : (s.ar ? 'تم تحديث المكتبة والقنوات' : 'Library and channels updated')),
+                              ));
+                            },
                             icon: st.running
                                 ? SizedBox(
                                     width: 16,
@@ -116,8 +145,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
 
+              // ---------------- app updates
+              if (_section == 'account') _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
+                Text(s.ar ? 'افتح صفحة الإصدارات لتنزيل أحدث نسخة وتثبيتها.' : 'Open the releases page to download and install the latest version.',
+                    style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await launchUrl(Uri.parse('https://github.com/AhmedAlsandbad/sahra/releases/latest'), mode: LaunchMode.externalApplication);
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تعذّر فتح صفحة الإصدارات' : 'Could not open the releases page')));
+                    }
+                  },
+                  icon: const Icon(Icons.system_update_alt_rounded),
+                  label: Text(s.ar ? 'فتح صفحة الإصدارات' : 'Open releases'),
+                ),
+              ]),
+
               // ---------------- language
-              _card(s.language, [
+              if (_section == 'appearance') _card(s.language, [
                 SegmentedButton<String>(
                   showSelectedIcon: false,
                   segments: [
@@ -130,7 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- playback
-              _card(s.ar ? 'التشغيل' : 'Playback', [
+              if (_section == 'playback') _card(s.ar ? 'التشغيل' : 'Playback', [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: app.db.getKv('auto_skip_intro') == '1',
@@ -173,7 +219,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- home layout
-              _card(s.customizeHome, [
+              if (_section == 'appearance') _card(s.customizeHome, [
                 Text(s.ar ? 'اختار الصفوف اللي تظهر في الرئيسية ورتّبها، وخبّي الأقسام اللي مش بتستخدمها.'
                         : 'Pick and order Home rows, and hide sections you never use.',
                     style: TextStyle(color: kMuted, fontSize: 13)),
@@ -188,7 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- theme
-              _card(s.ar ? 'الثيم' : 'Theme', [
+              if (_section == 'appearance') _card(s.ar ? 'الثيم' : 'Theme', [
                 Wrap(spacing: 14, runSpacing: 14, children: [
                   for (final pal in Palette.all)
                     _ThemeSwatch(
@@ -198,6 +244,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',
                         'midnight' => s.ar ? 'ليل سينمائي' : 'Midnight',
+                        'streaming' => s.ar ? 'سينما حمراء' : 'Red Cinema',
+                        'studio' => s.ar ? 'استوديو' : 'Studio',
                         _ => s.ar ? 'سهرة' : 'Sahra',
                       },
                       selected: Palette.current.id == pal.id,
@@ -207,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- trakt
-              _card('Trakt', [
+              if (_section == 'services') _card('Trakt', [
                 if (app.trakt.connected) ...[
                   Row(children: [
                     Icon(Icons.check_circle_rounded, color: kAccent),
@@ -225,27 +273,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   SizedBox(height: 10),
                   Text(s.traktScrobbleNote, style: TextStyle(color: kMuted, fontSize: 13)),
                 ] else ...[
-                  Text(s.traktHelp, style: TextStyle(color: kMuted, fontSize: 13, height: 1.6)),
+                  Text(
+                    s.ar ? 'في إعدادات تطبيق Trakt للتطوير، أضف Redirect URI التالي، ثم أدخل Client ID. لا تحتاج Client Secret.'
+                         : 'Add this Redirect URI to your Trakt development app, then enter its Client ID. No Client Secret is needed.',
+                    style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
+                  ),
+                  SelectableText(TraktService.pkceRedirect, textDirection: TextDirection.ltr),
                   SizedBox(height: 14),
                   TextField(
                     controller: _traktId,
                     textDirection: TextDirection.ltr,
                     decoration: InputDecoration(labelText: 'Client ID'),
                   ),
-                  SizedBox(height: 10),
-                  TextField(
-                    controller: _traktSecret,
-                    obscureText: true,
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(labelText: 'Client Secret'),
-                  ),
+
                   SizedBox(height: 14),
                   FilledButton.icon(
                     icon: Icon(Icons.link_rounded),
                     label: Text(s.traktConnect),
                     onPressed: () async {
-                      if (_traktId.text.trim().isEmpty || _traktSecret.text.trim().isEmpty) return;
-                      app.trakt.setCredentials(_traktId.text, _traktSecret.text);
+                      if (_traktId.text.trim().isEmpty) return;
+                      app.trakt.setClientId(_traktId.text);
                       final ok = await showDialog<bool>(
                         context: context,
                         barrierDismissible: false,
@@ -262,8 +309,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ]),
 
+              if (_section == 'services') _card(s.ar ? 'مواعيد المباريات' : 'Match fixtures', [
+                Text(s.ar
+                    ? 'أضف مفتاح API-Football لجلب مواعيد الفرق والدوريات. الموسم الحالي قد يحتاج خطة مدفوعة حسب المزود.'
+                    : 'Add an API-Football key for fixtures. The current season may require a paid plan.',
+                    style: const TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 12),
+                TextField(controller: _footballKey, obscureText: true, textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'API-Football key')),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () {
+                    app.db.setKv('football_api_key', _footballKey.text.trim().isEmpty ? null : _footballKey.text.trim());
+                    app.db.setKv('football_fixtures_cache', null);
+                    app.db.setKv('football_fixtures_at', null);
+                    app.catalogTick.value++;
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تم حفظ إعداد المباريات' : 'Match settings saved')));
+                  },
+                  icon: const Icon(Icons.save_rounded),
+                  label: Text(s.save),
+                ),
+              ]),
+
               // ---------------- tmdb
-              _card('TMDB', [
+              if (_section == 'services') _card('TMDB', [
                 Text(
                   s.ar
                       ? 'مفتاح مجاني من themoviedb.org/settings/api — بيضيف صور بجودة عالية، لوجو العنوان، صور الممثلين، و"ممكن يعجبك كمان".'
@@ -353,10 +422,8 @@ class _TraktDialog extends StatefulWidget {
 }
 
 class _TraktDialogState extends State<_TraktDialog> {
-  final trakt = AppState.instance.trakt;
-  DeviceCode? _code;
-  String? _error;
   bool _cancelled = false;
+  String? _error;
 
   @override
   void initState() {
@@ -366,10 +433,7 @@ class _TraktDialogState extends State<_TraktDialog> {
 
   Future<void> _start() async {
     try {
-      final code = await trakt.requestDeviceCode();
-      if (!mounted) return;
-      setState(() => _code = code);
-      final ok = await trakt.pollForToken(code, cancelled: () => _cancelled || !mounted);
+      final ok = await AppState.instance.trakt.authorizePkce(cancelled: () => _cancelled || !mounted);
       if (mounted && !_cancelled) Navigator.of(context).pop(ok);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
@@ -388,48 +452,13 @@ class _TraktDialogState extends State<_TraktDialog> {
     return AlertDialog(
       backgroundColor: kSurface,
       title: Text(s.traktConnect),
-      content: SizedBox(
-        width: 380,
-        child: _error != null
-            ? Text(_error!, style: TextStyle(color: Color(0xFFFF7A7A)))
-            : _code == null
-                ? SizedBox(
-                    height: 80, child: Center(child: CircularProgressIndicator(color: kAccent)))
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(s.traktEnterCode, textAlign: TextAlign.center),
-                      SizedBox(height: 10),
-                      SelectableText(_code!.verificationUrl,
-                          style: TextStyle(color: kMuted)),
-                      SizedBox(height: 16),
-                      SelectableText(
-                        _code!.userCode,
-                        style: TextStyle(
-                            fontSize: 38, fontWeight: FontWeight.w900, letterSpacing: 6, color: kAccent),
-                      ),
-                      SizedBox(height: 16),
-                      FilledButton.icon(
-                        icon: Icon(Icons.open_in_new_rounded),
-                        label: Text(s.openLink),
-                        onPressed: () => launchUrl(Uri.parse(_code!.verificationUrl),
-                            mode: LaunchMode.externalApplication),
-                      ),
-                      SizedBox(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2)),
-                          SizedBox(width: 10),
-                          Text(s.waiting, style: TextStyle(color: kMuted)),
-                        ],
-                      ),
-                    ],
-                  ),
-      ),
+      content: _error != null
+          ? Text(_error!, style: const TextStyle(color: Color(0xFFFF7A7A)))
+          : Column(mainAxisSize: MainAxisSize.min, children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 18),
+              Text(s.ar ? 'كمّل تسجيل الدخول والموافقة في المتصفح.' : 'Complete sign-in and approval in your browser.'),
+            ]),
       actions: [
         TextButton(
           onPressed: () {
@@ -442,7 +471,6 @@ class _TraktDialogState extends State<_TraktDialog> {
     );
   }
 }
-
 
 class _ThemeSwatch extends StatelessWidget {
   final Palette palette;
@@ -469,14 +497,22 @@ class _ThemeSwatch extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              height: 64,
+              height: 72,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                gradient: LinearGradient(colors: [palette.glow, palette.bg]),
+                color: palette.bg,
               ),
-              padding: const EdgeInsets.all(10),
-              alignment: AlignmentDirectional.bottomStart,
-              child: Row(children: [
+              clipBehavior: Clip.antiAlias,
+              child: Stack(fit: StackFit.expand, children: [
+                if (AppState.instance.catalog.featured() case final item?)
+                  if ((item.backdrop ?? item.image) case final imageUrl?)
+                    NetImage(imageUrl, decodeWidth: 160),
+                ColoredBox(color: palette.glow.withValues(alpha: 0.68)),
+                Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(children: [
                 if (palette.id == 'red') ...[
                   Image.asset('assets/al_ahly.png', width: 31, height: 42, fit: BoxFit.contain),
                   const SizedBox(width: 8),
@@ -484,6 +520,9 @@ class _ThemeSwatch extends StatelessWidget {
                 Container(width: 34, height: 8, decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(4))),
                 const SizedBox(width: 6),
                 Container(width: 18, height: 8, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(4))),
+                    ]),
+                  ),
+                ),
               ]),
             ),
             const SizedBox(height: 8),

@@ -19,7 +19,9 @@ import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 
 class HomeScreen extends StatelessWidget {
-  HomeScreen({super.key});
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const HomeScreen({super.key, required this.onLive, required this.onBrowse});
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +34,7 @@ class HomeScreen extends StatelessWidget {
           valueListenable: app.layoutTick,
           builder: (context, _, __) => ValueListenableBuilder<int>(
             valueListenable: app.progressTick,
-            builder: (context, _, __) => const _HomeBody(),
+            builder: (context, _, __) => _HomeBody(onLive: onLive, onBrowse: onBrowse),
           ),
         );
       },
@@ -41,7 +43,9 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _HomeBody extends StatefulWidget {
-  const _HomeBody();
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const _HomeBody({required this.onLive, required this.onBrowse});
 
   @override
   State<_HomeBody> createState() => _HomeBodyState();
@@ -166,9 +170,16 @@ class _HomeBodyState extends State<_HomeBody> {
       cacheExtent: 600,
       slivers: [
         if (_featured.isNotEmpty)
-          SliverToBoxAdapter(child: HeroCarousel(items: _featured))
+          SliverPadding(
+            padding: EdgeInsets.only(top: inset),
+            sliver: SliverToBoxAdapter(child: HeroCarousel(items: _featured)),
+          )
         else
           SliverToBoxAdapter(child: SizedBox(height: inset)),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(32, 18, 32, 8),
+          sliver: SliverToBoxAdapter(child: _HomeShortcuts(onLive: widget.onLive, onBrowse: widget.onBrowse)),
+        ),
         SliverList.builder(
           itemCount: _rows.length,
           itemBuilder: (c, i) => rowFor(_rows[i]),
@@ -197,6 +208,70 @@ class _HomeBodyState extends State<_HomeBody> {
         count: items.length,
         builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
       );
+}
+
+class _HomeShortcuts extends StatelessWidget {
+  final VoidCallback onLive;
+  final ValueChanged<MediaKind> onBrowse;
+  const _HomeShortcuts({required this.onLive, required this.onBrowse});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = constraints.maxWidth < 600 ? 1 : 3;
+      final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+      Widget card(String title, String subtitle, IconData icon, VoidCallback onTap) => SizedBox(
+        width: width,
+        child: Material(
+          color: kSurface2,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Ink(
+              height: 118,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: kStroke),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  colors: [Palette.current.glow.withValues(alpha: 0.75), kSurface2],
+                ),
+              ),
+              child: Row(children: [
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 5),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ],
+                )),
+                Container(
+                  width: 58, height: 58,
+                  decoration: BoxDecoration(
+                    color: kAccent.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Icon(icon, size: 32, color: kAccent),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+      return Wrap(spacing: 12, runSpacing: 12, children: [
+        card(s.live, s.ar ? 'شاهد القنوات مباشرة' : 'Watch live channels', Icons.live_tv_rounded, onLive),
+        card(s.movies, s.ar ? 'تصفح الأفلام' : 'Browse movies', Icons.movie_filter_rounded, () => onBrowse(MediaKind.movie)),
+        card(s.series, s.ar ? 'اكتشف المسلسلات' : 'Browse series', Icons.video_library_rounded, () => onBrowse(MediaKind.series)),
+      ]);
+    });
+  }
 }
 
 /// Shahid / Apple TV style slider: big rounded cards with the neighbours
@@ -240,12 +315,11 @@ class _HeroCarouselState extends State<HeroCarousel> {
     final items = widget.items;
     final size = MediaQuery.sizeOf(context);
     final h = (size.height * 0.56).clamp(340.0, 600.0);
-    final inset = TopInset.of(context);
     return MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
       child: Padding(
-        padding: EdgeInsets.only(top: inset + 6),
+        padding: const EdgeInsets.only(top: 6),
         child: Column(children: [
           SizedBox(
             height: h,
@@ -449,7 +523,10 @@ class _HeroBannerState extends State<HeroBanner> {
                       style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xE6FFFFFF))),
                 ],
                 SizedBox(height: 20),
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
@@ -463,7 +540,6 @@ class _HeroBannerState extends State<HeroBanner> {
                       label: Text(s.play,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                     ),
-                    SizedBox(width: 12),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: Color(0x66808080),
@@ -473,6 +549,21 @@ class _HeroBannerState extends State<HeroBanner> {
                       icon: Icon(Icons.info_outline_rounded),
                       label: Text(s.moreInfo,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: AppState.instance.progressTick,
+                      builder: (context, _, __) {
+                        final app = AppState.instance;
+                        final saved = app.catalog.isFavorite(it.kind, it.id);
+                        return IconButton(
+                          tooltip: saved ? (s.ar ? 'إزالة من قائمتي' : 'Remove from My List') : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
+                          onPressed: () {
+                            app.catalog.toggleFavorite(it.kind, it.id);
+                            app.bumpProgress();
+                          },
+                          icon: Icon(saved ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded, color: Colors.white, size: 30),
+                        );
+                      },
                     ),
                   ],
                 ),

@@ -50,6 +50,24 @@ class DetailHeader extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           ArtBackdrop(hd: hd, fallback: backdrop, poster: poster),
+          if (poster != null && hd != null && size.width >= 1050)
+            PositionedDirectional(
+              end: 48,
+              bottom: 42,
+              child: RepaintBoundary(
+                child: Container(
+                  width: 170,
+                  height: 250,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                    boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 28, offset: Offset(0, 12))],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: NetImage(poster, decodeWidth: 340, fallbackText: title),
+                ),
+              ),
+            ),
           PositionedDirectional(
             start: 40,
             bottom: 36,

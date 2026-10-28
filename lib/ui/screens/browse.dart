@@ -34,7 +34,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   String _folderFilter = '';
   String _itemFilter = '';
   int _version = -1;
-  bool _sidebarOpen = true;
+  late bool _sidebarOpen = app.db.getKv('sidebar_${widget.kind.key}') != 'hidden';
   final _scroll = ScrollController();
   final _itemFilterController = TextEditingController();
 
@@ -193,7 +193,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     tooltip: _sidebarOpen
                         ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
                         : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
-                    onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                    onPressed: () => setState(() {
+                      _sidebarOpen = !_sidebarOpen;
+                      app.db.setKv('sidebar_${widget.kind.key}', _sidebarOpen ? 'open' : 'hidden');
+                    }),
                     icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
                   ),
                 if (compact)

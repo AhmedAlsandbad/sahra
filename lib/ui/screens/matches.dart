@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/layout.dart';
@@ -5,11 +7,13 @@ import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/epg_repo.dart';
+import '../../data/football_fixtures.dart';
 import '../../data/matches.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
+import '../widgets/cached_image.dart';
 
 /// Sports hub: live match on top, upcoming fixtures from your channels' guide,
 /// your teams' highlights, then every sports channel.
@@ -20,7 +24,12 @@ class MatchesScreen extends StatefulWidget {
   State<MatchesScreen> createState() => _MatchesScreenState();
 }
 
-Color teamColor(String id) => id == 'ahly' ? const Color(0xFFE5243B) : const Color(0xFFFEBE10);
+Color teamColor(String id) => switch (id) {
+  'ahly' || 'egypt' || 'arsenal' || 'united' => const Color(0xFFE5243B),
+  'city' => const Color(0xFF68B7E8),
+  'barcelona' => const Color(0xFFAF3450),
+  _ => const Color(0xFFFEBE10),
+};
 
 class _MatchesScreenState extends State<MatchesScreen> {
   final app = AppState.instance;
@@ -35,13 +44,86 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   List<MatchSlot> _schedule = const [];
   bool _scanning = false;
+  bool _scanFailed = false;
   SportsChannels? _sports;
   DateTime? _scannedAt;
+  List<ExternalFixture> _fixtures = const [];
+  bool _loadingFixtures = false;
+  bool _fixtureError = false;
+  String? _fixtureKey;
+  String? _league;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+    _fixtureKey = app.db.getKv('football_api_key');
+    app.catalogTick.addListener(_onCatalogChange);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scan();
+      _loadFixtures();
+    });
+  }
+
+  @override
+  void dispose() {
+    app.catalogTick.removeListener(_onCatalogChange);
+    super.dispose();
+  }
+
+  void _onCatalogChange() {
+    final key = app.db.getKv('football_api_key');
+    if (key != _fixtureKey) {
+      _fixtureKey = key;
+      unawaited(_loadFixtures());
+    }
+  }
+
+  Future<void> _loadFixtures({bool force = false}) async {
+    if (_loadingFixtures || !mounted) return;
+    final service = FootballFixtures(app.db);
+    if ((_fixtureKey ?? '').isEmpty) {
+      setState(() { _fixtures = const []; _fixtureError = false; });
+      return;
+    }
+    final loadKey = _fixtureKey;
+    setState(() { _loadingFixtures = true; _fixtureError = false; });
+    try {
+      final fixtures = await service.load(force: force);
+      if (!mounted || _fixtureKey != loadKey) return;
+      setState(() => _fixtures = fixtures);
+    } catch (_) {
+      if (!mounted || _fixtureKey != loadKey) return;
+      setState(() { _fixtures = service.cached(); _fixtureError = true; });
+    } finally {
+      if (mounted) {
+        setState(() => _loadingFixtures = false);
+        if (_fixtureKey != loadKey) unawaited(_loadFixtures());
+      }
+    }
+  }
+
+  bool _forTeam(ExternalFixture fixture, String? team) {
+    if (team == null) return true;
+    final names = '${fixture.home} ${fixture.away}'.toLowerCase();
+    final key = switch (team) {
+      'ahly' => 'al ahly', 'madrid' => 'real madrid', 'egypt' => 'egypt',
+      'city' => 'manchester city', 'arsenal' => 'arsenal',
+      'united' => 'manchester united', 'barcelona' => 'barcelona', _ => '',
+    };
+    return key.isNotEmpty && names.contains(key);
+  }
+
+  bool _forLeague(ExternalFixture fixture) {
+    if (_league == null) return true;
+    final name = fixture.league.toLowerCase();
+    return switch (_league) {
+      'england' => fixture.country.toLowerCase() == 'england' && name.contains('premier league'),
+      'spain' => fixture.country.toLowerCase() == 'spain' && (name.contains('la liga') || name.contains('primera division')),
+      'champions' => name.contains('champions league'),
+      'europa' => name.contains('europa league'),
+      _ => true,
+    };
   }
 
   Future<void> _scan({bool force = false}) async {
@@ -56,13 +138,18 @@ class _MatchesScreenState extends State<MatchesScreen> {
       _scannedAt = DateTime.fromMillisecondsSinceEpoch(last);
       return;
     }
-    setState(() => _scanning = true);
+    setState(() {
+      _scanning = true;
+      _scanFailed = false;
+    });
     try {
       if (force) app.db.raw.execute('DELETE FROM epg_fetch');
       await refreshEpgInBackground(app.db.path, acc, _sports!.representatives.map((m) => m.id).toList());
       app.db.setKv('matches_scan_at', '${DateTime.now().millisecondsSinceEpoch}');
       _scannedAt = DateTime.now();
-    } catch (_) {}
+    } catch (_) {
+      _scanFailed = true;
+    }
     if (!mounted) return;
     setState(() {
       _scanning = false;
@@ -134,6 +221,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
         final upcoming = sched.where((m) => !m.isLive(now)).toList();
         final teams = kTeams.where((t) => _team == null || t.id == _team);
         final shown = _channels.take(_channelLimit).toList();
+        final fixtures = _fixtures.where((f) => _forTeam(f, _team) && _forLeague(f)).toList();
 
         return CustomScrollView(
           slivers: [
@@ -161,7 +249,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         selectedColor: id == null ? kAccent : teamColor(id),
                         labelStyle: TextStyle(
                           fontWeight: FontWeight.w800,
-                          color: _team == id ? (id == 'madrid' ? Colors.black : (id == null ? kOnAccent : Colors.white)) : Colors.white,
+                          color: _team == id ? (id == 'madrid' || id == 'city' ? Colors.black : (id == null ? kOnAccent : Colors.white)) : Colors.white,
                         ),
                         onSelected: (_) => setState(() => _team = id),
                       ),
@@ -173,13 +261,80 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         tooltip: _scannedAt == null
                             ? s.refreshLibrary
                             : '${s.lastSync}: ${_scannedAt!.hour.toString().padLeft(2, '0')}:${_scannedAt!.minute.toString().padLeft(2, '0')}',
-                        onPressed: () => _scan(force: true),
+                        onPressed: () { _scan(force: true); _loadFixtures(force: true); },
                         icon: const Icon(Icons.refresh_rounded),
                       ),
                   ],
                 ),
               ),
             ),
+
+            if (_scanFailed)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 14, 32, 0),
+                  child: Text(s.ar ? 'تعذّر تحديث دليل المباريات؛ المعروض من البيانات المحفوظة.' : 'Could not refresh the match guide; showing saved data.',
+                      style: const TextStyle(color: Color(0xFFFFA4A4))),
+                ),
+              ),
+
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(32, 22, 32, 0),
+              sliver: SliverToBoxAdapter(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Icon(Icons.event_rounded, color: kAccent),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(s.ar ? 'مواعيد المباريات' : 'Match fixtures',
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800))),
+                    if (_loadingFixtures) const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  ]),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final (id, label) in [
+                      (null, s.ar ? 'كل البطولات' : 'All competitions'),
+                      ('champions', s.ar ? 'دوري الأبطال' : 'Champions League'),
+                      ('europa', s.ar ? 'الدوري الأوروبي' : 'Europa League'),
+                      ('england', s.ar ? 'الإنجليزي' : 'Premier League'),
+                      ('spain', s.ar ? 'الإسباني' : 'La Liga'),
+                    ])
+                      ChoiceChip(label: Text(label), selected: _league == id, showCheckmark: false,
+                        selectedColor: kAccent,
+                        labelStyle: TextStyle(color: _league == id ? kOnAccent : Colors.white),
+                        onSelected: (_) => setState(() => _league = id)),
+                  ]),
+                  const SizedBox(height: 10),
+                  if ((_fixtureKey ?? '').isEmpty)
+                    Text(s.ar ? 'أضف مفتاح API-Football من الإعدادات ← الخدمات لعرض جدول خارجي.' : 'Add an API-Football key in Settings → Services for external fixtures.',
+                      style: const TextStyle(color: kMuted))
+                  else if (_fixtureError)
+                    Text(s.ar ? 'تعذّر تحديث المواعيد الخارجية. راجع المفتاح وخطة المزود؛ إن توفرت بيانات محفوظة ستظهر هنا.' : 'Could not refresh external fixtures. Check the key and provider plan; cached data is shown if available.',
+                      style: const TextStyle(color: Color(0xFFFFA4A4)))
+                  else if (!_loadingFixtures && fixtures.isEmpty)
+                    Text(s.ar ? 'لا توجد مواعيد متاحة لهذا الاختيار في الأيام القادمة.' : 'No fixtures available for this selection in the coming days.',
+                      style: const TextStyle(color: kMuted)),
+                  if ((_fixtureKey ?? '').isNotEmpty)
+                    Text(s.ar ? 'المواعيد من API-Football؛ القنوات فقط عند تطابق دليل القنوات.' : 'Fixtures from API-Football; channels are shown only when the guide matches.',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+            ),
+            if (fixtures.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(32, 12, 32, 0),
+                sliver: SliverList.builder(
+                  itemCount: fixtures.length,
+                  itemBuilder: (context, index) {
+                    final fixture = fixtures[index];
+                    final matches = matchingGuide(fixture, _schedule);
+                    final channels = <int, MediaItem>{};
+                    for (final match in matches) {
+                      for (final channel in match.channels) { channels[channel.id] = channel; }
+                    }
+                    return _ExternalFixtureCard(fixture: fixture, channels: channels.values.toList());
+                  },
+                ),
+              ),
 
             // ---- live now
             for (final m in live)
@@ -208,8 +363,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
                               _scanning
                                   ? (s.ar ? 'بدوّر في دليل برامج القنوات الرياضية في اشتراكك…' : 'Scanning your sports channels\' guide…')
                                   : (s.ar
-                                      ? 'مفيش ماتشات جاية في دليل برامج قنواتك خلال الأسبوع الجاي.'
-                                      : 'No upcoming matches in your channels\' guide for the next 7 days.'),
+                                      ? 'مفيش ماتشات جاية في بيانات دليل برامج قنواتك المتاحة.'
+                                      : 'No upcoming matches in the available channel guide.'),
                               style: const TextStyle(color: kMuted),
                             ),
                           ),
@@ -328,6 +483,51 @@ class _MatchesScreenState extends State<MatchesScreen> {
 }
 
 /// Big "live now" card with the team colour and one-tap channels.
+class _ExternalFixtureCard extends StatelessWidget {
+  final ExternalFixture fixture;
+  final List<MediaItem> channels;
+  const _ExternalFixtureCard({required this.fixture, required this.channels});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final local = fixture.start;
+    final time = '${local.day}/${local.month} · ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+    Widget badge(String? url) => ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(width: 38, height: 38, child: url == null
+        ? const Icon(Icons.sports_soccer_rounded, color: kMuted)
+        : NetImage(url, fit: BoxFit.contain, decodeWidth: 76)),
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(16), border: Border.all(color: kStroke)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          badge(fixture.homeLogo), const SizedBox(width: 8),
+          Expanded(child: Text('${fixture.home}  ×  ${fixture.away}', maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+          const SizedBox(width: 8), badge(fixture.awayLogo),
+        ]),
+        const SizedBox(height: 7),
+        Text('${fixture.league} · ${fixture.timeKnown ? time : (s.ar ? 'الوقت لم يُحدد' : 'Time TBD')}',
+          style: const TextStyle(color: kMuted, fontSize: 12)),
+        if (channels.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(s.ar ? 'قنوات مطابقة في دليل اشتراكك' : 'Matching channels in your guide',
+            style: const TextStyle(color: kMuted, fontSize: 12)),
+          Wrap(spacing: 6, runSpacing: 4, children: [
+            for (final channel in channels.take(4))
+              ActionChip(avatar: const Icon(Icons.live_tv_rounded, size: 16),
+                label: Text(channel.title), onPressed: () => playLive(context, channel, list: channels)),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
 class _LiveMatchHero extends StatelessWidget {
   final MatchSlot slot;
   const _LiveMatchHero({required this.slot});
@@ -347,6 +547,10 @@ class _LiveMatchHero extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          if (slot.team.id == 'ahly') ...[
+            Image.asset('assets/al_ahly.png', width: 36, height: 40, fit: BoxFit.contain),
+            const SizedBox(width: 10),
+          ],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),

@@ -21,15 +21,18 @@ class TeamDef {
 const kTeams = [
   TeamDef('ahly', 'الأهلي', 'Al Ahly', ['الأهلي', 'al ahly', 'ahly sc'], [
     // Other clubs called "Al-Ahli"
-    'السعودي', 'جدة', 'جده', 'jeddah', 'saudi', 'al ahli', 'شباب الأهلي', 'shabab al ahli',
-    'القطري', 'qatar', 'بنغازي', 'طرابلس', 'tripoli', 'benghazi', 'البحريني', 'الأردني',
-    'صنعاء', 'الخرطوم', 'ود مدني', 'البنك الأهلي', 'روشن', 'roshn',
-    // Saudi Pro League opponents (Al-Ahli Saudi shares the Arabic name)
-    'الهلال', 'النصر', 'الاتفاق', 'التعاون', 'الفيحاء', 'الأخدود', 'ضمك', 'العروبة', 'نيوم',
-    'الخلود', 'القادسية', 'الفتح', 'الحزم', 'الرائد', 'الوحدة', 'الخليج', 'الشباب', 'الرياض',
+    'الأهلي السعودي', 'أهلي جدة', 'أهلي جده', 'al ahly saudi', 'al ahly jeddah',
+    'al ahli jeddah', 'شباب الأهلي', 'shabab al ahli', 'الأهلي القطري', 'الأهلي بنغازي',
+    'الأهلي طرابلس', 'الأهلي البحريني', 'الأهلي الأردني', 'الأهلي صنعاء',
+    'الأهلي الخرطوم', 'أهلي ود مدني', 'البنك الأهلي',
   ]),
   TeamDef('madrid', 'ريال مدريد', 'Real Madrid', ['ريال مدريد', 'real madrid'],
       ['كاستيا', 'castilla', 'سيدات', 'femenino', 'women', 'باسكت', 'basket', 'سلة']),
+  TeamDef('egypt', 'منتخب مصر', 'Egypt', ['منتخب مصر', 'egypt national', 'egypt'], ['egypt u', 'women']),
+  TeamDef('city', 'مانشستر سيتي', 'Manchester City', ['مانشستر سيتي', 'manchester city', 'man city'], []),
+  TeamDef('arsenal', 'أرسنال', 'Arsenal', ['أرسنال', 'arsenal'], []),
+  TeamDef('united', 'مانشستر يونايتد', 'Manchester United', ['مانشستر يونايتد', 'manchester united', 'man utd'], []),
+  TeamDef('barcelona', 'برشلونة', 'Barcelona', ['برشلونة', 'barcelona', 'barca'], []),
 ];
 
 final sportsCategoryPattern = RegExp(

@@ -57,6 +57,23 @@ class AppState extends ChangeNotifier {
   /// In-app banner for a match that is about to start: (title, channelId).
   final matchBanner = ValueNotifier<(String, int)?>(null);
   Timer? _reminderTimer;
+  Timer? _catalogRefreshTimer;
+  int _activePlayers = 0;
+  Future<void>? _catalogSyncDone;
+
+  void playbackStarted() => _activePlayers++;
+  void playbackFinished() {
+    if (_activePlayers > 0) _activePlayers--;
+  }
+
+  void _scheduleCatalogRefresh() {
+    _catalogRefreshTimer?.cancel();
+    _catalogRefreshTimer = Timer.periodic(const Duration(hours: 1), (_) {
+      if (account != null && _activePlayers == 0 && !sync.value.running && catalog.isStale) {
+        unawaited(refreshCatalog());
+      }
+    });
+  }
 
   /// Called when the user taps a reminder (set by the UI layer).
   void Function(int channelId)? onOpenChannel;
@@ -133,6 +150,7 @@ class AppState extends ChangeNotifier {
         }, onError: (_) {}));
       }
       startReminders();
+      _scheduleCatalogRefresh();
     }
   }
 
@@ -146,9 +164,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     unawaited(refreshCatalog());
     startReminders();
+    _scheduleCatalogRefresh();
   }
 
-  void logout() {
+  Future<void> logout() async {
+    _catalogRefreshTimer?.cancel();
+    _reminderTimer?.cancel();
+    // Let the current sync finish before clearing the old account's catalog.
+    await _catalogSyncDone;
     db.setKv('account', null);
     db.setKv('synced_at', null);
     catalog.clearAll();
@@ -163,6 +186,8 @@ class AppState extends ChangeNotifier {
     final acc = account;
     if (acc == null || sync.value.running) return;
     sync.value = const SyncState(running: true);
+    final finished = Completer<void>();
+    _catalogSyncDone = finished.future;
     try {
       await runCatalogSync(db.path, acc);
       db.setKv('synced_at', '${DateTime.now().millisecondsSinceEpoch}');
@@ -171,6 +196,8 @@ class AppState extends ChangeNotifier {
       sync.value = SyncState(error: '$e');
     }
     catalogTick.value++;
+    finished.complete();
+    _catalogSyncDone = null;
   }
 
   void setLocale(String code) {

@@ -1,0 +1,19 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sahra/data/models.dart';
+import 'package:sahra/data/xtream_api.dart';
+
+void main() {
+  const account = Account(server: 'https://example.test', username: 'test', password: 'test');
+  XtreamApi withBody(String body) => XtreamApi(account, MockClient((_) async => http.Response(body, 200)));
+
+  test('rejects error responses rather than treating them as a catalog', () async {
+    expect(() => withBody('{"error":"denied"}').list('get_live_streams'), throwsA(isA<XtreamException>()));
+    expect(() => withBody('null').list('get_live_streams'), throwsA(isA<XtreamException>()));
+  });
+  test('accepts list and indexed-object catalogs, including an empty list', () async {
+    expect(await withBody('[]').list('get_live_streams'), isEmpty);
+    expect(await withBody('{"1":{"name":"Channel"}}').list('get_live_streams'), hasLength(1));
+  });
+}

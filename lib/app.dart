@@ -63,7 +63,10 @@ class _ShellState extends State<Shell> {
   bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
-    _Tab.home: HomeScreen(),
+    _Tab.home: HomeScreen(
+      onLive: () => _select(_Tab.live),
+      onBrowse: (kind) => _select(kind == MediaKind.movie ? _Tab.movies : _Tab.series),
+    ),
     _Tab.series: BrowseScreen(kind: MediaKind.series),
     _Tab.movies: BrowseScreen(kind: MediaKind.movie),
     _Tab.matches: MatchesScreen(),
@@ -286,7 +289,10 @@ class _TopNav extends StatelessWidget {
                           padding: const EdgeInsets.all(3),
                           child: Image.asset('assets/al_ahly.png', fit: BoxFit.contain),
                         )
-                      : Icon(Icons.nightlight_round, color: kOnAccent, size: 20),
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover),
+                        ),
                 ),
                 const SizedBox(width: 10),
                 Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
@@ -295,19 +301,24 @@ class _TopNav extends StatelessWidget {
           ),
           const SizedBox(width: 22),
           // ---- section pills
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: kSurface2.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: kStroke.withValues(alpha: 0.8)),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: kSurface2.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: kStroke.withValues(alpha: 0.8)),
+                ),
+                child: Row(children: [
+                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.myList])
+                    _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
+                ]),
+              ),
             ),
-            child: Row(children: [
-              for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
-                _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
-            ]),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
           const _SyncDot(),
           // ---- search pill
           InkWell(

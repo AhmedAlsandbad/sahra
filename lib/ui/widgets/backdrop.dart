@@ -53,14 +53,15 @@ class _ArtBackdropState extends State<ArtBackdrop> {
     final dir = Directionality.of(context);
     final bg = kBg;
     final useHd = hd != null;
+    final showBackdrop = useHd || (fallback != null && fallback != poster);
     final ambient = fallback ?? poster;
 
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (useHd)
-            NetImage(hd, alignment: Alignment.topCenter)
+          if (showBackdrop)
+            NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280)
           else if (ambient != null)
             // Apple TV style: wash the background in the poster's own colour.
             AnimatedContainer(
@@ -104,7 +105,7 @@ class _ArtBackdropState extends State<ArtBackdrop> {
             ),
           ),
 
-          if (!useHd && poster != null)
+          if (!showBackdrop && poster != null)
             LayoutBuilder(builder: (context, c) {
               final h = c.maxHeight * 0.68;
               return Align(

@@ -82,7 +82,18 @@ class Palette {
     glow: Color(0xFF174D50),
   );
 
-  static const all = [sahra, red, royal, oled, midnight];
+  static const streaming = Palette(
+    id: 'streaming', bg: Color(0xFF090909), surface: Color(0xFF181315),
+    surface2: Color(0xFF261B1D), stroke: Color(0xFF3D282B),
+    accent: Color(0xFFE50914), onAccent: Colors.white, glow: Color(0xFF4C0B11),
+  );
+  static const studio = Palette(
+    id: 'studio', bg: Color(0xFF080D15), surface: Color(0xFF121B27),
+    surface2: Color(0xFF1D2A3A), stroke: Color(0xFF35465A),
+    accent: Color(0xFFE7EDF7), onAccent: Color(0xFF101C2C), glow: Color(0xFF273C58),
+  );
+
+  static const all = [sahra, red, royal, oled, midnight, streaming, studio];
 
   static Palette byId(String? id) => all.firstWhere((p) => p.id == id, orElse: () => sahra);
 

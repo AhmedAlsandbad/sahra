@@ -1,5 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:http/http.dart' as http;
 
@@ -48,18 +53,20 @@ class TraktService {
   TraktService(this.db);
 
   static const _base = 'https://api.trakt.tv';
-  static const _redirect = 'http://localhost';
+  static const _legacyRedirect = 'http://localhost';
+  static const pkceRedirect = 'http://127.0.0.1:43877/callback';
   Future<bool>? _refreshInFlight;
 
   String? get clientId => db.getKv('trakt_client_id');
   String? get clientSecret => db.getKv('trakt_client_secret');
-  bool get configured => (clientId ?? '').isNotEmpty && (clientSecret ?? '').isNotEmpty;
+  bool get configured => (clientId ?? '').isNotEmpty;
   bool get connected => configured && db.getKv('trakt_access') != null;
   String? get username => db.getKv('trakt_user');
 
-  void setCredentials(String id, String secret) {
+  void setClientId(String id) {
+    disconnect();
     db.setKv('trakt_client_id', id.trim());
-    db.setKv('trakt_client_secret', secret.trim());
+    db.setKv('trakt_client_secret', null);
   }
 
   void disconnect() {
@@ -90,6 +97,64 @@ class TraktService {
   Future<http.Response> _getReq(String path, {bool auth = false}) => _client
       .get(Uri.parse('$_base$path'), headers: _headers(auth: auth))
       .timeout(const Duration(seconds: 20));
+
+  // Development-app PKCE: listen only on the local device and validate state.
+  Future<bool> authorizePkce({required bool Function() cancelled}) async {
+    final id = clientId;
+    if (id == null || id.isEmpty) return false;
+    final random = Random.secure();
+    String token(int length) => base64Url.encode(
+      List<int>.generate(length, (_) => random.nextInt(256)),
+    ).replaceAll('=', '');
+    final verifier = token(48);
+    final state = token(24);
+    final challenge = base64Url.encode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 43877);
+    final result = Completer<String?>();
+    final timer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      if (cancelled() && !result.isCompleted) result.complete(null);
+    });
+    final subscription = server.listen((request) async {
+      final params = request.uri.queryParameters;
+      if (request.uri.path != '/callback' || params['state'] != state) {
+        request.response.statusCode = HttpStatus.badRequest;
+        request.response.write('Invalid authorization response.');
+        await request.response.close();
+        return;
+      }
+      final code = params['code'];
+      request.response.headers.contentType = ContentType.html;
+      request.response.write(code == null
+          ? '<h2>Authorization was not completed. You can return to Sahra.</h2>'
+          : '<h2>You can return to Sahra.</h2>');
+      await request.response.close();
+      if (!result.isCompleted) result.complete(code);
+    });
+    try {
+      final url = Uri.https('auth.trakt.tv', '/oauth/authorize', {
+        'response_type': 'code', 'client_id': id, 'redirect_uri': pkceRedirect,
+        'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
+      });
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        throw Exception('Could not open browser');
+      }
+      final code = await result.future.timeout(const Duration(minutes: 5), onTimeout: () => null);
+      if (code == null || cancelled()) return false;
+      final response = await _post('/oauth/token', {
+        'code': code, 'client_id': id, 'redirect_uri': pkceRedirect,
+        'grant_type': 'authorization_code', 'code_verifier': verifier,
+      });
+      if (cancelled()) return false;
+      if (response.statusCode != 200) throw Exception('Trakt HTTP ${response.statusCode}');
+      _saveTokens(jsonDecode(response.body) as Map<String, dynamic>);
+      await _fetchUser();
+      return true;
+    } finally {
+      timer.cancel();
+      await subscription.cancel();
+      await server.close(force: true);
+    }
+  }
 
   // ---------- device auth ----------
 
@@ -178,8 +243,8 @@ class TraktService {
       final r = await _post('/oauth/token', {
         'refresh_token': refresh,
         'client_id': clientId,
-        'client_secret': clientSecret,
-        'redirect_uri': _redirect,
+        if ((clientSecret ?? '').isNotEmpty) 'client_secret': clientSecret,
+        'redirect_uri': (clientSecret ?? '').isEmpty ? pkceRedirect : _legacyRedirect,
         'grant_type': 'refresh_token',
       });
       if (r.statusCode == 200) {

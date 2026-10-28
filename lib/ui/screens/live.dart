@@ -27,6 +27,7 @@ const _recentId = '__recent__';
 class _LiveScreenState extends State<LiveScreen> {
   final app = AppState.instance;
   int _version = -1;
+  late bool _sidebarOpen = app.db.getKv('sidebar_live') != 'hidden';
   List<Category> _cats = const [];
   Map<String, int> _counts = const {};
   Set<int> _favs = {};
@@ -35,6 +36,7 @@ class _LiveScreenState extends State<LiveScreen> {
   String _folderFilter = '';
   String _channelFilter = '';
   final _scroll = ScrollController();
+  final _channelFilterController = TextEditingController();
 
   void _reload() {
     final v = app.catalogTick.value * 1000 + app.layoutTick.value;
@@ -47,6 +49,7 @@ class _LiveScreenState extends State<LiveScreen> {
         .toList();
     _counts = app.catalog.categoryCounts(MediaKind.live);
     _favs = app.catalog.favoriteIds(MediaKind.live);
+    if (_sel != null && _sel != _favId && _sel != _recentId && !_cats.any((c) => c.id == _sel)) _sel = null;
     _sel ??= app.prefs.recentLive.isNotEmpty
         ? _recentId
         : (_favs.isNotEmpty ? _favId : (_cats.isNotEmpty ? _cats.first.id : null));
@@ -70,6 +73,7 @@ class _LiveScreenState extends State<LiveScreen> {
     setState(() {
       _sel = id;
       _channelFilter = '';
+      _channelFilterController.clear();
       _load();
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -95,6 +99,7 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _channelFilterController.dispose();
     super.dispose();
   }
 
@@ -112,8 +117,9 @@ class _LiveScreenState extends State<LiveScreen> {
               padding: EdgeInsets.only(top: TopInset.of(context)),
               child: wide
                   ? Row(children: [
-                      SizedBox(width: 300, child: SidePanel(child: _folders(context))),
-                      Expanded(child: _grid(context, compactHeader: false)),
+                      if (_sidebarOpen)
+                        SizedBox(width: 300, child: SidePanel(child: _folders(context))),
+                      Expanded(child: _grid(context, compactHeader: !_sidebarOpen, wide: true)),
                     ])
                   : _grid(context, compactHeader: true),
             );
@@ -156,23 +162,27 @@ class _LiveScreenState extends State<LiveScreen> {
         ),
       ),
       Expanded(
-        child: ListView(
+        child: ListView.builder(
           padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length),
-            tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Divider(height: 1, color: kStroke),
-            ),
-            for (final c in cats) tile(c.id, c.title, count: _counts[c.id]),
-          ],
+          itemCount: cats.length + 3,
+          itemBuilder: (context, index) {
+            if (index == 0) return tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length);
+            if (index == 1) return tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent);
+            if (index == 2) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Divider(height: 1, color: kStroke),
+              );
+            }
+            final category = cats[index - 3];
+            return tile(category.id, category.title, count: _counts[category.id]);
+          },
         ),
       ),
     ]);
   }
 
-  Widget _grid(BuildContext context, {required bool compactHeader}) {
+  Widget _grid(BuildContext context, {required bool compactHeader, bool wide = false}) {
     final s = S.of(context);
     final f = normalizeForSearch(_channelFilter);
     final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
@@ -188,6 +198,17 @@ class _LiveScreenState extends State<LiveScreen> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (wide)
+                  IconButton(
+                    tooltip: _sidebarOpen
+                        ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
+                        : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
+                    onPressed: () => setState(() {
+                      _sidebarOpen = !_sidebarOpen;
+                      app.db.setKv('sidebar_live', _sidebarOpen ? 'open' : 'hidden');
+                    }),
+                    icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
+                  ),
                 if (compactHeader)
                   DropdownButton<String>(
                     value: _sel,
@@ -224,6 +245,7 @@ class _LiveScreenState extends State<LiveScreen> {
                 SizedBox(
                   width: 260,
                   child: TextField(
+                    controller: _channelFilterController,
                     onChanged: (v) => setState(() => _channelFilter = v),
                     decoration: InputDecoration(
                       isDense: true,
