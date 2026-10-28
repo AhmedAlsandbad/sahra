@@ -70,7 +70,19 @@ class Palette {
     glow: Color(0xFF16120A),
   );
 
-  static const all = [sahra, red, royal, oled];
+  /// Deep teal palette for a cinematic, low-glare interface.
+  static const midnight = Palette(
+    id: 'midnight',
+    bg: Color(0xFF071013),
+    surface: Color(0xFF101C20),
+    surface2: Color(0xFF182A2F),
+    stroke: Color(0xFF284047),
+    accent: Color(0xFF5FD8CB),
+    onAccent: Color(0xFF05201E),
+    glow: Color(0xFF174D50),
+  );
+
+  static const all = [sahra, red, royal, oled, midnight];
 
   static Palette byId(String? id) => all.firstWhere((p) => p.id == id, orElse: () => sahra);
 

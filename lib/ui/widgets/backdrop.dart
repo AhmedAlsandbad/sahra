@@ -21,6 +21,7 @@ class ArtBackdrop extends StatefulWidget {
 
 class _ArtBackdropState extends State<ArtBackdrop> {
   Color? _tint;
+  int _tintRequest = 0;
 
   @override
   void initState() {
@@ -31,13 +32,17 @@ class _ArtBackdropState extends State<ArtBackdrop> {
   @override
   void didUpdateWidget(ArtBackdrop old) {
     super.didUpdateWidget(old);
-    if (old.poster != widget.poster || old.fallback != widget.fallback) _loadTint();
+    if (old.poster != widget.poster || old.fallback != widget.fallback || old.hd != widget.hd) {
+      _tint = null;
+      _loadTint();
+    }
   }
 
   Future<void> _loadTint() async {
+    final request = ++_tintRequest;
     if (widget.hd != null) return;
     final c = await DominantColor.of(widget.poster ?? widget.fallback);
-    if (mounted && c != null) setState(() => _tint = c);
+    if (mounted && request == _tintRequest && c != null) setState(() => _tint = c);
   }
 
   @override

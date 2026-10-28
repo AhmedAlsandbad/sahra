@@ -331,6 +331,7 @@ class HeroBanner extends StatefulWidget {
 
 class _HeroBannerState extends State<HeroBanner> {
   TmdbInfo? _tmdb;
+  bool _starting = false;
 
   @override
   void initState() {
@@ -358,7 +359,38 @@ class _HeroBannerState extends State<HeroBanner> {
       year: it.year,
       language: app.locale.languageCode,
     );
-    if (mounted && info != null) setState(() => _tmdb = info);
+    if (mounted && widget.item.id == it.id && widget.item.kind == it.kind && info != null) {
+      setState(() => _tmdb = info);
+    }
+  }
+
+  Future<void> _playFeatured() async {
+    if (_starting) return;
+    final item = widget.item;
+    final app = AppState.instance;
+    setState(() => _starting = true);
+    try {
+      if (item.kind == MediaKind.movie) {
+        final details = app.catalog.cachedDetails('vod:${item.id}');
+        await playMovie(context, item, details);
+      } else if (item.kind == MediaKind.series) {
+        final details = await app.catalog.details(
+          'series:${item.id}', () => app.api.seriesInfo(item.id));
+        final episodes = parseEpisodes(details);
+        if (!mounted) return;
+        if (episodes.isEmpty) {
+          openItem(context, item);
+          return;
+        }
+        app.progress.setSeriesTotal(item.id, episodes.length);
+        await playEpisode(context, show: item, details: details, episodes: episodes,
+            index: nextEpisodeIndex(item.id, episodes));
+      }
+    } catch (_) {
+      if (mounted) openItem(context, item);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
   @override
@@ -424,8 +456,10 @@ class _HeroBannerState extends State<HeroBanner> {
                         backgroundColor: Colors.white,
                         foregroundColor: Colors.black,
                       ),
-                      onPressed: () => openItem(context, it),
-                      icon: Icon(Icons.play_arrow_rounded, size: 28),
+                      onPressed: _starting ? null : _playFeatured,
+                      icon: _starting
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.play_arrow_rounded, size: 28),
                       label: Text(s.play,
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                     ),

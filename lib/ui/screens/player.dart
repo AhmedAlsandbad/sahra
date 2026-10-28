@@ -186,14 +186,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reconnects++;
     _lastReconnect = now;
     _reconnecting = true;
+    final session = _session;
+    final request = current;
     if (mounted) setState(() {});
     Future<void>.delayed(Duration(seconds: _reconnects.clamp(1, 5)), () async {
-      if (_closing) return;
       try {
-        await _open(current);
-      } catch (_) {}
-      _reconnecting = false;
-      if (mounted) setState(() {});
+        if (!_closing && session == _session && identical(request, current)) {
+          await _open(request);
+        }
+      } catch (_) {
+        // A later player error can schedule another retry.
+      } finally {
+        _reconnecting = false;
+        if (mounted) setState(() {});
+      }
     });
   }
 
@@ -218,6 +224,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await _configured;
     if (session != _session || _closing) return;
     await player.open(Media(r.url), play: r.startMs <= 0);
+    if (session != _session || _closing) return;
     if (r.startMs > 0) {
       if (player.state.duration == Duration.zero) {
         await player.stream.duration
@@ -228,6 +235,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await player.seek(Duration(milliseconds: r.startMs));
       await player.play();
     }
+    if (session != _session || _closing) return;
     _ready = true;
     if (r.isEpisode) unawaited(_introFromChapters(session));
     if (!r.isLive) unawaited(_resolveTrakt(r, session));

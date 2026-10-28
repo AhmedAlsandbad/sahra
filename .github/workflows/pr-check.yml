@@ -20,3 +20,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-Windows-preview
+          path: build/windows/x64/runner/Release/

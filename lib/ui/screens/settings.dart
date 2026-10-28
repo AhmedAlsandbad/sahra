@@ -194,6 +194,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'red' => s.ar ? 'الأحمر' : 'Red',
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',
+                        'midnight' => s.ar ? 'ليل سينمائي' : 'Midnight',
                         _ => s.ar ? 'سهرة' : 'Sahra',
                       },
                       selected: Palette.current.id == pal.id,

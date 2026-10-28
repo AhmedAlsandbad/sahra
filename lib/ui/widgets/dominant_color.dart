@@ -12,18 +12,33 @@ class DominantColor {
 
   static Future<Color?> of(String? url) {
     if (url == null || !url.startsWith('http')) return Future.value(null);
-    return _cache.putIfAbsent(url, () => _compute(url));
+    final existing = _cache.remove(url);
+    if (existing != null) {
+      _cache[url] = existing;
+      return existing;
+    }
+    if (_cache.length >= 256) _cache.remove(_cache.keys.first);
+    final result = _compute(url);
+    _cache[url] = result;
+    return result;
   }
 
   static Future<Color?> _compute(String url) async {
     try {
       final bytes = await DiskCachedImage.bytesOf(url);
       final codec = await ui.instantiateImageCodec(bytes, targetWidth: 24);
-      final frame = await codec.getNextFrame();
-      final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      frame.image.dispose();
-      if (data == null) return null;
-      return _average(data);
+      try {
+        final frame = await codec.getNextFrame();
+        try {
+          final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          if (data == null) return null;
+          return _average(data);
+        } finally {
+          frame.image.dispose();
+        }
+      } finally {
+        codec.dispose();
+      }
     } catch (_) {
       return null;
     }
