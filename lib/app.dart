@@ -298,7 +298,7 @@ class _TopNav extends StatelessWidget {
           ),
           const SizedBox(width: 22),
           // ---- section pills
-          Flexible(
+          Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Container(
@@ -315,7 +315,7 @@ class _TopNav extends StatelessWidget {
               ),
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
           const _SyncDot(),
           // ---- search pill
           InkWell(
