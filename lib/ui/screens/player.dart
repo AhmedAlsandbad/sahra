@@ -546,7 +546,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _closing = true;
-    if (_fullscreen) {
+    if (_fullscreen && Platform.isAndroid) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    } else if (_fullscreen && _desktop) {
       try {
         if (_fakeFullscreen) {
           windowManager.setTitleBarStyle(TitleBarStyle.normal);
@@ -814,7 +817,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _toggleFullscreen([bool? value]) async {
-    if (!_desktop || _fullscreenChanging) return;
+    if (_fullscreenChanging) return;
+    if (Platform.isAndroid) {
+      final next = value ?? !_fullscreen;
+      await SystemChrome.setPreferredOrientations(next
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : DeviceOrientation.values);
+      await SystemChrome.setEnabledSystemUIMode(next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      if (mounted) setState(() => _fullscreen = next);
+      return;
+    }
+    if (!_desktop) return;
     _fullscreenChanging = true;
     try {
       final currentState = await windowManager.isFullScreen() || _fakeFullscreen;
@@ -1432,7 +1445,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               if (_desktop) _btn(Icons.picture_in_picture_alt_rounded, _togglePip, tip: 'P'),
-              if (_desktop)
+              if (_desktop || Platform.isAndroid)
                 _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, () => _toggleFullscreen(),
                     tip: _fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen'), size: 32),
             ]),

@@ -60,6 +60,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   _Tab _tab = _Tab.home;
+  final Set<_Tab> _visited = {_Tab.home};
   bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
@@ -137,6 +138,7 @@ class _ShellState extends State<Shell> {
   void _select(_Tab t) {
     setState(() {
       _tab = t;
+      _visited.add(t);
       _scrolled = false;
     });
     if (t == _Tab.search) {
@@ -167,7 +169,9 @@ class _ShellState extends State<Shell> {
     final s = S.of(context);
     final pages = IndexedStack(
       index: _Tab.values.indexOf(_tab),
-      children: [for (final t in _Tab.values) _pages[t]!],
+      children: [for (final t in _Tab.values)
+        if (MediaQuery.sizeOf(context).width >= 760 || _visited.contains(t)) _pages[t]!
+        else const SizedBox.shrink()],
     );
 
     return CallbackShortcuts(
@@ -181,7 +185,7 @@ class _ShellState extends State<Shell> {
         autofocus: true,
         child: LayoutBuilder(builder: (context, c) {
           if (c.maxWidth < 760) {
-            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.search];
+            final tabs = [_Tab.home, _Tab.live, _Tab.matches, _Tab.search];
             return Scaffold(
               body: SafeArea(
                 bottom: false,
@@ -190,8 +194,26 @@ class _ShellState extends State<Shell> {
               bottomNavigationBar: NavigationBar(
                 backgroundColor: kSurface,
                 indicatorColor: kAccent.withValues(alpha: 0.18),
-                selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : 0,
-                onDestinationSelected: (i) => _select(tabs[i]),
+                selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : tabs.length,
+                onDestinationSelected: (i) {
+                  if (i < tabs.length) {
+                    _select(tabs[i]);
+                  } else {
+                    showModalBottomSheet<void>(
+                      context: context,
+                      builder: (sheetContext) => SafeArea(
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          for (final t in [_Tab.series, _Tab.movies, _Tab.myList, _Tab.settings])
+                            ListTile(
+                              leading: Icon(_meta(t, s).$1),
+                              title: Text(_meta(t, s).$3),
+                              onTap: () { Navigator.pop(sheetContext); _select(t); },
+                            ),
+                        ]),
+                      ),
+                    );
+                  }
+                },
                 destinations: [
                   for (final t in tabs)
                     NavigationDestination(
@@ -199,6 +221,10 @@ class _ShellState extends State<Shell> {
                       selectedIcon: Icon(_meta(t, s).$2, color: kAccent),
                       label: _meta(t, s).$3,
                     ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    label: s.ar ? 'المزيد' : 'More',
+                  ),
                 ],
               ),
             );
