@@ -815,7 +815,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!_desktop || _fullscreenChanging) return;
     _fullscreenChanging = true;
     try {
-      final currentState = await windowManager.isFullScreen();
+      final currentState = await windowManager.isFullScreen() || _fakeFullscreen;
       final next = value ?? !currentState;
       if (next) {
         _wasMaximized = await windowManager.isMaximized();
@@ -831,6 +831,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (_fakeFullscreen) {
           _fakeFullscreen = false;
           await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+          if (!_wasMaximized) await windowManager.unmaximize();
         } else {
           await windowManager.setFullScreen(false);
         }

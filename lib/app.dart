@@ -298,17 +298,22 @@ class _TopNav extends StatelessWidget {
           ),
           const SizedBox(width: 22),
           // ---- section pills
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: kSurface2.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: kStroke.withValues(alpha: 0.8)),
+          Flexible(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: kSurface2.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: kStroke.withValues(alpha: 0.8)),
+                ),
+                child: Row(children: [
+                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.myList])
+                    _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
+                ]),
+              ),
             ),
-            child: Row(children: [
-              for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
-                _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
-            ]),
           ),
           const Spacer(),
           const _SyncDot(),

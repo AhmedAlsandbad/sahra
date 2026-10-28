@@ -35,6 +35,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   List<MatchSlot> _schedule = const [];
   bool _scanning = false;
+  bool _scanFailed = false;
   SportsChannels? _sports;
   DateTime? _scannedAt;
 
@@ -56,13 +57,18 @@ class _MatchesScreenState extends State<MatchesScreen> {
       _scannedAt = DateTime.fromMillisecondsSinceEpoch(last);
       return;
     }
-    setState(() => _scanning = true);
+    setState(() {
+      _scanning = true;
+      _scanFailed = false;
+    });
     try {
       if (force) app.db.raw.execute('DELETE FROM epg_fetch');
       await refreshEpgInBackground(app.db.path, acc, _sports!.representatives.map((m) => m.id).toList());
       app.db.setKv('matches_scan_at', '${DateTime.now().millisecondsSinceEpoch}');
       _scannedAt = DateTime.now();
-    } catch (_) {}
+    } catch (_) {
+      _scanFailed = true;
+    }
     if (!mounted) return;
     setState(() {
       _scanning = false;
@@ -181,6 +187,15 @@ class _MatchesScreenState extends State<MatchesScreen> {
               ),
             ),
 
+            if (_scanFailed)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 14, 32, 0),
+                  child: Text(s.ar ? 'تعذّر تحديث دليل المباريات؛ المعروض من البيانات المحفوظة.' : 'Could not refresh the match guide; showing saved data.',
+                      style: const TextStyle(color: Color(0xFFFFA4A4))),
+                ),
+              ),
+
             // ---- live now
             for (final m in live)
               SliverPadding(
@@ -208,8 +223,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
                               _scanning
                                   ? (s.ar ? 'بدوّر في دليل برامج القنوات الرياضية في اشتراكك…' : 'Scanning your sports channels\' guide…')
                                   : (s.ar
-                                      ? 'مفيش ماتشات جاية في دليل برامج قنواتك خلال الأسبوع الجاي.'
-                                      : 'No upcoming matches in your channels\' guide for the next 7 days.'),
+                                      ? 'مفيش ماتشات جاية في بيانات دليل برامج قنواتك المتاحة.'
+                                      : 'No upcoming matches in the available channel guide.'),
                               style: const TextStyle(color: kMuted),
                             ),
                           ),
@@ -347,6 +362,10 @@ class _LiveMatchHero extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          if (slot.team.id == 'ahly') ...[
+            Image.asset('assets/al_ahly.png', width: 36, height: 40, fit: BoxFit.contain),
+            const SizedBox(width: 10),
+          ],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
