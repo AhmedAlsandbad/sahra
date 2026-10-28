@@ -297,11 +297,13 @@ class ShelfRow extends StatefulWidget {
 
 class _ShelfRowState extends State<ShelfRow> {
   final _ctrl = ScrollController();
-  bool _hover = false;
+  // A notifier (not setState) so hovering a row never rebuilds its posters.
+  final _hover = ValueNotifier<bool>(false);
 
   @override
   void dispose() {
     _ctrl.dispose();
+    _hover.dispose();
     super.dispose();
   }
 
@@ -320,17 +322,18 @@ class _ShelfRowState extends State<ShelfRow> {
         right: left ? null : 0,
         top: 0,
         bottom: 30,
-        child: AnimatedOpacity(
-          opacity: _hover ? 1 : 0,
-          duration: Duration(milliseconds: 180),
-          child: IgnorePointer(
-            ignoring: !_hover,
-            child: Material(
-              color: Color(0x99000000),
-              child: InkWell(
-                onTap: () => _page(dir),
-                child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
-              ),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _hover,
+          builder: (context, hover, child) => AnimatedOpacity(
+            opacity: hover ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: IgnorePointer(ignoring: !hover, child: child),
+          ),
+          child: Material(
+            color: const Color(0x99000000),
+            child: InkWell(
+              onTap: () => _page(dir),
+              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
             ),
           ),
         ),
@@ -351,8 +354,8 @@ class _ShelfRowState extends State<ShelfRow> {
           ),
           SizedBox(height: 12),
           MouseRegion(
-            onEnter: (_) => setState(() => _hover = true),
-            onExit: (_) => setState(() => _hover = false),
+            onEnter: (_) => _hover.value = true,
+            onExit: (_) => _hover.value = false,
             child: SizedBox(
               height: widget.height,
               child: Stack(

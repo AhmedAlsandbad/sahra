@@ -56,6 +56,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _showSkip = false;
   bool _showNext = false;
   bool _autoSkipped = false;
+  bool _adjustIntro = false;
+  Timer? _adjustTimer;
+
+  // Picture / audio preferences (persisted)
+  late BoxFit _fit = switch (app.db.getKv('video_fit')) { 'cover' => BoxFit.cover, 'fill' => BoxFit.fill, _ => BoxFit.contain };
+  late double _subScale = double.tryParse(app.db.getKv('sub_scale') ?? '') ?? 1.0;
+  double _audioDelay = 0;
+  Offset _lastMouse = Offset.zero;
+  bool _channelsOpen = false;
+  PlayRequest? _previousChannel;
 
   // Picture / sound controls
   bool _panel = false;
@@ -75,6 +85,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted && _panel) setState(() {});
     }));
     _subs.add(player.stream.volume.listen((v) {
+      if (_volume > 100 && v >= 100) return; // boosted volume is set through mpv
       _volume = v;
       if (mounted && _panel) setState(() {});
     }));
@@ -121,7 +132,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// libmpv tuning for IPTV: big read-ahead buffer, wait for a few seconds
   /// of data before starting, and transparent reconnects on network drops.
   Future<void> _configure() async {
-    const props = <String, String>{
+    final props = <String, String>{
       'cache': 'yes',
       'cache-secs': '120',
       'demuxer-max-bytes': '256MiB',
@@ -139,18 +150,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'dscale': 'mitchell',
       'correct-downscaling': 'yes',
       'linear-downscaling': 'yes',
+      // Up to 200% volume for quiet channels.
+      'volume-max': '200',
+      // Preferred languages (auto-picks Arabic audio / subtitles when present).
+      'alang': app.db.getKv('audio_lang') == 'auto' ? '' : (app.db.getKv('audio_lang') ?? 'ara,ar,arabic,egy'),
+      'slang': app.db.getKv('sub_lang') == 'no' ? '' : (app.db.getKv('sub_lang') ?? 'ara,ar,arabic'),
+      'sub-auto': 'fuzzy',
+      'sub-scale': _subScale.toStringAsFixed(2),
+      'sub-font-size': '46',
+      'sub-border-size': '3',
+      'sub-shadow-offset': '1',
     };
     try {
-      await player.setVolume(_volume);
+      if (_volume <= 100) await player.setVolume(_volume);
     } catch (_) {}
     try {
       final dynamic native = player.platform;
       await native.setProperty('brightness', '${_brightness.round()}');
+      if (app.db.getKv('sub_lang') == 'no') await native.setProperty('sid', 'no');
       for (final e in props.entries) {
         try {
           await native.setProperty(e.key, e.value);
         } catch (_) {}
       }
+      if (_volume > 100) await native.setProperty('volume', '${_volume.round()}');
     } catch (_) {}
   }
 
@@ -206,6 +229,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await player.play();
     }
     _ready = true;
+    if (r.isEpisode) unawaited(_introFromChapters(session));
     if (!r.isLive) unawaited(_resolveTrakt(r, session));
     if (r.isLive) unawaited(_loadEpg(r));
   }
@@ -254,6 +278,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _poke();
       } else {
         _hideTimer?.cancel();
+    _adjustTimer?.cancel();
         setState(() => _chrome = true);
       }
     }
@@ -321,10 +346,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _skipIntro() async {
     final pos = player.state.position.inMilliseconds;
+    final learned = _introEndMs != null;
     final target = _introEndMs ?? (pos + 85000);
-    if (_introEndMs == null) _learnIntro(target);
+    if (!learned) _learnIntro(target);
     _naturalTicks = 0;
     await player.seek(Duration(milliseconds: target));
+    if (!learned) {
+      // First time for this show: let the user nudge the end point once.
+      _adjustTimer?.cancel();
+      setState(() => _adjustIntro = true);
+      _adjustTimer = Timer(const Duration(seconds: 12), () {
+        if (mounted) setState(() => _adjustIntro = false);
+      });
+    }
+  }
+
+  void _nudgeIntro(int seconds) {
+    final cur = _introEndMs ?? player.state.position.inMilliseconds;
+    final next = (cur + seconds * 1000).clamp(5000, 15 * 60 * 1000);
+    _learnIntro(next);
+    _naturalTicks = 0;
+    player.seek(Duration(milliseconds: next));
+    _adjustTimer?.cancel();
+    _adjustTimer = Timer(const Duration(seconds: 10), () {
+      if (mounted) setState(() => _adjustIntro = false);
+    });
+    setState(() {});
+  }
+
+  /// Many MKV releases mark the opening with chapters ("Intro", "Opening",
+  /// "OP"...). If present, use the end of that chapter as the intro end.
+  Future<void> _introFromChapters(int session) async {
+    try {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (session != _session || _closing) return;
+      final dynamic native = player.platform;
+      final count = int.tryParse('${await native.getProperty('chapter-list/count')}') ?? 0;
+      if (count < 2) return;
+      final re = RegExp(r'intro|opening|^op$|^op\b|title sequence|credits? open|مقدمة|مقدمه|تتر|شارة', caseSensitive: false);
+      for (var i = 0; i < count - 1; i++) {
+        final title = '${await native.getProperty('chapter-list/$i/title')}';
+        if (!re.hasMatch(title.trim())) continue;
+        final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
+        if (next == null || next <= 0 || next > 15 * 60) return;
+        if (session != _session) return;
+        // Chapter data is per file: use it for this episode without overwriting a learned value.
+        _introEndMs ??= (next * 1000).round();
+        if (_introEndMs! < (next * 1000).round()) _introEndMs = (next * 1000).round();
+        return;
+      }
+    } catch (_) {}
   }
 
   // --------------------------------------------------------------- progress
@@ -475,6 +546,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final n = r.channels.length;
     final idx = (r.channelIndex + delta) % n;
     final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
+    _previousChannel = r;
     setState(() => current = next);
     _flash(next.title);
     _open(next);
@@ -678,6 +750,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.keyM): () => _setVolume(_volume > 0 ? 0 : 100),
         const SingleActivator(LogicalKeyboardKey.keyN): () => _playNext(),
         const SingleActivator(LogicalKeyboardKey.keyP): () => _togglePip(),
+        const SingleActivator(LogicalKeyboardKey.keyZ): () => _cycleFit(),
+        const SingleActivator(LogicalKeyboardKey.backspace): () => _recallChannel(),
+        const SingleActivator(LogicalKeyboardKey.keyC): () {
+          if (current.isLive) setState(() => _channelsOpen = !_channelsOpen);
+        },
         const SingleActivator(LogicalKeyboardKey.pageUp): () => _zap(-1),
         const SingleActivator(LogicalKeyboardKey.pageDown): () => _zap(1),
         const SingleActivator(LogicalKeyboardKey.channelUp): () => _zap(-1),
@@ -713,15 +790,79 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _setVolume(double v, {bool flash = true}) async {
-    _volume = v.clamp(0, 100).toDouble();
+    _volume = v.clamp(0, 200).toDouble();
     app.db.setKv('player_volume', '${_volume.round()}');
-    await player.setVolume(_volume);
+    if (_volume <= 100) {
+      await player.setVolume(_volume);
+    } else {
+      try {
+        final dynamic native = player.platform;
+        await native.setProperty('volume', '${_volume.round()}');
+      } catch (_) {}
+    }
     if (!mounted) return;
     if (flash) {
       _flash('${_volume == 0 ? '🔇' : '🔊'}  ${_volume.round()}%');
     } else {
       setState(() {});
     }
+  }
+
+  // --------------------------------------------------- picture / subtitles
+
+  void _cycleFit() {
+    final s = S.of(context);
+    setState(() {
+      _fit = switch (_fit) { BoxFit.contain => BoxFit.cover, BoxFit.cover => BoxFit.fill, _ => BoxFit.contain };
+    });
+    app.db.setKv('video_fit', switch (_fit) { BoxFit.cover => 'cover', BoxFit.fill => 'fill', _ => 'contain' });
+    _flash(switch (_fit) {
+      BoxFit.cover => s.ar ? 'ملء الشاشة' : 'Fill screen',
+      BoxFit.fill => s.ar ? 'مط الصورة' : 'Stretch',
+      _ => s.ar ? 'الحجم الأصلي' : 'Fit',
+    });
+  }
+
+  Future<void> _setSubScale(double v) async {
+    _subScale = v.clamp(0.5, 2.5).toDouble();
+    app.db.setKv('sub_scale', _subScale.toStringAsFixed(2));
+    try {
+      final dynamic native = player.platform;
+      await native.setProperty('sub-scale', _subScale.toStringAsFixed(2));
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setAudioDelay(double v) async {
+    _audioDelay = double.parse(v.clamp(-3.0, 3.0).toStringAsFixed(1));
+    try {
+      final dynamic native = player.platform;
+      await native.setProperty('audio-delay', _audioDelay.toStringAsFixed(1));
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  void _zapTo(int index) {
+    final r = current;
+    if (!r.isLive || r.channels.isEmpty) return;
+    _previousChannel = r;
+    final next = liveRequest(r.channels[index], list: r.channels);
+    setState(() {
+      current = next;
+      _channelsOpen = false;
+    });
+    _flash(next.title);
+    _open(next);
+  }
+
+  /// Jump back to the previously watched channel (TiviMate "recall").
+  void _recallChannel() {
+    final prev = _previousChannel;
+    if (prev == null || !current.isLive) return;
+    _previousChannel = current;
+    setState(() => current = prev);
+    _flash(prev.title);
+    _open(prev);
   }
 
   // --------------------------------------------------------------------- UI
@@ -737,7 +878,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Map<String, dynamic>? _showDetails;
   int? _episodesSeason;
 
-  bool get _anyPanel => _panel || _episodesOpen;
+  bool get _anyPanel => _panel || _episodesOpen || _channelsOpen;
 
   void _poke() {
     _hideTimer?.cancel();
@@ -753,6 +894,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _panel = false;
         _episodesOpen = false;
+        _channelsOpen = false;
       });
       return;
     }
@@ -822,11 +964,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
           backgroundColor: Colors.black,
           body: MouseRegion(
             cursor: showUi ? SystemMouseCursors.basic : SystemMouseCursors.none,
-            onHover: (_) => _poke(),
-            child: Stack(
+            onHover: (e) {
+              // Ignore synthetic moves Windows sends when the cursor is hidden.
+              if ((e.position - _lastMouse).distance < 3) return;
+              _lastMouse = e.position;
+              _poke();
+            },
+            // Player controls always read left → right (timeline, ±10s), like every
+            // major player; Arabic text inside still renders right-to-left.
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Stack(
               fit: StackFit.expand,
               children: [
-                Video(controller: controller, controls: NoVideoControls, fill: Colors.black),
+                Video(controller: controller, controls: NoVideoControls, fill: Colors.black, fit: _fit),
                 if (_pip)
                   _pipOverlay()
                 else ...[
@@ -906,12 +1057,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         brightness: _brightness,
                         speed: _speed,
                         onSpeed: _setSpeed,
+                        subScale: _subScale,
+                        onSubScale: _setSubScale,
+                        audioDelay: _audioDelay,
+                        onAudioDelay: _setAudioDelay,
                         onVolume: (v) => _setVolume(v, flash: false),
                         onBrightness: (v) => _setBrightness(v, flash: false),
                         onClose: () => setState(() => _panel = false),
                       ),
                     ),
                   if (_episodesOpen) _episodesDrawer(context, s),
+                  if (_channelsOpen) _channelsDrawer(context, s),
+                  if (_adjustIntro)
+                    Positioned(
+                      right: 40,
+                      bottom: showUi ? 220 : 130,
+                      child: Material(
+                        color: kSurface.withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(s.ar ? 'التتر خلص هنا؟' : 'Intro ends here?',
+                                style: const TextStyle(fontWeight: FontWeight.w800)),
+                            const SizedBox(width: 10),
+                            TextButton(onPressed: () => _nudgeIntro(-10), child: const Text('−10s')),
+                            TextButton(onPressed: () => _nudgeIntro(-3), child: const Text('−3s')),
+                            TextButton(onPressed: () => _nudgeIntro(3), child: const Text('+3s')),
+                            TextButton(onPressed: () => _nudgeIntro(10), child: const Text('+10s')),
+                            FilledButton(
+                              onPressed: () => setState(() => _adjustIntro = false),
+                              child: Text(s.ar ? 'تمام ✓' : 'Done ✓'),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
                   if (_reconnecting)
                     Center(
                       child: Card(
@@ -932,6 +1113,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                 ],
               ],
+            ),
             ),
           ),
         ),
@@ -1070,6 +1252,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (r.isEpisode && r.seriesId != null)
                 _btn(Icons.video_library_rounded, _openEpisodes,
                     tip: s.ar ? 'الحلقات' : 'Episodes', color: _episodesOpen ? kAccent : null),
+              if (r.isLive && r.channels.length > 1)
+                _btn(Icons.format_list_bulleted_rounded, () => setState(() {
+                      _channelsOpen = !_channelsOpen;
+                      _panel = false;
+                      _episodesOpen = false;
+                    }),
+                    tip: s.ar ? 'القنوات (C)' : 'Channels (C)', color: _channelsOpen ? kAccent : null),
+              if (r.isLive && _previousChannel != null)
+                _btn(Icons.history_rounded, _recallChannel, tip: s.ar ? 'القناة اللي فاتت (⌫)' : 'Last channel (⌫)'),
+              _btn(Icons.aspect_ratio_rounded, _cycleFit, tip: s.ar ? 'حجم الصورة (Z)' : 'Picture size (Z)'),
               _btn(Icons.subtitles_rounded, () => setState(() {
                     _panel = !_panel;
                     _episodesOpen = false;
@@ -1217,6 +1409,64 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ]);
     });
+  }
+
+  Widget _channelsDrawer(BuildContext context, S s) {
+    final list = current.channels;
+    return Positioned(
+      top: 0,
+      bottom: 0,
+      right: 0,
+      width: 380,
+      child: Material(
+        color: kSurface.withValues(alpha: 0.97),
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
+            child: Row(children: [
+              Text(s.ar ? 'القنوات' : 'Channels', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              const Spacer(),
+              IconButton(onPressed: () => setState(() => _channelsOpen = false), icon: const Icon(Icons.close_rounded)),
+            ]),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
+              itemCount: list.length,
+              itemExtent: 64,
+              itemBuilder: (c, i) {
+                final m = list[i];
+                final isCur = m.id == current.id;
+                return Material(
+                  color: isCur ? kAccent.withValues(alpha: 0.18) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: isCur ? null : () => _zapTo(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Row(children: [
+                        SizedBox(width: 30, child: Text('${i + 1}', style: const TextStyle(color: kMuted, fontSize: 12))),
+                        SizedBox(width: 56, height: 40, child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 64)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(m.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.rtl,
+                              textAlign: TextAlign.left,
+                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : Colors.white)),
+                        ),
+                      ]),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 
   Widget _episodesDrawer(BuildContext context, S s) {
@@ -1423,8 +1673,16 @@ class _ControlsPanel extends StatelessWidget {
   final VoidCallback onClose;
   final double speed;
   final ValueChanged<double> onSpeed;
+  final double subScale;
+  final ValueChanged<double> onSubScale;
+  final double audioDelay;
+  final ValueChanged<double> onAudioDelay;
 
   const _ControlsPanel({
+    required this.subScale,
+    required this.onSubScale,
+    required this.audioDelay,
+    required this.onAudioDelay,
     required this.player,
     required this.volume,
     required this.brightness,
@@ -1499,13 +1757,13 @@ class _ControlsPanel extends StatelessWidget {
               ),
               Expanded(
                 child: Slider(
-                  value: volume.clamp(0, 100).toDouble(),
-                  max: 100,
-                  activeColor: kAccent,
+                  value: volume.clamp(0, 200).toDouble(),
+                  max: 200,
+                  activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
                   onChanged: onVolume,
                 ),
               ),
-              SizedBox(width: 38, child: Text('${volume.round()}')),
+              SizedBox(width: 44, child: Text('${volume.round()}%')),
             ]),
             label(ar ? 'الإضاءة' : 'Brightness'),
             Row(children: [
@@ -1524,6 +1782,33 @@ class _ControlsPanel extends StatelessWidget {
                 ),
               ),
               SizedBox(width: 38, child: Text('${brightness.round()}')),
+            ]),
+            label(ar ? 'حجم الترجمة' : 'Subtitle size'),
+            Row(children: [
+              const Icon(Icons.text_fields_rounded, size: 20, color: kMuted),
+              Expanded(
+                child: Slider(
+                  value: subScale.clamp(0.5, 2.5).toDouble(),
+                  min: 0.5,
+                  max: 2.5,
+                  divisions: 20,
+                  activeColor: kAccent,
+                  onChanged: onSubScale,
+                ),
+              ),
+              SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
+            ]),
+            label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
+            Row(children: [
+              IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
+              Expanded(
+                child: Center(
+                  child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+              IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
+              TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
             ]),
             if (audio.length > 1) ...[
               label(ar ? 'الصوت' : 'Audio'),

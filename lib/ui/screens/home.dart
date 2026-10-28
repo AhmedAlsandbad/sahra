@@ -54,6 +54,24 @@ class _HomeBodyState extends State<_HomeBody> {
   final Map<String, List<MediaItem>> _catalogRows = {};
   int _version = -1;
 
+  // Progress-based rows, recomputed only when progress changes (not on scroll).
+  int _pv = -1;
+  List<ProgressEntry> _cont = const [];
+  List<(MediaItem, SeriesProgress)> _watching = const [];
+  List<MediaItem> _favs = const [];
+
+  void _prepareProgress() {
+    final v = app.progressTick.value * 1000 + app.catalogTick.value;
+    if (_pv == v) return;
+    _pv = v;
+    _cont = app.progress.continueWatching(limit: 40).where((e) => e.kind == 'movie').take(20).toList();
+    _watching = [
+      for (final w in app.progress.watchingSeries(limit: 20))
+        if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
+    ];
+    _favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
+  }
+
   /// Catalog-derived rows only change after a sync or a layout edit, so they
   /// are computed once and reused across rebuilds (no DB work while scrolling).
   void _prepare() {
@@ -96,13 +114,14 @@ class _HomeBodyState extends State<_HomeBody> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     _prepare();
+    _prepareProgress();
     final inset = TopInset.of(context);
 
     Widget rowFor(String id) {
       switch (id) {
         case 'continue':
           // Series live in "Watching now"; this row is for movies only (no duplicates).
-          final cont = app.progress.continueWatching(limit: 40).where((e) => e.kind == 'movie').take(20).toList();
+          final cont = _cont;
           return ShelfRow(
             title: s.continueMovies,
             count: cont.length,
@@ -111,10 +130,7 @@ class _HomeBodyState extends State<_HomeBody> {
             builder: (c, i) => ContinueCard(entry: cont[i], onTap: () => resumeEntry(c, cont[i])),
           );
         case 'watching':
-          final watching = <(MediaItem, SeriesProgress)>[
-            for (final w in app.progress.watchingSeries(limit: 20))
-              if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
-          ];
+          final watching = _watching;
           return ShelfRow(
             title: s.watchingNow,
             count: watching.length,
@@ -129,7 +145,7 @@ class _HomeBodyState extends State<_HomeBody> {
             },
           );
         case 'mylist':
-          final favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
+          final favs = _favs;
           return _posterRow(s.favorites, favs);
         case 'top10':
           final top = _catalogRows[id] ?? const [];

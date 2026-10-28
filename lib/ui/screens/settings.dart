@@ -140,6 +140,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(color: kMuted, fontSize: 12.5)),
                   onChanged: (v) => setState(() => app.db.setKv('auto_skip_intro', v ? '1' : null)),
                 ),
+                SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: Text(s.ar ? 'لغة الصوت المفضلة' : 'Preferred audio')),
+                  DropdownButton<String>(
+                    value: app.db.getKv('audio_lang') ?? 'ara,ar,arabic,egy',
+                    underline: SizedBox.shrink(),
+                    items: [
+                      DropdownMenuItem(value: 'ara,ar,arabic,egy', child: Text('العربية')),
+                      DropdownMenuItem(value: 'eng,en,english', child: Text('English')),
+                      DropdownMenuItem(value: 'auto', child: Text(s.ar ? 'الأصلية' : 'Original')),
+                    ],
+                    onChanged: (v) => setState(() => app.db.setKv('audio_lang', v)),
+                  ),
+                ]),
+                Row(children: [
+                  Expanded(child: Text(s.ar ? 'الترجمة المفضلة' : 'Preferred subtitles')),
+                  DropdownButton<String>(
+                    value: app.db.getKv('sub_lang') ?? 'ara,ar,arabic',
+                    underline: SizedBox.shrink(),
+                    items: [
+                      DropdownMenuItem(value: 'ara,ar,arabic', child: Text('العربية')),
+                      DropdownMenuItem(value: 'eng,en,english', child: Text('English')),
+                      DropdownMenuItem(value: 'no', child: Text(s.ar ? 'بدون ترجمة' : 'Off')),
+                    ],
+                    onChanged: (v) => setState(() => app.db.setKv('sub_lang', v)),
+                  ),
+                ]),
               ]),
 
               // ---------------- home layout

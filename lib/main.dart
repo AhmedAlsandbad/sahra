@@ -33,6 +33,7 @@ Future<void> main() async {
         await windowManager.ensureInitialized();
         await windowManager.setMinimumSize(const Size(900, 600));
         await windowManager.setTitle('Sahra');
+        await windowManager.maximize();
       } catch (_) {}
       try {
         await localNotifier.setup(appName: 'Sahra', shortcutPolicy: ShortcutPolicy.requireCreate);
