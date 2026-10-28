@@ -20,6 +20,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final app = AppState.instance;
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
+  String _section = 'account';
+  late final _footballKey = TextEditingController(text: app.db.getKv('football_api_key') ?? '');
   bool _tmdbTesting = false;
   bool? _tmdbOk;
   String? _tmdbStatus;
@@ -28,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _traktId.dispose();
     _tmdbKey.dispose();
+    _footballKey.dispose();
     super.dispose();
   }
 
@@ -64,6 +67,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 48),
       children: [
         Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+        SizedBox(height: 14),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (id, icon, label) in [
+            ('account', Icons.person_rounded, s.ar ? 'الحساب' : 'Account'),
+            ('playback', Icons.play_circle_rounded, s.ar ? 'التشغيل' : 'Playback'),
+            ('appearance', Icons.palette_rounded, s.ar ? 'الشكل' : 'Appearance'),
+            ('services', Icons.extension_rounded, s.ar ? 'الخدمات' : 'Services'),
+          ])
+            ChoiceChip(
+              avatar: Icon(icon, size: 18, color: _section == id ? kOnAccent : kMuted),
+              label: Text(label), selected: _section == id,
+              onSelected: (_) => setState(() => _section = id),
+              selectedColor: kAccent, showCheckmark: false,
+              labelStyle: TextStyle(color: _section == id ? kOnAccent : Colors.white),
+            ),
+        ]),
         SizedBox(height: 22),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 720),
@@ -71,7 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // ---------------- account
-              _card(s.account, [
+              if (_section == 'account') _card(s.account, [
                 if (acc != null) ...[
                   _kv(s.server, acc.base),
                   _kv(s.username, acc.username),
@@ -85,6 +104,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (at != null) _kv(s.lastSync, _fmtDate(at)),
+                        Text(s.ar ? 'تُراجع المكتبة كل ساعة أثناء فتح التطبيق وتُحدّث بعد 12 ساعة، ويُؤجَّل التحديث أثناء المشاهدة.' : 'The library is checked hourly and refreshed after 12 hours, deferred during playback.',
+                          style: const TextStyle(color: kMuted, fontSize: 12)),
                         if (st.error != null)
                           Padding(
                             padding: EdgeInsets.only(bottom: 8),
@@ -125,7 +146,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- app updates
-              _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
+              if (_section == 'account') _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
                 Text(s.ar ? 'افتح صفحة الإصدارات لتنزيل أحدث نسخة وتثبيتها.' : 'Open the releases page to download and install the latest version.',
                     style: TextStyle(color: kMuted, fontSize: 13)),
                 const SizedBox(height: 12),
@@ -142,7 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- language
-              _card(s.language, [
+              if (_section == 'appearance') _card(s.language, [
                 SegmentedButton<String>(
                   showSelectedIcon: false,
                   segments: [
@@ -155,7 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- playback
-              _card(s.ar ? 'التشغيل' : 'Playback', [
+              if (_section == 'playback') _card(s.ar ? 'التشغيل' : 'Playback', [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: app.db.getKv('auto_skip_intro') == '1',
@@ -198,7 +219,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- home layout
-              _card(s.customizeHome, [
+              if (_section == 'appearance') _card(s.customizeHome, [
                 Text(s.ar ? 'اختار الصفوف اللي تظهر في الرئيسية ورتّبها، وخبّي الأقسام اللي مش بتستخدمها.'
                         : 'Pick and order Home rows, and hide sections you never use.',
                     style: TextStyle(color: kMuted, fontSize: 13)),
@@ -213,7 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- theme
-              _card(s.ar ? 'الثيم' : 'Theme', [
+              if (_section == 'appearance') _card(s.ar ? 'الثيم' : 'Theme', [
                 Wrap(spacing: 14, runSpacing: 14, children: [
                   for (final pal in Palette.all)
                     _ThemeSwatch(
@@ -234,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- trakt
-              _card('Trakt', [
+              if (_section == 'services') _card('Trakt', [
                 if (app.trakt.connected) ...[
                   Row(children: [
                     Icon(Icons.check_circle_rounded, color: kAccent),
@@ -288,8 +309,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ]),
 
+              if (_section == 'services') _card(s.ar ? 'مواعيد المباريات' : 'Match fixtures', [
+                Text(s.ar
+                    ? 'أضف مفتاح API-Football لجلب مواعيد الفرق والدوريات. الموسم الحالي قد يحتاج خطة مدفوعة حسب المزود.'
+                    : 'Add an API-Football key for fixtures. The current season may require a paid plan.',
+                    style: const TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 12),
+                TextField(controller: _footballKey, obscureText: true, textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'API-Football key')),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () {
+                    app.db.setKv('football_api_key', _footballKey.text.trim().isEmpty ? null : _footballKey.text.trim());
+                    app.db.setKv('football_fixtures_cache', null);
+                    app.db.setKv('football_fixtures_at', null);
+                    app.catalogTick.value++;
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تم حفظ إعداد المباريات' : 'Match settings saved')));
+                  },
+                  icon: const Icon(Icons.save_rounded),
+                  label: Text(s.save),
+                ),
+              ]),
+
               // ---------------- tmdb
-              _card('TMDB', [
+              if (_section == 'services') _card('TMDB', [
                 Text(
                   s.ar
                       ? 'مفتاح مجاني من themoviedb.org/settings/api — بيضيف صور بجودة عالية، لوجو العنوان، صور الممثلين، و"ممكن يعجبك كمان".'

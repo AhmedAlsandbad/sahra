@@ -28,6 +28,11 @@ const kTeams = [
   ]),
   TeamDef('madrid', 'ريال مدريد', 'Real Madrid', ['ريال مدريد', 'real madrid'],
       ['كاستيا', 'castilla', 'سيدات', 'femenino', 'women', 'باسكت', 'basket', 'سلة']),
+  TeamDef('egypt', 'منتخب مصر', 'Egypt', ['منتخب مصر', 'egypt national', 'egypt'], ['egypt u', 'women']),
+  TeamDef('city', 'مانشستر سيتي', 'Manchester City', ['مانشستر سيتي', 'manchester city', 'man city'], []),
+  TeamDef('arsenal', 'أرسنال', 'Arsenal', ['أرسنال', 'arsenal'], []),
+  TeamDef('united', 'مانشستر يونايتد', 'Manchester United', ['مانشستر يونايتد', 'manchester united', 'man utd'], []),
+  TeamDef('barcelona', 'برشلونة', 'Barcelona', ['برشلونة', 'barcelona', 'barca'], []),
 ];
 
 final sportsCategoryPattern = RegExp(

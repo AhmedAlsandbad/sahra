@@ -24,6 +24,7 @@ class SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
   List<MediaItem> _results = const [];
   MediaKind? _type; // null = all
+  bool _searching = false;
 
   void focus() {
     _focus.requestFocus();
@@ -32,9 +33,18 @@ class SearchScreenState extends State<SearchScreen> {
 
   void _onChanged(String q) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 120), () {
+    setState(() {
+      _searching = q.trim().isNotEmpty;
+      if (!_searching) _results = const [];
+    });
+    if (q.trim().isEmpty) return;
+    _debounce = Timer(const Duration(milliseconds: 180), () {
       if (!mounted) return;
-      setState(() => _results = AppState.instance.catalog.search(q));
+      final results = AppState.instance.catalog.search(q);
+      setState(() {
+        _results = results;
+        _searching = false;
+      });
     });
   }
 
@@ -52,6 +62,12 @@ class SearchScreenState extends State<SearchScreen> {
     final movies = dedupeItems(_results.where((r) => r.kind == MediaKind.movie));
     final series = dedupeItems(_results.where((r) => r.kind == MediaKind.series));
     final live = _results.where((r) => r.kind == MediaKind.live).toList();
+    final visibleCount = switch (_type) {
+      MediaKind.series => series.length,
+      MediaKind.movie => movies.length,
+      MediaKind.live => live.length,
+      null => series.length + movies.length + live.length,
+    };
 
     List<Widget> section(String title, List<MediaItem> items, {bool channel = false}) {
       if (items.isEmpty) return const [];
@@ -89,6 +105,9 @@ class SearchScreenState extends State<SearchScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(s.ar ? 'ابحث في سهرة' : 'Search Sahra',
+                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 12),
                 TextField(
                   controller: _ctrl,
                   focusNode: _focus,
@@ -136,7 +155,19 @@ class SearchScreenState extends State<SearchScreen> {
             ),
           ),
         ),
-        if (_ctrl.text.trim().isNotEmpty && _results.isEmpty)
+        if (_ctrl.text.trim().isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.search_rounded, size: 52, color: kAccent.withValues(alpha: 0.6)),
+              const SizedBox(height: 12),
+              Text(s.ar ? 'ابحث عن فيلم أو مسلسل أو قناة' : 'Find a movie, series or channel',
+                  style: const TextStyle(color: kMuted, fontSize: 16)),
+            ])),
+          )
+        else if (_searching)
+          SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator(color: kAccent)))
+        else if (visibleCount == 0)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(child: Text(s.noResults, style: const TextStyle(color: kMuted))),

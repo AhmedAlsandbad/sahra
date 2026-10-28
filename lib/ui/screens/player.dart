@@ -81,6 +81,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() {
     super.initState();
     current = widget.request;
+    app.playbackStarted();
 
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
@@ -568,6 +569,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _lifecycle.dispose();
     player.dispose();
+    app.playbackFinished();
     super.dispose();
   }
 
