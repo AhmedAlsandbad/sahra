@@ -65,8 +65,8 @@ class XtreamApi {
   Future<List<dynamic>> list(String action) async {
     final j = await _get({'action': action});
     if (j is List) return j;
-    if (j is Map) return j.values.toList();
-    return const [];
+    if (j is Map && j.values.every((value) => value is Map)) return j.values.toList();
+    throw XtreamException('Invalid provider response for $action');
   }
 
   Future<Map<String, dynamic>> vodInfo(int id) async {

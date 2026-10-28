@@ -286,7 +286,10 @@ class _TopNav extends StatelessWidget {
                           padding: const EdgeInsets.all(3),
                           child: Image.asset('assets/al_ahly.png', fit: BoxFit.contain),
                         )
-                      : Icon(Icons.nightlight_round, color: kOnAccent, size: 20),
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover),
+                        ),
                 ),
                 const SizedBox(width: 10),
                 Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),

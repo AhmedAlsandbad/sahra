@@ -14,9 +14,16 @@ class AppBackground extends StatelessWidget {
     return Stack(children: [
       Positioned.fill(
         child: RepaintBoundary(
-          child: DecoratedBox(
+          child: Stack(fit: StackFit.expand, children: [
+            Image.asset(
+              p.id == 'red' ? 'assets/theme_stadium.png' : 'assets/theme_cinema.png',
+              fit: BoxFit.cover,
+              cacheWidth: 1280,
+              filterQuality: FilterQuality.low,
+            ),
+            ColoredBox(color: p.bg.withValues(alpha: p.id == 'oled' ? 0.88 : 0.58)),
+            DecoratedBox(
             decoration: BoxDecoration(
-              color: p.bg,
               gradient: RadialGradient(
                 center: const Alignment(0.7, -1.1),
                 radius: 1.25,
@@ -33,7 +40,8 @@ class AppBackground extends StatelessWidget {
                 ),
               ),
             ),
-          ),
+            ),
+          ]),
         ),
       ),
       if (p.id == 'red')

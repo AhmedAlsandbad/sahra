@@ -95,7 +95,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SizedBox(height: 8),
                         Wrap(spacing: 12, runSpacing: 10, children: [
                           FilledButton.icon(
-                            onPressed: st.running ? null : app.refreshCatalog,
+                            onPressed: st.running ? null : () async {
+                              await app.refreshCatalog();
+                              if (!context.mounted) return;
+                              final failed = app.sync.value.error != null;
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(failed
+                                    ? (s.ar ? 'تعذّر تحديث المكتبة. راجع تفاصيل الخطأ.' : 'Library update failed. See the error details.')
+                                    : (s.ar ? 'تم تحديث المكتبة والقنوات' : 'Library and channels updated')),
+                              ));
+                            },
                             icon: st.running
                                 ? SizedBox(
                                     width: 16,
@@ -472,7 +481,11 @@ class _ThemeSwatch extends StatelessWidget {
               height: 64,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                gradient: LinearGradient(colors: [palette.glow, palette.bg]),
+                image: DecorationImage(
+                  image: AssetImage(palette.id == 'red' ? 'assets/theme_stadium.png' : 'assets/theme_cinema.png'),
+                  fit: BoxFit.cover,
+                  colorFilter: ColorFilter.mode(palette.bg.withValues(alpha: 0.35), BlendMode.darken),
+                ),
               ),
               padding: const EdgeInsets.all(10),
               alignment: AlignmentDirectional.bottomStart,

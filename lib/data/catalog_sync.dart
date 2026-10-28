@@ -72,6 +72,10 @@ class CatalogSync {
     var count = 0;
     try {
       d.execute('BEGIN IMMEDIATE');
+      final previous = d.select('SELECT COUNT(*) AS n FROM items').first['n'] as int;
+      if (previous > 0 && results.skip(3).every((items) => items.isEmpty)) {
+        throw XtreamException('Provider returned an empty library; the existing library was preserved');
+      }
       d.execute('DELETE FROM categories');
       d.execute('DELETE FROM items');
       d.execute('DELETE FROM search');

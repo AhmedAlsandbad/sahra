@@ -27,6 +27,7 @@ const _recentId = '__recent__';
 class _LiveScreenState extends State<LiveScreen> {
   final app = AppState.instance;
   int _version = -1;
+  bool _sidebarOpen = true;
   List<Category> _cats = const [];
   Map<String, int> _counts = const {};
   Set<int> _favs = {};
@@ -47,6 +48,7 @@ class _LiveScreenState extends State<LiveScreen> {
         .toList();
     _counts = app.catalog.categoryCounts(MediaKind.live);
     _favs = app.catalog.favoriteIds(MediaKind.live);
+    if (_sel != null && _sel != _favId && _sel != _recentId && !_cats.any((c) => c.id == _sel)) _sel = null;
     _sel ??= app.prefs.recentLive.isNotEmpty
         ? _recentId
         : (_favs.isNotEmpty ? _favId : (_cats.isNotEmpty ? _cats.first.id : null));
@@ -112,8 +114,9 @@ class _LiveScreenState extends State<LiveScreen> {
               padding: EdgeInsets.only(top: TopInset.of(context)),
               child: wide
                   ? Row(children: [
-                      SizedBox(width: 300, child: SidePanel(child: _folders(context))),
-                      Expanded(child: _grid(context, compactHeader: false)),
+                      if (_sidebarOpen)
+                        SizedBox(width: 300, child: SidePanel(child: _folders(context))),
+                      Expanded(child: _grid(context, compactHeader: !_sidebarOpen, wide: true)),
                     ])
                   : _grid(context, compactHeader: true),
             );
@@ -172,7 +175,7 @@ class _LiveScreenState extends State<LiveScreen> {
     ]);
   }
 
-  Widget _grid(BuildContext context, {required bool compactHeader}) {
+  Widget _grid(BuildContext context, {required bool compactHeader, bool wide = false}) {
     final s = S.of(context);
     final f = normalizeForSearch(_channelFilter);
     final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
@@ -188,6 +191,14 @@ class _LiveScreenState extends State<LiveScreen> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (wide)
+                  IconButton(
+                    tooltip: _sidebarOpen
+                        ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
+                        : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
+                    onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                    icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
+                  ),
                 if (compactHeader)
                   DropdownButton<String>(
                     value: _sel,
