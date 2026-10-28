@@ -3,7 +3,6 @@
 # `flutter create` generates on CI.
 set -euo pipefail
 
-rm -rf test
 
 # ---------- macOS / iOS ----------
 if [[ "$(uname)" == "Darwin" ]]; then
