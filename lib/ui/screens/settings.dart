@@ -193,6 +193,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       label: switch (pal.id) {
                         'red' => s.ar ? 'الأحمر' : 'Red',
                         'royal' => s.ar ? 'الملكي' : 'Royal',
+                        'oled' => s.ar ? 'أسود OLED' : 'OLED black',
                         _ => s.ar ? 'سهرة' : 'Sahra',
                       },
                       selected: Palette.current.id == pal.id,
@@ -286,7 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               SizedBox(height: 8),
               Center(
-                child: Text('Sahra 0.5.0', style: TextStyle(color: kMuted, fontSize: 12)),
+                child: Text('Sahra 0.6.0', style: TextStyle(color: kMuted, fontSize: 12)),
               ),
             ],
           ),

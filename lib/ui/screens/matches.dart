@@ -216,13 +216,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         ]),
                       ),
                     )
-                  : ShelfRow(
-                      title: s.ar ? 'الماتشات الجاية' : 'Upcoming matches',
-                      count: upcoming.length,
-                      height: 196,
-                      itemWidth: 360,
-                      builder: (c, i) => _MatchCard(slot: upcoming[i], when: _when(s, upcoming[i].start)),
-                    ),
+                  : _Schedule(slots: upcoming, when: (t) => _when(s, t)),
             ),
 
             // ---- team highlights / programmes
@@ -445,6 +439,141 @@ class _MatchCardState extends State<_MatchCard> {
             ),
         ]),
       ]),
+    );
+  }
+}
+
+
+/// Upcoming fixtures grouped by day, each as a compact row.
+class _Schedule extends StatelessWidget {
+  final List<MatchSlot> slots;
+  final String Function(DateTime) when;
+  const _Schedule({required this.slots, required this.when});
+
+  String _dayLabel(S s, DateTime t) {
+    final now = DateTime.now();
+    final d = DateTime(t.year, t.month, t.day).difference(DateTime(now.year, now.month, now.day)).inDays;
+    const arDays = ['الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الحد'];
+    const enDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    final name = (s.ar ? arDays : enDays)[t.weekday - 1];
+    if (d == 0) return '${s.ar ? 'النهارده' : 'Today'} · $name ${t.day}/${t.month}';
+    if (d == 1) return '${s.ar ? 'بكرة' : 'Tomorrow'} · $name ${t.day}/${t.month}';
+    return '$name ${t.day}/${t.month}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final groups = <String, List<MatchSlot>>{};
+    for (final m in slots) {
+      groups.putIfAbsent(_dayLabel(s, m.start), () => []).add(m);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 24, 32, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(s.ar ? 'جدول الماتشات' : 'Fixtures', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        for (final e in groups.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 14, bottom: 8),
+            child: Row(children: [
+              Icon(Icons.calendar_today_rounded, size: 15, color: kAccent),
+              const SizedBox(width: 8),
+              Text(e.key, style: TextStyle(color: kAccent, fontWeight: FontWeight.w800, fontSize: 14)),
+              const SizedBox(width: 12),
+              Expanded(child: Divider(color: kStroke, height: 1)),
+            ]),
+          ),
+          for (final m in e.value) _MatchRow(slot: m),
+        ],
+      ]),
+    );
+  }
+}
+
+class _MatchRow extends StatefulWidget {
+  final MatchSlot slot;
+  const _MatchRow({required this.slot});
+
+  @override
+  State<_MatchRow> createState() => _MatchRowState();
+}
+
+class _MatchRowState extends State<_MatchRow> {
+  final app = AppState.instance;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final m = widget.slot;
+    final c = teamColor(m.team.id);
+    final reminded = app.prefs.hasReminder(m.key);
+    final t = m.start;
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final time = '$h:${t.minute.toString().padLeft(2, '0')}';
+    final ampm = s.ar ? (t.hour < 12 ? 'ص' : 'م') : (t.hour < 12 ? 'AM' : 'PM');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: kSurface.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kStroke),
+      ),
+      child: IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // time block
+          Container(
+            width: 92,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [c.withValues(alpha: 0.35), c.withValues(alpha: 0.08)],
+                  begin: Alignment.topCenter, end: Alignment.bottomCenter),
+              borderRadius: const BorderRadiusDirectional.horizontal(start: Radius.circular(16)).resolve(Directionality.of(context)),
+            ),
+            alignment: Alignment.center,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(time, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, height: 1.1)),
+              Text(ampm, style: const TextStyle(color: kMuted, fontSize: 12)),
+            ]),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                Row(children: [
+                  Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                  const SizedBox(width: 6),
+                  Text(s.ar ? m.team.nameAr : m.team.nameEn, style: TextStyle(color: c, fontSize: 12.5, fontWeight: FontWeight.w800)),
+                ]),
+                const SizedBox(height: 4),
+                Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final ch in m.channels.take(4))
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.live_tv_rounded, size: 15),
+                      label: Text(ch.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                      onPressed: () => playLive(context, ch, list: m.channels),
+                    ),
+                ]),
+              ]),
+            ),
+          ),
+          Center(
+            child: IconButton(
+              tooltip: s.ar ? 'ذكّرني قبلها بـ15 دقيقة' : 'Remind me 15 min before',
+              onPressed: m.channels.isEmpty
+                  ? null
+                  : () => setState(() => app.prefs.toggleReminder(m.key, m.title, m.start, m.channels.first.id)),
+              icon: Icon(reminded ? Icons.notifications_active_rounded : Icons.notifications_none_rounded,
+                  color: reminded ? kAccent : kMuted, size: 26),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ]),
+      ),
     );
   }
 }

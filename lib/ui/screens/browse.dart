@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
+import '../widgets/folder_tile.dart';
 
 /// Movies / Series browser, IPTVnator style: a searchable folder sidebar
 /// with counts, and a poster grid for the selected folder.
@@ -100,8 +101,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
               padding: EdgeInsets.only(top: TopInset.of(context)),
               child: wide
                   ? Row(children: [
-                      SizedBox(width: 290, child: _folders(context)),
-                      VerticalDivider(width: 1, color: kStroke),
+                      SizedBox(width: 300, child: SidePanel(child: _folders(context))),
                       Expanded(child: _grid(context, compact: false)),
                     ])
                   : _grid(context, compact: true),
@@ -118,38 +118,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final cats = f.isEmpty ? _cats : _cats.where((c) => normalizeForSearch(c.name).contains(f)).toList();
     final total = _counts.values.fold<int>(0, (a, b) => a + b);
 
-    Widget tile(String id, String label, {IconData? icon, int? count}) {
-      final active = id == _sel;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
-        child: Material(
-          color: active ? kAccent.withValues(alpha: 0.16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => _select(id),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              child: Row(children: [
-                Icon(icon ?? Icons.folder_rounded, size: 19, color: active ? kAccent : kMuted),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: active ? Colors.white : const Color(0xD9FFFFFF),
-                        fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                      )),
-                ),
-                if (count != null) Text('$count', style: const TextStyle(color: kMuted, fontSize: 12)),
-              ]),
-            ),
-          ),
-        ),
-      );
-    }
+    Widget tile(String id, String label, {IconData? icon, int? count}) => FolderTile(
+          label: label,
+          icon: icon ?? Icons.folder_rounded,
+          count: count,
+          active: id == _sel,
+          onTap: () => _select(id),
+        );
 
     return Column(children: [
       Padding(

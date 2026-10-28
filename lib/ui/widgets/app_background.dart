@@ -1,0 +1,42 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme.dart';
+
+/// Soft ambient lighting behind every page: a glow from the theme colour at
+/// the top, a faint accent haze at the bottom. Painted once (RepaintBoundary).
+class AppBackground extends StatelessWidget {
+  final Widget child;
+  const AppBackground({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.current;
+    return Stack(children: [
+      Positioned.fill(
+        child: RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: p.bg,
+              gradient: RadialGradient(
+                center: const Alignment(0.7, -1.1),
+                radius: 1.25,
+                colors: [p.glow.withValues(alpha: 0.85), p.bg.withValues(alpha: 0)],
+                stops: const [0, 1],
+              ),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.9, 1.2),
+                  radius: 1.1,
+                  colors: [p.accent.withValues(alpha: 0.07), p.bg.withValues(alpha: 0)],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      child,
+    ]);
+  }
+}

@@ -10,6 +10,7 @@ import 'data/models.dart';
 import 'state/app_state.dart';
 import 'ui/launcher.dart';
 import 'ui/screens/browse.dart';
+import 'ui/widgets/app_background.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
@@ -200,7 +201,8 @@ class _ShellState extends State<Shell> {
             );
           }
           return Scaffold(
-            body: Stack(
+            backgroundColor: kBg,
+            body: AppBackground(child: Stack(
               children: [
                 NotificationListener<ScrollUpdateNotification>(
                   onNotification: _onScroll,
@@ -216,10 +218,11 @@ class _ShellState extends State<Shell> {
                     solid: _scrolled,
                     onSelect: _select,
                     label: (t) => _meta(t, s).$3,
+                    icon: (t) => _meta(t, s).$2,
                   ),
                 ),
               ],
-            ),
+            )),
           );
         }),
       ),
@@ -227,74 +230,119 @@ class _ShellState extends State<Shell> {
   }
 }
 
-/// Netflix / Shahid style floating top bar: transparent over the billboard,
-/// solid once the page scrolls.
+/// Floating top bar: logo, a pill group of sections, and a search pill.
+/// Transparent over the billboard, solid once the page scrolls.
 class _TopNav extends StatelessWidget {
   final _Tab selected;
   final bool solid;
   final ValueChanged<_Tab> onSelect;
   final String Function(_Tab) label;
+  final IconData Function(_Tab) icon;
 
   const _TopNav({
     required this.selected,
     required this.solid,
     required this.onSelect,
     required this.label,
+    required this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     return AnimatedContainer(
-      duration: Duration(milliseconds: 250),
+      duration: const Duration(milliseconds: 250),
       height: kTopNavHeight,
-      padding: EdgeInsets.symmetric(horizontal: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 28),
       decoration: BoxDecoration(
-        color: solid ? kBg.withValues(alpha: 0.97) : null,
+        color: solid ? kBg.withValues(alpha: 0.96) : null,
         gradient: solid
             ? null
             : LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0xCC000000), Color(0x00000000)],
+                colors: [kBg.withValues(alpha: 0.9), kBg.withValues(alpha: 0)],
               ),
-        boxShadow: solid ? [BoxShadow(color: Color(0x66000000), blurRadius: 12)] : [],
+        border: Border(bottom: BorderSide(color: solid ? kStroke : Colors.transparent)),
       ),
       child: Row(
         children: [
+          // ---- logo
           InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             onTap: () => onSelect(_Tab.home),
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
               child: Row(children: [
-                Icon(Icons.nightlight_round, color: kAccent, size: 26),
-                SizedBox(width: 8),
-                Text(s.appName,
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kAccent)),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    gradient: LinearGradient(colors: [kAccent, Color.lerp(kAccent, Palette.current.glow, 0.55)!]),
+                  ),
+                  child: Icon(Icons.nightlight_round, color: kOnAccent, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
               ]),
             ),
           ),
-          SizedBox(width: 28),
-          for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
-            _NavLink(text: label(t), active: t == selected, onTap: () => onSelect(t)),
-          Spacer(),
-          const _SyncDot(),
-          IconButton(
-            tooltip: s.search,
-            onPressed: () => onSelect(_Tab.search),
-            icon: Icon(Icons.search_rounded,
-                size: 26, color: selected == _Tab.search ? kAccent : Colors.white),
+          const SizedBox(width: 22),
+          // ---- section pills
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: kSurface2.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: kStroke.withValues(alpha: 0.8)),
+            ),
+            child: Row(children: [
+              for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
+                _NavLink(text: label(t), icon: icon(t), active: t == selected, onTap: () => onSelect(t)),
+            ]),
           ),
-          SizedBox(width: 6),
+          const Spacer(),
+          const _SyncDot(),
+          // ---- search pill
           InkWell(
-            customBorder: CircleBorder(),
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => onSelect(_Tab.search),
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: selected == _Tab.search ? kAccent.withValues(alpha: 0.16) : kSurface2.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: selected == _Tab.search ? kAccent : kStroke),
+              ),
+              child: Row(children: [
+                const Icon(Icons.search_rounded, size: 20, color: Colors.white),
+                const SizedBox(width: 8),
+                Text(s.search, style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 14)),
+                const SizedBox(width: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: kStroke)),
+                  child: const Text('Ctrl K', style: TextStyle(color: kMuted, fontSize: 10.5)),
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 10),
+          // ---- profile / settings
+          InkWell(
+            customBorder: const CircleBorder(),
             onTap: () => onSelect(_Tab.settings),
-            child: CircleAvatar(
-              radius: 17,
-              backgroundColor: selected == _Tab.settings ? kAccent : kSurface2,
-              child: Icon(Icons.person_rounded,
-                  size: 20, color: selected == _Tab.settings ? kOnAccent : Colors.white),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(colors: [Palette.current.glow, kSurface2]),
+                border: Border.all(color: selected == _Tab.settings ? kAccent : kStroke, width: 1.5),
+              ),
+              child: const Icon(Icons.person_rounded, size: 21, color: Colors.white),
             ),
           ),
         ],
@@ -305,9 +353,10 @@ class _TopNav extends StatelessWidget {
 
 class _NavLink extends StatefulWidget {
   final String text;
+  final IconData icon;
   final bool active;
   final VoidCallback onTap;
-  const _NavLink({required this.text, required this.active, required this.onTap});
+  const _NavLink({required this.text, required this.icon, required this.active, required this.onTap});
 
   @override
   State<_NavLink> createState() => _NavLinkState();
@@ -318,39 +367,31 @@ class _NavLinkState extends State<_NavLink> {
 
   @override
   Widget build(BuildContext context) {
+    final a = widget.active;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              AnimatedDefaultTextStyle(
-                duration: Duration(milliseconds: 150),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: a ? kAccent : (_hover ? Colors.white.withValues(alpha: 0.08) : Colors.transparent),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(widget.icon, size: 18, color: a ? kOnAccent : (_hover ? Colors.white : const Color(0xB3FFFFFF))),
+            const SizedBox(width: 7),
+            Text(widget.text,
                 style: TextStyle(
                   fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                  fontSize: 15.5,
-                  fontWeight: widget.active ? FontWeight.w800 : FontWeight.w600,
-                  color: widget.active || _hover ? Colors.white : Color(0xB3FFFFFF),
-                ),
-                child: Text(widget.text),
-              ),
-              SizedBox(height: 4),
-              AnimatedContainer(
-                duration: Duration(milliseconds: 200),
-                height: 3,
-                width: widget.active ? 22 : 0,
-                decoration: BoxDecoration(
-                  color: kAccent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ],
-          ),
+                  fontSize: 14.5,
+                  fontWeight: a ? FontWeight.w800 : FontWeight.w600,
+                  color: a ? kOnAccent : (_hover ? Colors.white : const Color(0xCCFFFFFF)),
+                )),
+          ]),
         ),
       ),
     );

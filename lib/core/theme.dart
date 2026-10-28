@@ -46,19 +46,31 @@ class Palette {
     glow: Color(0xFF3A0F16),
   );
 
-  /// Deep navy + white/gold (Real Madrid inspired colours, no club marks).
+  /// Royal white & purple (Real Madrid inspired colours, no club marks).
   static const royal = Palette(
     id: 'royal',
-    bg: Color(0xFF060A15),
-    surface: Color(0xFF0E1525),
-    surface2: Color(0xFF161F35),
-    stroke: Color(0xFF24304B),
-    accent: Color(0xFFFEBE10),
-    onAccent: Color(0xFF0B1630),
-    glow: Color(0xFF1B2C5A),
+    bg: Color(0xFF0B0A14),
+    surface: Color(0xFF15132A),
+    surface2: Color(0xFF1F1B3A),
+    stroke: Color(0xFF302A55),
+    accent: Color(0xFFF4F1FF),
+    onAccent: Color(0xFF241A4F),
+    glow: Color(0xFF4B2E83),
   );
 
-  static const all = [sahra, red, royal];
+  /// Pure black for OLED screens, amber accent.
+  static const oled = Palette(
+    id: 'oled',
+    bg: Color(0xFF000000),
+    surface: Color(0xFF0D0D0F),
+    surface2: Color(0xFF17171A),
+    stroke: Color(0xFF26262B),
+    accent: Color(0xFFF5B942),
+    onAccent: Colors.black,
+    glow: Color(0xFF16120A),
+  );
+
+  static const all = [sahra, red, royal, oled];
 
   static Palette byId(String? id) => all.firstWhere((p) => p.id == id, orElse: () => sahra);
 

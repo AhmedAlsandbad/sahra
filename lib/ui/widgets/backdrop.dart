@@ -1,15 +1,14 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
 import 'cached_image.dart';
+import 'dominant_color.dart';
 
 /// Billboard background.
 /// - With an HD backdrop (TMDB): full-bleed image, Netflix style.
 /// - Without one: provider art is usually low-res, so we blur it into an
 ///   ambient background and show the crisp poster as a card (Chillio style).
-class ArtBackdrop extends StatelessWidget {
+class ArtBackdrop extends StatefulWidget {
   final String? hd;
   final String? fallback;
   final String? poster;
@@ -17,7 +16,35 @@ class ArtBackdrop extends StatelessWidget {
   const ArtBackdrop({super.key, this.hd, this.fallback, this.poster});
 
   @override
+  State<ArtBackdrop> createState() => _ArtBackdropState();
+}
+
+class _ArtBackdropState extends State<ArtBackdrop> {
+  Color? _tint;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTint();
+  }
+
+  @override
+  void didUpdateWidget(ArtBackdrop old) {
+    super.didUpdateWidget(old);
+    if (old.poster != widget.poster || old.fallback != widget.fallback) _loadTint();
+  }
+
+  Future<void> _loadTint() async {
+    if (widget.hd != null) return;
+    final c = await DominantColor.of(widget.poster ?? widget.fallback);
+    if (mounted && c != null) setState(() => _tint = c);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final hd = widget.hd;
+    final fallback = widget.fallback;
+    final poster = widget.poster;
     final dir = Directionality.of(context);
     final bg = kBg;
     final useHd = hd != null;
@@ -29,13 +56,24 @@ class ArtBackdrop extends StatelessWidget {
         children: [
           if (useHd)
             NetImage(hd, alignment: Alignment.topCenter)
-          else if (ambient != null) ...[
-            ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 38, sigmaY: 38, tileMode: TileMode.clamp),
-              child: NetImage(ambient, decodeWidth: 240),
-            ),
-            ColoredBox(color: bg.withValues(alpha: 0.45)),
-          ] else
+          else if (ambient != null)
+            // Apple TV style: wash the background in the poster's own colour.
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 500),
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: AlignmentDirectional.centerEnd.resolve(dir).add(const Alignment(-0.25, -0.2)),
+                  radius: 1.3,
+                  colors: [
+                    (_tint ?? Palette.current.glow).withValues(alpha: 0.95),
+                    Color.lerp(_tint ?? Palette.current.glow, bg, 0.6)!,
+                    bg,
+                  ],
+                  stops: const [0, 0.55, 1],
+                ),
+              ),
+            )
+          else
             ColoredBox(color: kSurface),
 
           // bottom fade

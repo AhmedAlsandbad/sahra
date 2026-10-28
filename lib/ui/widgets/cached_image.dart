@@ -42,6 +42,9 @@ class DiskCachedImage extends ImageProvider<DiskCachedImage> {
     return decode(buffer);
   }
 
+  /// Raw (disk-cached) bytes of an image URL.
+  static Future<Uint8List> bytesOf(String url) => _bytes(url);
+
   static Future<Uint8List> _bytes(String url) {
     final existing = _inflight[url];
     if (existing != null) return existing;

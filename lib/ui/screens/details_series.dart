@@ -10,6 +10,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
+import '../widgets/dominant_color.dart';
 import 'details_common.dart';
 
 class SeriesDetailsScreen extends StatefulWidget {
@@ -28,6 +29,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   List<MediaItem> _related = const [];
   bool _loading = true;
   int? _season;
+  final Map<int, Map<int, ({String? still, String? name, String? overview})>> _stills = {};
+
+  Future<void> _loadStills(int? season) async {
+    final t = _tmdb;
+    if (t == null || season == null || _stills.containsKey(season)) return;
+    _stills[season] = const {};
+    final m = await app.tmdb.season(t.id, season, app.locale.languageCode);
+    if (mounted && m.isNotEmpty) setState(() => _stills[season] = m);
+  }
   late bool _fav = app.catalog.isFavorite(MediaKind.series, widget.item.id);
 
   Map<String, dynamic> get _info =>
@@ -72,6 +82,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     if (!mounted || tmdb == null) return;
     setState(() {
       _tmdb = tmdb;
+      Future.microtask(() => _loadStills(_season));
       _related = app.tmdb.inLibrary(tmdb.related, MediaKind.series)
           .where((m) => m.id != widget.item.id)
           .toList();
@@ -151,6 +162,9 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   ? '${s.resume} ${s.se(next.season, next.number)}'
                   : '${s.play} ${s.se(next.season, next.number)}';
           final eps = _episodes.where((e) => e.season == _season).toList();
+          // Providers often reuse the show poster for every episode: detect it
+          // and show clean numbered tiles instead of the same image 13 times.
+          final repetitive = eps.length > 2 && eps.map((e) => e.image).toSet().length <= 1;
           final watchedCount = _episodes.where((e) => progress[e.id]?.watched ?? false).length;
           String seasonLabel(int n) {
             final inSeason = _episodes.where((e) => e.season == n).toList();
@@ -246,7 +260,10 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                               for (final n in seasons)
                                 DropdownMenuItem(value: n, child: Text(seasonLabel(n))),
                             ],
-                            onChanged: (v) => setState(() => _season = v),
+                            onChanged: (v) {
+                              setState(() => _season = v);
+                              _loadStills(v);
+                            },
                           ),
                         )
                       else if (seasons.length == 1)
@@ -271,19 +288,23 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   padding: EdgeInsets.fromLTRB(40, 8, 40, 10),
                   sliver: SliverGrid.builder(
                     gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 320,
-                      mainAxisSpacing: 18,
-                      crossAxisSpacing: 16,
-                      childAspectRatio: 0.98,
+                      maxCrossAxisExtent: 330,
+                      mainAxisSpacing: 22,
+                      crossAxisSpacing: 18,
+                      childAspectRatio: 1.12,
                     ),
                     itemCount: eps.length,
                     itemBuilder: (context, i) {
                       final e = eps[i];
                       final idx = _episodes.indexOf(e);
+                      final tm = _stills[_season]?[e.number];
                       return RepaintBoundary(
                         child: _EpisodeTile(
                           ep: e,
-                          fallbackImage: backdrop ?? it.image,
+                          still: tm?.still ?? (repetitive ? null : e.image),
+                          tmdbName: tm?.name,
+                          tmdbPlot: tm?.overview,
+                          tint: backdrop ?? it.image,
                           progress: progress[e.id],
                           isNext: idx == nextIdx && started,
                           onTap: () => _play(idx),
@@ -485,11 +506,14 @@ class _SeriesProgressSummary extends StatelessWidget {
 }
 
 
-/// Netflix-style episode tile: thumbnail with progress, number + title,
-/// duration and a short synopsis.
+/// Episode tile: TMDB still when available, otherwise a clean numbered card
+/// tinted with the show's artwork; progress, duration and synopsis.
 class _EpisodeTile extends StatefulWidget {
   final EpisodeInfo ep;
-  final String? fallbackImage;
+  final String? still;
+  final String? tmdbName;
+  final String? tmdbPlot;
+  final String? tint;
   final ProgressEntry? progress;
   final bool isNext;
   final VoidCallback onTap;
@@ -497,7 +521,10 @@ class _EpisodeTile extends StatefulWidget {
 
   const _EpisodeTile({
     required this.ep,
-    required this.fallbackImage,
+    required this.still,
+    required this.tmdbName,
+    required this.tmdbPlot,
+    required this.tint,
     required this.progress,
     required this.isNext,
     required this.onTap,
@@ -510,6 +537,17 @@ class _EpisodeTile extends StatefulWidget {
 
 class _EpisodeTileState extends State<_EpisodeTile> {
   bool _hover = false;
+  Color? _tint;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.still == null) {
+      DominantColor.of(widget.tint).then((c) {
+        if (mounted && c != null) setState(() => _tint = c);
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -519,7 +557,10 @@ class _EpisodeTileState extends State<_EpisodeTile> {
     final watched = p?.watched ?? false;
     final frac = watched ? 1.0 : (p == null || p.queued ? 0.0 : p.fraction);
     final mins = e.durationSecs != null ? (e.durationSecs! / 60).round() : null;
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(14);
+    final title = widget.tmdbName ?? episodeTitle(e.title, e.number, s.ar);
+    final plot = widget.tmdbPlot ?? e.plot;
+    final tint = _tint ?? Palette.current.glow;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -527,79 +568,104 @@ class _EpisodeTileState extends State<_EpisodeTile> {
       onExit: (_) => setState(() => _hover = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                border: Border.all(
-                  color: widget.isNext ? kAccent : (_hover ? Colors.white54 : Colors.transparent),
-                  width: widget.isNext ? 2 : 1.2,
+        child: AnimatedScale(
+          scale: _hover ? 1.03 : 1,
+          duration: const Duration(milliseconds: 150),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: widget.isNext ? kAccent : (_hover ? Colors.white38 : kStroke),
+                    width: widget.isNext ? 2 : 1,
+                  ),
                 ),
-              ),
-              child: ClipRRect(
-                borderRadius: radius,
-                child: Stack(fit: StackFit.expand, children: [
-                  NetImage(e.image ?? widget.fallbackImage, decodeWidth: 320),
-                  AnimatedOpacity(
-                    opacity: _hover ? 1 : 0,
-                    duration: const Duration(milliseconds: 150),
-                    child: const ColoredBox(
-                      color: Color(0x66000000),
-                      child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 52, color: Colors.white)),
-                    ),
-                  ),
-                  PositionedDirectional(
-                    top: 8,
-                    start: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
-                      child: Text('${e.number}',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
-                    ),
-                  ),
-                  PositionedDirectional(
-                    top: 2,
-                    end: 2,
-                    child: IconButton(
-                      tooltip: watched ? (s.ar ? 'مش متشافة' : 'Unwatched') : (s.ar ? 'متشافة' : 'Watched'),
-                      onPressed: widget.onToggleWatched,
-                      icon: Icon(watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-                          color: watched ? kAccent : Colors.white70, size: 22),
-                    ),
-                  ),
-                  if (mins != null && mins > 0)
-                    PositionedDirectional(
-                      bottom: 8,
-                      end: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
-                        child: Text(s.minutes(mins), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (widget.still != null)
+                      NetImage(widget.still, decodeWidth: 330)
+                    else
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [tint, Color.lerp(tint, kBg, 0.7)!],
+                          ),
+                        ),
+                        child: Center(
+                          child: Text('${e.number}',
+                              style: TextStyle(
+                                fontSize: 64,
+                                fontWeight: FontWeight.w900,
+                                height: 1,
+                                color: Colors.white.withValues(alpha: 0.9),
+                              )),
+                        ),
+                      ),
+                    AnimatedOpacity(
+                      opacity: _hover ? 1 : 0,
+                      duration: const Duration(milliseconds: 150),
+                      child: const ColoredBox(
+                        color: Color(0x55000000),
+                        child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 54, color: Colors.white)),
                       ),
                     ),
-                  if (frac > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
-                ]),
+                    if (widget.still != null)
+                      PositionedDirectional(
+                        top: 8,
+                        start: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
+                          child: Text('${e.number}',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+                        ),
+                      ),
+                    PositionedDirectional(
+                      top: 2,
+                      end: 2,
+                      child: IconButton(
+                        tooltip: watched ? (s.ar ? 'مش متشافة' : 'Unwatched') : (s.ar ? 'متشافة' : 'Watched'),
+                        onPressed: widget.onToggleWatched,
+                        icon: Icon(watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
+                            color: watched ? kAccent : Colors.white70, size: 22),
+                      ),
+                    ),
+                    if (mins != null && mins > 0)
+                      PositionedDirectional(
+                        bottom: 8,
+                        end: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
+                          child: Text(s.minutes(mins), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+                        ),
+                      ),
+                    if (frac > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
+                  ]),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(episodeTitle(e.title, e.number, s.ar),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontWeight: FontWeight.w800, fontSize: 14.5, color: widget.isNext ? kAccent : Colors.white)),
-          if (e.plot != null) ...[
-            const SizedBox(height: 3),
-            Text(e.plot!,
-                maxLines: 2,
+            const SizedBox(height: 10),
+            Text(widget.still == null ? title : '${e.number}. $title',
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
-          ],
-        ]),
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, fontSize: 14.5, color: widget.isNext ? kAccent : Colors.white)),
+            if (plot != null) ...[
+              const SizedBox(height: 3),
+              Text(plot,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
+            ],
+          ]),
+        ),
       ),
     );
   }

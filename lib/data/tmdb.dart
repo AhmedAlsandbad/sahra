@@ -214,6 +214,33 @@ class TmdbService {
     );
   }
 
+  /// Episode stills, names and synopses for one season (episode number -> data).
+  Future<Map<int, ({String? still, String? name, String? overview})>> season(
+      int tvId, int seasonNumber, String language) async {
+    if (!enabled || tvId <= 0) return const {};
+    try {
+      final j = await catalog.details('tmdb:season:$tvId:$seasonNumber:$language', () async {
+        final r = await _get('/tv/$tvId/season/$seasonNumber', {'language': language == 'ar' ? 'ar' : 'en-US'});
+        return r ?? <String, dynamic>{'_none': true};
+      }, maxAge: const Duration(days: 3));
+      if (j['_none'] == true || j['episodes'] is! List) return const {};
+      final out = <int, ({String? still, String? name, String? overview})>{};
+      for (final e in (j['episodes'] as List).whereType<Map>()) {
+        final n = toInt(e['episode_number']);
+        if (n == null) continue;
+        final still = toStr(e['still_path']);
+        out[n] = (
+          still: still == null ? null : img(still, 'w500'),
+          name: toStr(e['name']),
+          overview: toStr(e['overview']),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// Actor / crew page data (bio + filmography), cached for 30 days.
   Future<PersonInfo?> person(int id, String language) async {
     if (!enabled) return null;
