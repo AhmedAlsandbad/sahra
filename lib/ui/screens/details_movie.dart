@@ -7,6 +7,7 @@ import '../../data/tmdb.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import 'details_common.dart';
+import '../widgets/smooth_scroll.dart';
 
 class MovieDetailsScreen extends StatefulWidget {
   final MediaItem item;
@@ -17,6 +18,13 @@ class MovieDetailsScreen extends StatefulWidget {
 }
 
 class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
+  final _sc = SmoothScrollController();
+  @override
+  void dispose() {
+    _sc.dispose();
+    super.dispose();
+  }
+
   final app = AppState.instance;
   Map<String, dynamic>? _details;
   TmdbInfo? _tmdb;
@@ -102,6 +110,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
           final saved = app.progress.get(movieKey(it.id));
           final canResume = saved != null && !saved.watched && saved.positionMs > 30000;
           return CustomScrollView(
+      controller: _sc,
             slivers: [
               SliverToBoxAdapter(
                 child: DetailHeader(

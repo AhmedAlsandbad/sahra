@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
+import '../widgets/smooth_scroll.dart';
 
 /// Global instant search across movies, series and live channels.
 class SearchScreen extends StatefulWidget {
@@ -19,6 +20,7 @@ class SearchScreen extends StatefulWidget {
 }
 
 class SearchScreenState extends State<SearchScreen> {
+  final _sc = SmoothScrollController();
   final _ctrl = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
@@ -33,11 +35,15 @@ class SearchScreenState extends State<SearchScreen> {
 
   void _onChanged(String q) {
     _debounce?.cancel();
-    setState(() {
-      _searching = q.trim().isNotEmpty;
-      _results = const [];
-    });
-    if (q.trim().isEmpty) return;
+    if (q.trim().isEmpty) {
+      setState(() {
+        _searching = false;
+        _results = const [];
+      });
+      return;
+    }
+    // Keep showing the previous results while typing; spinner only on first query.
+    if (_results.isEmpty && !_searching) setState(() => _searching = true);
     _debounce = Timer(const Duration(milliseconds: 180), () {
       if (!mounted) return;
       final results = AppState.instance.catalog.search(q);
@@ -50,6 +56,7 @@ class SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
+    _sc.dispose();
     _debounce?.cancel();
     _ctrl.dispose();
     _focus.dispose();
@@ -98,6 +105,7 @@ class SearchScreenState extends State<SearchScreen> {
     }
 
     return CustomScrollView(
+      controller: _sc,
       slivers: [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 0),

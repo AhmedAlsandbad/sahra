@@ -14,6 +14,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
 import '../widgets/cached_image.dart';
+import '../widgets/smooth_scroll.dart';
 
 /// Sports hub: live match on top, upcoming fixtures from your channels' guide,
 /// your teams' highlights, then every sports channel.
@@ -32,6 +33,7 @@ Color teamColor(String id) => switch (id) {
 };
 
 class _MatchesScreenState extends State<MatchesScreen> {
+  final _sc = SmoothScrollController();
   final app = AppState.instance;
   int _version = -1;
   String? _team; // null = all teams
@@ -67,6 +69,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   @override
   void dispose() {
+    _sc.dispose();
     app.catalogTick.removeListener(_onCatalogChange);
     super.dispose();
   }
@@ -224,6 +227,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
         final fixtures = _fixtures.where((f) => _forTeam(f, _team) && _forLeague(f)).toList();
 
         return CustomScrollView(
+      controller: _sc,
           slivers: [
             SliverToBoxAdapter(child: SizedBox(height: TopInset.of(context))),
 
