@@ -125,6 +125,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
 
+              // ---------------- app updates
+              _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
+                Text(s.ar ? 'افتح صفحة الإصدارات لتنزيل أحدث نسخة وتثبيتها.' : 'Open the releases page to download and install the latest version.',
+                    style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await launchUrl(Uri.parse('https://github.com/AhmedAlsandbad/sahra/releases/latest'), mode: LaunchMode.externalApplication);
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تعذّر فتح صفحة الإصدارات' : 'Could not open the releases page')));
+                    }
+                  },
+                  icon: const Icon(Icons.system_update_alt_rounded),
+                  label: Text(s.ar ? 'فتح صفحة الإصدارات' : 'Open releases'),
+                ),
+              ]),
+
               // ---------------- language
               _card(s.language, [
                 SegmentedButton<String>(
@@ -207,6 +224,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',
                         'midnight' => s.ar ? 'ليل سينمائي' : 'Midnight',
+                        'streaming' => s.ar ? 'سينما حمراء' : 'Red Cinema',
+                        'studio' => s.ar ? 'استوديو' : 'Studio',
                         _ => s.ar ? 'سهرة' : 'Sahra',
                       },
                       selected: Palette.current.id == pal.id,
@@ -482,7 +501,7 @@ class _ThemeSwatch extends StatelessWidget {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
                 image: DecorationImage(
-                  image: AssetImage(palette.id == 'red' ? 'assets/theme_stadium.png' : 'assets/theme_cinema.png'),
+                  image: AssetImage(palette.id == 'red' ? 'assets/theme_stadium.png' : palette.id == 'studio' ? 'assets/theme_studio.png' : 'assets/theme_cinema.png'),
                   fit: BoxFit.cover,
                   colorFilter: ColorFilter.mode(palette.bg.withValues(alpha: 0.35), BlendMode.darken),
                 ),

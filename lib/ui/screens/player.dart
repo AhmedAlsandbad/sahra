@@ -1033,13 +1033,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
       return;
     }
-    if (_desktop) {
-      player.playOrPause();
-      _poke();
-    } else {
-      setState(() => _chrome = !_chrome);
-      if (_chrome) _poke();
-    }
+    _hideTimer?.cancel();
+    setState(() => _chrome = !_chrome);
+    if (_chrome) _poke();
   }
 
   Future<void> _setSpeed(double v) async {
@@ -1116,7 +1112,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 if (_pip)
                   _pipOverlay()
                 else ...[
-                  // Click = play/pause, double click = fullscreen.
+                  // One click toggles controls; double click toggles fullscreen.
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _onSurfaceTap,

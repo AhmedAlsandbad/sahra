@@ -16,7 +16,7 @@ class AppBackground extends StatelessWidget {
         child: RepaintBoundary(
           child: Stack(fit: StackFit.expand, children: [
             Image.asset(
-              p.id == 'red' ? 'assets/theme_stadium.png' : 'assets/theme_cinema.png',
+              p.id == 'red' ? 'assets/theme_stadium.png' : p.id == 'studio' ? 'assets/theme_studio.png' : 'assets/theme_cinema.png',
               fit: BoxFit.cover,
               cacheWidth: 1280,
               filterQuality: FilterQuality.low,
