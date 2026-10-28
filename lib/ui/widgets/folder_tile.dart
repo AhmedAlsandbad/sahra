@@ -36,7 +36,9 @@ class _FolderTileState extends State<FolderTile> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onFocusChange: (focused) => setState(() => _hover = focused),
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
@@ -107,7 +109,11 @@ class SidePanel extends StatelessWidget {
     return Container(
       margin: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 16),
       decoration: BoxDecoration(
-        color: kSurface.withValues(alpha: 0.78),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [kSurface2.withValues(alpha: 0.96), kSurface.withValues(alpha: 0.88)],
+        ),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: kStroke.withValues(alpha: 0.8)),
       ),

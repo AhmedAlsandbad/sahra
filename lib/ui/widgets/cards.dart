@@ -25,7 +25,9 @@ class _HoverableState extends State<Hoverable> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
+      child: InkWell(
+        borderRadius: widget.radius,
+        onFocusChange: (focused) => setState(() => _hover = focused),
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: _hover ? 1.04 : 1,

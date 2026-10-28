@@ -162,6 +162,7 @@ class _HomeBodyState extends State<_HomeBody> {
     }
 
     return CustomScrollView(
+      key: const PageStorageKey<String>('home-scroll'),
       cacheExtent: 600,
       slivers: [
         if (_featured.isNotEmpty)

@@ -555,6 +555,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ------------------------------------------------------------ fullscreen
 
   bool _fullscreen = false;
+  bool _fullscreenChanging = false;
   static bool get _desktop => Platform.isWindows || Platform.isMacOS;
 
   /// Real window fullscreen (the player stays on the same screen, so overlays
@@ -710,13 +711,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _toggleFullscreen([bool? value]) async {
-    if (!_desktop) return;
-    final next = value ?? !_fullscreen;
-    _fullscreen = next;
+    if (!_desktop || _fullscreenChanging) return;
+    _fullscreenChanging = true;
     try {
+      final currentState = await windowManager.isFullScreen();
+      final next = value ?? !currentState;
       await windowManager.setFullScreen(next);
-    } catch (_) {}
-    if (mounted) setState(() {});
+      final actual = await windowManager.isFullScreen();
+      if (!mounted) {
+        if (actual) await windowManager.setFullScreen(false);
+        return;
+      }
+      setState(() => _fullscreen = actual);
+    } catch (_) {
+      if (mounted) {
+        final s = S.of(context);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(s.ar ? 'تعذّر تغيير وضع ملء الشاشة' : 'Could not change fullscreen mode'),
+        ));
+      }
+    } finally {
+      _fullscreenChanging = false;
+    }
   }
 
   void _seekBy(int seconds) {

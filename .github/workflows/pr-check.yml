@@ -1,0 +1,22 @@
+name: Verify changes
+
+on:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform files
+        shell: bash
+        run: |
+          flutter create --platforms=windows --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - run: flutter build windows --release

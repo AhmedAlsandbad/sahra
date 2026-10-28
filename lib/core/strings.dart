@@ -104,8 +104,8 @@ class S {
   String get language => _t('اللغة', 'Language');
   String get logout => _t('تسجيل خروج', 'Log out');
   String get traktHelp => _t(
-      'اعمل تطبيق على trakt.tv/oauth/applications/new وحط Redirect URI: urn:ietf:wg:oauth:2.0:oob ، وبعدين الصق البيانات هنا.',
-      'Create an app at trakt.tv/oauth/applications/new with Redirect URI urn:ietf:wg:oauth:2.0:oob, then paste its keys here.');
+      'في إعدادات تطبيق Trakt للتطوير، استخدم http://localhost كـ Redirect URI. سهرة بيربط الحساب بكود الجهاز؛ الصق بيانات التطبيق هنا.',
+      'For a Trakt development app, use http://localhost as the Redirect URI. Sahra connects using a device code; paste your app credentials here.');
   String get save => _t('حفظ', 'Save');
   String get traktConnect => _t('ربط حساب Trakt', 'Connect Trakt');
   String get traktConnected => _t('متصل بـ Trakt', 'Connected to Trakt');

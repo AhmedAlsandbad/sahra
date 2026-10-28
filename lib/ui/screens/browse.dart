@@ -34,7 +34,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   String _folderFilter = '';
   String _itemFilter = '';
   int _version = -1;
+  bool _sidebarOpen = true;
   final _scroll = ScrollController();
+  final _itemFilterController = TextEditingController();
 
   void _reload() {
     final v = app.catalogTick.value * 1000 + app.layoutTick.value;
@@ -68,6 +70,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     setState(() {
       _sel = id;
       _itemFilter = '';
+      _itemFilterController.clear();
       _load();
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -76,6 +79,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _itemFilterController.dispose();
     super.dispose();
   }
 
@@ -101,8 +105,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
               padding: EdgeInsets.only(top: TopInset.of(context)),
               child: wide
                   ? Row(children: [
-                      SizedBox(width: 300, child: SidePanel(child: _folders(context))),
-                      Expanded(child: _grid(context, compact: false)),
+                      if (_sidebarOpen)
+                        SizedBox(width: 300, child: SidePanel(child: _folders(context))),
+                      Expanded(child: _grid(context, compact: !_sidebarOpen, wide: true)),
                     ])
                   : _grid(context, compact: true),
             );
@@ -145,23 +150,29 @@ class _BrowseScreenState extends State<BrowseScreen> {
         ),
       ),
       Expanded(
-        child: ListView(
+        child: ListView.builder(
           padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            tile(_recentId, s.ar ? 'أضيف حديثاً' : 'Recently added', icon: Icons.new_releases_rounded),
-            tile(_allId, s.all, icon: Icons.apps_rounded, count: total),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Divider(height: 1, color: kStroke),
-            ),
-            for (final c in cats) tile(c.id, c.title, count: _counts[c.id]),
-          ],
+          itemCount: cats.length + 3,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return tile(_recentId, s.ar ? 'أضيف حديثاً' : 'Recently added', icon: Icons.new_releases_rounded);
+            }
+            if (index == 1) return tile(_allId, s.all, icon: Icons.apps_rounded, count: total);
+            if (index == 2) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Divider(height: 1, color: kStroke),
+              );
+            }
+            final c = cats[index - 3];
+            return tile(c.id, c.title, count: _counts[c.id]);
+          },
         ),
       ),
     ]);
   }
 
-  Widget _grid(BuildContext context, {required bool compact}) {
+  Widget _grid(BuildContext context, {required bool compact, bool wide = false}) {
     final s = S.of(context);
     final f = normalizeForSearch(_itemFilter);
     final list = f.isEmpty ? _items : _items.where((m) => normalizeForSearch(m.name).contains(f)).toList();
@@ -177,6 +188,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (wide)
+                  IconButton(
+                    tooltip: _sidebarOpen
+                        ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
+                        : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
+                    onPressed: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                    icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
+                  ),
                 if (compact)
                   DropdownButton<String>(
                     value: _sel,
@@ -197,6 +216,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 SizedBox(
                   width: 260,
                   child: TextField(
+                    controller: _itemFilterController,
                     onChanged: (v) => setState(() => _itemFilter = v),
                     decoration: InputDecoration(
                       isDense: true,

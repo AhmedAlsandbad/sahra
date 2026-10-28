@@ -342,7 +342,7 @@ class _TopNav extends StatelessWidget {
                 gradient: LinearGradient(colors: [Palette.current.glow, kSurface2]),
                 border: Border.all(color: selected == _Tab.settings ? kAccent : kStroke, width: 1.5),
               ),
-              child: const Icon(Icons.person_rounded, size: 21, color: Colors.white),
+              child: const Icon(Icons.tune_rounded, size: 21, color: Colors.white),
             ),
           ),
         ],
@@ -372,7 +372,9 @@ class _NavLinkState extends State<_NavLink> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onFocusChange: (focused) => setState(() => _hover = focused),
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),

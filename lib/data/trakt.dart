@@ -48,7 +48,8 @@ class TraktService {
   TraktService(this.db);
 
   static const _base = 'https://api.trakt.tv';
-  static const _redirect = 'urn:ietf:wg:oauth:2.0:oob';
+  static const _redirect = 'http://localhost';
+  Future<bool>? _refreshInFlight;
 
   String? get clientId => db.getKv('trakt_client_id');
   String? get clientSecret => db.getKv('trakt_client_secret');
@@ -159,7 +160,18 @@ class TraktService {
     } catch (_) {}
   }
 
-  Future<bool> _refresh() async {
+  Future<bool> _refresh() {
+    final pending = _refreshInFlight;
+    if (pending != null) return pending;
+    final next = _refreshOnce();
+    _refreshInFlight = next;
+    next.whenComplete(() {
+      if (identical(_refreshInFlight, next)) _refreshInFlight = null;
+    }).ignore();
+    return next;
+  }
+
+  Future<bool> _refreshOnce() async {
     final refresh = db.getKv('trakt_refresh');
     if (refresh == null) return false;
     try {
@@ -174,7 +186,12 @@ class TraktService {
         _saveTokens(jsonDecode(r.body) as Map<String, dynamic>);
         return true;
       }
-      if (r.statusCode == 400 || r.statusCode == 401) disconnect();
+      if (r.statusCode == 400) {
+        try {
+          final error = jsonDecode(r.body) as Map<String, dynamic>;
+          if (error['error'] == 'invalid_grant') disconnect();
+        } catch (_) {}
+      }
     } catch (_) {}
     return false;
   }
