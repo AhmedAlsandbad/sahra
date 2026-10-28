@@ -35,7 +35,7 @@ class SearchScreenState extends State<SearchScreen> {
     _debounce?.cancel();
     setState(() {
       _searching = q.trim().isNotEmpty;
-      if (!_searching) _results = const [];
+      _results = const [];
     });
     if (q.trim().isEmpty) return;
     _debounce = Timer(const Duration(milliseconds: 180), () {

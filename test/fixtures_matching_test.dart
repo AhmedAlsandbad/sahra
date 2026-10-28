@@ -7,8 +7,8 @@ void main() {
   ExternalFixture fixture({String status = 'NS'}) => ExternalFixture(
     id: 1, home: 'Real Madrid', away: 'Barcelona', league: 'La Liga', start: time, status: status);
   MatchSlot slot(String title, DateTime start) => MatchSlot(
-    team: kTeams.firstWhere((team) => team.id == 'madrid'), title: title,
-    start: start, end: start.add(const Duration(hours: 2)), channels: const []);
+    kTeams.firstWhere((team) => team.id == 'madrid'), title,
+    start, start.add(const Duration(hours: 2)), const []);
   test('links a guide entry only for both teams near kickoff', () {
     expect(matchingGuide(fixture(), [slot('ريال مدريد ضد برشلونة', time)]), hasLength(1));
     expect(matchingGuide(fixture(), [slot('ريال مدريد ضد أرسنال', time)]), isEmpty);
