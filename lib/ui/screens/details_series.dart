@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
@@ -77,14 +78,41 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     });
   }
 
-  void _play(int index, {bool fromStart = false}) => playEpisode(
+  void _play(int index, {bool fromStart = false, bool ask = true}) => playEpisode(
         context,
         show: widget.item,
         details: _details,
         episodes: _episodes,
         index: index,
         fromStart: fromStart,
+        ask: ask,
       );
+
+  void _setWatched(EpisodeInfo e, bool watched) {
+    final it = widget.item;
+    final p = app.progress.get(episodeKey(e.id));
+    if (p == null) {
+      if (!watched) return;
+      app.progress.save(ProgressEntry(
+        key: episodeKey(e.id),
+        kind: 'episode',
+        itemId: e.id,
+        seriesId: it.id,
+        season: e.season,
+        episode: e.number,
+        title: it.title,
+        subtitle: 'S${e.season}:E${e.number}',
+        image: e.image ?? it.image,
+        ext: e.ext,
+        positionMs: 1,
+        durationMs: 1,
+        watched: true,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ));
+    } else {
+      app.progress.setWatched(p.key, watched);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -147,8 +175,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                     PlayButton(
                       label: label,
                       progress: resumable ? nextProg!.fraction : null,
-                      onPressed: next == null ? null : () => _play(nextIdx),
+                      onPressed: next == null ? null : () => _play(nextIdx, ask: false),
                     ),
+                    if (toStr(info['youtube_trailer']) case final yt?)
+                      SecondaryButton(
+                        icon: Icons.smart_display_rounded,
+                        label: s.ar ? 'الإعلان' : 'Trailer',
+                        onPressed: () => launchUrl(Uri.parse(yt.startsWith('http') ? yt : 'https://www.youtube.com/watch?v=$yt'),
+                            mode: LaunchMode.externalApplication),
+                      ),
                     SecondaryButton(
                       icon: _fav ? Icons.check_rounded : Icons.add_rounded,
                       label: _fav ? s.removeFav : s.addFav,
@@ -177,6 +212,24 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                       Text(s.ar ? 'الحلقات' : 'Episodes',
                           style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                       Spacer(),
+                      if (_season != null && _episodes.isNotEmpty)
+                        Builder(builder: (context) {
+                          final inSeason = _episodes.where((e) => e.season == _season).toList();
+                          final allDone = inSeason.every((e) => progress[e.id]?.watched ?? false);
+                          return TextButton.icon(
+                            onPressed: () {
+                              for (final e in inSeason) {
+                                _setWatched(e, !allDone);
+                              }
+                              app.bumpProgress();
+                            },
+                            icon: Icon(allDone ? Icons.remove_done_rounded : Icons.done_all_rounded, size: 18),
+                            label: Text(allDone
+                                ? (s.ar ? 'إلغاء تعليم الموسم' : 'Unmark season')
+                                : (s.ar ? 'علّم الموسم كمتشاف' : 'Mark season watched')),
+                          );
+                        }),
+                      SizedBox(width: 8),
                       if (seasons.length > 1)
                         Container(
                           padding: EdgeInsets.symmetric(horizontal: 14),
@@ -214,43 +267,34 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                               child: Text(s.noEpisodes, style: TextStyle(color: kMuted)))),
                 )
               else
-                SliverList.builder(
-                  itemCount: eps.length,
-                  itemBuilder: (context, i) {
-                    final e = eps[i];
-                    final idx = _episodes.indexOf(e);
-                    return _EpisodeRow(
-                      ep: e,
-                      fallbackImage: backdrop ?? it.image,
-                      progress: progress[e.id],
-                      isNext: idx == nextIdx && started,
-                      onTap: () => _play(idx),
-                      onToggleWatched: () {
-                        final p = progress[e.id];
-                        if (p == null) {
-                          app.progress.save(ProgressEntry(
-                            key: episodeKey(e.id),
-                            kind: 'episode',
-                            itemId: e.id,
-                            seriesId: it.id,
-                            season: e.season,
-                            episode: e.number,
-                            title: it.title,
-                            subtitle: 'S${e.season}:E${e.number} · ${episodeTitle(e.title, e.number, s.ar)}',
-                            image: e.image ?? it.image,
-                            ext: e.ext,
-                            positionMs: 1,
-                            durationMs: 1,
-                            watched: true,
-                            updatedAt: DateTime.now().millisecondsSinceEpoch,
-                          ));
-                        } else {
-                          app.progress.setWatched(p.key, !p.watched);
-                        }
-                        app.bumpProgress();
-                      },
-                    );
-                  },
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(40, 8, 40, 10),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 320,
+                      mainAxisSpacing: 18,
+                      crossAxisSpacing: 16,
+                      childAspectRatio: 0.98,
+                    ),
+                    itemCount: eps.length,
+                    itemBuilder: (context, i) {
+                      final e = eps[i];
+                      final idx = _episodes.indexOf(e);
+                      return RepaintBoundary(
+                        child: _EpisodeTile(
+                          ep: e,
+                          fallbackImage: backdrop ?? it.image,
+                          progress: progress[e.id],
+                          isNext: idx == nextIdx && started,
+                          onTap: () => _play(idx),
+                          onToggleWatched: () {
+                            _setWatched(e, !(progress[e.id]?.watched ?? false));
+                            app.bumpProgress();
+                          },
+                        ),
+                      );
+                    },
+                  ),
                 ),
 
               SliverToBoxAdapter(
@@ -435,6 +479,127 @@ class _SeriesProgressSummary extends StatelessWidget {
                 style: TextStyle(color: Colors.white70, fontSize: 13.5)),
           ],
         ],
+      ),
+    );
+  }
+}
+
+
+/// Netflix-style episode tile: thumbnail with progress, number + title,
+/// duration and a short synopsis.
+class _EpisodeTile extends StatefulWidget {
+  final EpisodeInfo ep;
+  final String? fallbackImage;
+  final ProgressEntry? progress;
+  final bool isNext;
+  final VoidCallback onTap;
+  final VoidCallback onToggleWatched;
+
+  const _EpisodeTile({
+    required this.ep,
+    required this.fallbackImage,
+    required this.progress,
+    required this.isNext,
+    required this.onTap,
+    required this.onToggleWatched,
+  });
+
+  @override
+  State<_EpisodeTile> createState() => _EpisodeTileState();
+}
+
+class _EpisodeTileState extends State<_EpisodeTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final e = widget.ep;
+    final p = widget.progress;
+    final watched = p?.watched ?? false;
+    final frac = watched ? 1.0 : (p == null || p.queued ? 0.0 : p.fraction);
+    final mins = e.durationSecs != null ? (e.durationSecs! / 60).round() : null;
+    final radius = BorderRadius.circular(12);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: widget.isNext ? kAccent : (_hover ? Colors.white54 : Colors.transparent),
+                  width: widget.isNext ? 2 : 1.2,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: radius,
+                child: Stack(fit: StackFit.expand, children: [
+                  NetImage(e.image ?? widget.fallbackImage, decodeWidth: 320),
+                  AnimatedOpacity(
+                    opacity: _hover ? 1 : 0,
+                    duration: const Duration(milliseconds: 150),
+                    child: const ColoredBox(
+                      color: Color(0x66000000),
+                      child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 52, color: Colors.white)),
+                    ),
+                  ),
+                  PositionedDirectional(
+                    top: 8,
+                    start: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
+                      child: Text('${e.number}',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+                    ),
+                  ),
+                  PositionedDirectional(
+                    top: 2,
+                    end: 2,
+                    child: IconButton(
+                      tooltip: watched ? (s.ar ? 'مش متشافة' : 'Unwatched') : (s.ar ? 'متشافة' : 'Watched'),
+                      onPressed: widget.onToggleWatched,
+                      icon: Icon(watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
+                          color: watched ? kAccent : Colors.white70, size: 22),
+                    ),
+                  ),
+                  if (mins != null && mins > 0)
+                    PositionedDirectional(
+                      bottom: 8,
+                      end: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
+                        child: Text(s.minutes(mins), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+                      ),
+                    ),
+                  if (frac > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
+                ]),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(episodeTitle(e.title, e.number, s.ar),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontWeight: FontWeight.w800, fontSize: 14.5, color: widget.isNext ? kAccent : Colors.white)),
+          if (e.plot != null) ...[
+            const SizedBox(height: 3),
+            Text(e.plot!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
+          ],
+        ]),
       ),
     );
   }

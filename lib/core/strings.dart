@@ -51,6 +51,7 @@ class S {
 
   // Home
   String get continueWatching => _t('كمّل المشاهدة', 'Continue watching');
+  String get continueMovies => _t('كمّل الأفلام', 'Continue movies');
   String get recentMovies => _t('أفلام مضافة حديثاً', 'Recently added movies');
   String get recentSeries => _t('مسلسلات مضافة حديثاً', 'Recently added series');
   String get favorites => _t('قائمتي', 'My List');

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/strings.dart';
 import '../../data/models.dart';
@@ -116,7 +117,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                       label: canResume ? s.resume : s.play,
                       progress: canResume ? saved!.fraction : null,
                       onPressed: () => _selected.id == it.id
-                          ? playMovie(context, it, _details)
+                          ? playMovie(context, it, _details, ask: false)
                           : playMovie(context, _selected, null),
                     ),
                     if (canResume)
@@ -124,6 +125,13 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                         icon: Icons.replay_rounded,
                         label: s.startOver,
                         onPressed: () => playMovie(context, it, _details, fromStart: true),
+                      ),
+                    if (toStr(info['youtube_trailer']) case final yt?)
+                      SecondaryButton(
+                        icon: Icons.smart_display_rounded,
+                        label: s.ar ? 'الإعلان' : 'Trailer',
+                        onPressed: () => launchUrl(Uri.parse(yt.startsWith('http') ? yt : 'https://www.youtube.com/watch?v=$yt'),
+                            mode: LaunchMode.externalApplication),
                       ),
                     SecondaryButton(
                       icon: _fav ? Icons.check_rounded : Icons.add_rounded,

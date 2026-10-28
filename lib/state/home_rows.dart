@@ -8,7 +8,7 @@ class HomeRows {
 
   static List<String> defaults(AppState app) {
     final hidden = app.prefs.hiddenSections;
-    final out = ['continue', 'watching', 'mylist', 'top10', 'new_series', 'new_movies'];
+    final out = ['watching', 'continue', 'mylist', 'top10', 'new_series', 'new_movies'];
     for (final kind in [MediaKind.series, MediaKind.movie]) {
       var n = 0;
       for (final c in app.catalog.categories(kind)) {
@@ -31,7 +31,7 @@ class HomeRows {
   static String label(AppState app, S s, String id) {
     switch (id) {
       case 'continue':
-        return s.continueWatching;
+        return s.continueMovies;
       case 'watching':
         return s.watchingNow;
       case 'mylist':

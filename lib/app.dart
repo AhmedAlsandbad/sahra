@@ -177,7 +177,7 @@ class _ShellState extends State<Shell> {
         autofocus: true,
         child: LayoutBuilder(builder: (context, c) {
           if (c.maxWidth < 760) {
-            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.myList];
+            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.search];
             return Scaffold(
               body: SafeArea(
                 bottom: false,
@@ -276,7 +276,7 @@ class _TopNav extends StatelessWidget {
             ),
           ),
           SizedBox(width: 28),
-          for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.myList])
+          for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
             _NavLink(text: label(t), active: t == selected, onTap: () => onSelect(t)),
           Spacer(),
           const _SyncDot(),

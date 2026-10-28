@@ -101,9 +101,10 @@ class _HomeBodyState extends State<_HomeBody> {
     Widget rowFor(String id) {
       switch (id) {
         case 'continue':
-          final cont = app.progress.continueWatching();
+          // Series live in "Watching now"; this row is for movies only (no duplicates).
+          final cont = app.progress.continueWatching(limit: 40).where((e) => e.kind == 'movie').take(20).toList();
           return ShelfRow(
-            title: s.continueWatching,
+            title: s.continueMovies,
             count: cont.length,
             height: 236,
             itemWidth: 290,
@@ -181,16 +182,18 @@ class _HomeBodyState extends State<_HomeBody> {
       );
 }
 
-/// Auto-rotating billboard (pauses while hovered), Shahid / Netflix style.
+/// Shahid / Apple TV style slider: big rounded cards with the neighbours
+/// peeking in from the sides; auto-advances and pauses on hover.
 class HeroCarousel extends StatefulWidget {
   final List<MediaItem> items;
-  HeroCarousel({super.key, required this.items});
+  const HeroCarousel({super.key, required this.items});
 
   @override
   State<HeroCarousel> createState() => _HeroCarouselState();
 }
 
 class _HeroCarouselState extends State<HeroCarousel> {
+  final _ctrl = PageController(viewportFraction: 0.88);
   int _index = 0;
   bool _paused = false;
   Timer? _timer;
@@ -198,66 +201,112 @@ class _HeroCarouselState extends State<HeroCarousel> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(Duration(seconds: 9), (_) {
-      if (!mounted || _paused || widget.items.length < 2) return;
-      // Don't rotate while this tab is hidden.
+    _timer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!mounted || _paused || widget.items.length < 2 || !_ctrl.hasClients) return;
       if (!TickerMode.getNotifier(context).value) return;
-      setState(() => _index = (_index + 1) % widget.items.length);
+      final next = (_index + 1) % widget.items.length;
+      _ctrl.animateToPage(next, duration: const Duration(milliseconds: 650), curve: Curves.easeInOutCubic);
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _ctrl.dispose();
     super.dispose();
   }
+
+  void _go(int i) => _ctrl.animateToPage(i, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
 
   @override
   Widget build(BuildContext context) {
     final items = widget.items;
-    if (_index >= items.length) _index = 0;
+    final size = MediaQuery.sizeOf(context);
+    final h = (size.height * 0.56).clamp(340.0, 600.0);
+    final inset = TopInset.of(context);
     return MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
-      child: Stack(
-        children: [
-          AnimatedSwitcher(
-            duration: Duration(milliseconds: 450),
-            child: HeroBanner(key: ValueKey('${items[_index].kind.key}:${items[_index].id}'), item: items[_index]),
-          ),
-          if (items.length > 1)
-            PositionedDirectional(
-              start: 40,
-              bottom: 14,
-              child: Row(
-                children: [
-                  for (var i = 0; i < items.length; i++)
-                    GestureDetector(
-                      onTap: () => setState(() => _index = i),
-                      child: AnimatedContainer(
-                        duration: Duration(milliseconds: 250),
-                        margin: EdgeInsets.symmetric(horizontal: 3),
-                        width: i == _index ? 22 : 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: i == _index ? kAccent : Color(0x80FFFFFF),
-                          borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: EdgeInsets.only(top: inset + 6),
+        child: Column(children: [
+          SizedBox(
+            height: h,
+            child: Stack(children: [
+              PageView.builder(
+                controller: _ctrl,
+                itemCount: items.length,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (c, i) => AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (c, child) {
+                    var page = _index.toDouble();
+                    if (_ctrl.hasClients && _ctrl.position.haveDimensions) page = _ctrl.page ?? page;
+                    final t = (1 - (page - i).abs() * 0.08).clamp(0.9, 1.0);
+                    return Transform.scale(scale: t, child: child);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: RepaintBoundary(
+                        child: HeroBanner(
+                          key: ValueKey('${items[i].kind.key}:${items[i].id}'),
+                          item: items[i],
+                          height: h,
                         ),
                       ),
                     ),
-                ],
+                  ),
+                ),
               ),
+              if (items.length > 1) ...[
+                Positioned(left: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_left_rounded, () => _go((_index - 1 + items.length) % items.length)))),
+                Positioned(right: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_right_rounded, () => _go((_index + 1) % items.length)))),
+              ],
+            ]),
+          ),
+          if (items.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var i = 0; i < items.length; i++)
+                  GestureDetector(
+                    onTap: () => _go(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: i == _index ? 24 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: i == _index ? kAccent : const Color(0x55FFFFFF),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+              ]),
             ),
-        ],
+        ]),
       ),
     );
   }
+
+  Widget _arrow(IconData icon, VoidCallback onTap) => Material(
+        color: const Color(0x66000000),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(padding: const EdgeInsets.all(6), child: Icon(icon, color: Colors.white, size: 30)),
+        ),
+      );
 }
 
 /// Netflix-style billboard with HD backdrop + title logo (via TMDB if set).
 class HeroBanner extends StatefulWidget {
   final MediaItem item;
-  HeroBanner({super.key, required this.item});
+  final double? height;
+  HeroBanner({super.key, required this.item, this.height});
 
   @override
   State<HeroBanner> createState() => _HeroBannerState();
@@ -300,7 +349,7 @@ class _HeroBannerState extends State<HeroBanner> {
     final s = S.of(context);
     final it = widget.item;
     final size = MediaQuery.sizeOf(context);
-    final h = (size.height * 0.62).clamp(380.0, 640.0);
+    final h = widget.height ?? (size.height * 0.62).clamp(380.0, 640.0);
     final plot = _tmdb?.overview ?? it.plot;
 
     return SizedBox(

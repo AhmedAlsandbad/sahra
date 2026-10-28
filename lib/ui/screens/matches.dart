@@ -4,14 +4,15 @@ import '../../core/layout.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
-import '../../data/models.dart';
-import '../../state/app_state.dart';
 import '../../data/epg_repo.dart';
 import '../../data/matches.dart';
+import '../../data/models.dart';
+import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
 
-/// Sports hub: your teams first, then every sports channel in the package.
+/// Sports hub: live match on top, upcoming fixtures from your channels' guide,
+/// your teams' highlights, then every sports channel.
 class MatchesScreen extends StatefulWidget {
   const MatchesScreen({super.key});
 
@@ -19,41 +20,35 @@ class MatchesScreen extends StatefulWidget {
   State<MatchesScreen> createState() => _MatchesScreenState();
 }
 
-class _Team {
-  final String nameAr;
-  final String nameEn;
-  final List<String> aliases;
-  const _Team(this.nameAr, this.nameEn, this.aliases);
-}
-
-const _teams = [
-  _Team('الأهلي', 'Al Ahly', ['الأهلي', 'Al Ahly', 'Ahly']),
-  _Team('ريال مدريد', 'Real Madrid', ['ريال مدريد', 'Real Madrid']),
-];
-
-final _sportsPattern = sportsCategoryPattern;
+Color teamColor(String id) => id == 'ahly' ? const Color(0xFFE5243B) : const Color(0xFFFEBE10);
 
 class _MatchesScreenState extends State<MatchesScreen> {
   final app = AppState.instance;
   int _version = -1;
+  String? _team; // null = all teams
   List<Category> _cats = const [];
   String? _cat;
   List<MediaItem> _channels = const [];
+  int _channelLimit = 60;
   final Map<String, List<MediaItem>> _teamVod = {};
   final Map<String, List<MediaItem>> _teamLive = {};
 
-  // ---- schedule from the subscription's EPG
   List<MatchSlot> _schedule = const [];
   bool _scanning = false;
   SportsChannels? _sports;
   DateTime? _scannedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+  }
 
   Future<void> _scan({bool force = false}) async {
     if (_scanning) return;
     final acc = app.account;
     if (acc == null) return;
     _sports = SportsChannels.load(app.catalog, app.prefs.hiddenSections);
-    // Show whatever is cached immediately.
     setState(() => _schedule = MatchFinder.find(app.epg, _sports!));
     final last = int.tryParse(app.db.getKv('matches_scan_at') ?? '') ?? 0;
     final stale = DateTime.now().millisecondsSinceEpoch - last > EpgRepo.maxAge.inMilliseconds;
@@ -75,48 +70,55 @@ class _MatchesScreenState extends State<MatchesScreen> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
-  }
-
   void _reload() {
-    if (_version == app.catalogTick.value) return;
-    _version = app.catalogTick.value;
+    final v = app.catalogTick.value * 1000 + app.layoutTick.value;
+    if (_version == v) return;
+    _version = v;
+    final hidden = app.prefs.hiddenSections;
     _cats = app.catalog
         .categories(MediaKind.live)
-        .where((c) => _sportsPattern.hasMatch(normalizeForSearch(c.name)) || _sportsPattern.hasMatch(c.name))
+        .where((c) => !hidden.contains('live:${c.id}') && sportsCategoryPattern.hasMatch(c.name))
         .toList();
     if (_cat != null && !_cats.any((c) => c.id == _cat)) _cat = null;
     _loadChannels();
 
-    for (final t in _teams) {
-      final found = <MediaItem>[];
-      for (final a in t.aliases) {
-        found.addAll(app.catalog.search(a, limit: 80));
+    for (final t in kTeams) {
+      final found = <String, MediaItem>{};
+      for (final a in t.include) {
+        for (final m in app.catalog.search(a, limit: 120)) {
+          if (t.matches(normalizeForSearch(m.name))) found['${m.kind.key}:${m.id}'] = m;
+        }
       }
-      final uniq = <String, MediaItem>{};
-      for (final m in found) {
-        uniq['${m.kind.key}:${m.id}'] = m;
-      }
-      final all = uniq.values.toList()..sort((a, b) => b.added.compareTo(a.added));
-      _teamVod[t.nameEn] = dedupeItems(all.where((m) => m.kind != MediaKind.live), limit: 30);
-      _teamLive[t.nameEn] = all.where((m) => m.kind == MediaKind.live).take(20).toList();
+      final all = found.values.toList()..sort((a, b) => b.added.compareTo(a.added));
+      _teamVod[t.id] = dedupeItems(all.where((m) => m.kind != MediaKind.live), limit: 30);
+      _teamLive[t.id] = all.where((m) => m.kind == MediaKind.live).take(20).toList();
     }
   }
 
   void _loadChannels() {
+    _channelLimit = 60;
     if (_cat != null) {
       _channels = app.catalog.items(MediaKind.live, categoryId: _cat);
     } else {
       final out = <MediaItem>[];
       for (final c in _cats) {
         out.addAll(app.catalog.items(MediaKind.live, categoryId: c.id));
-        if (out.length > 600) break;
+        if (out.length > 800) break;
       }
       _channels = out;
     }
+  }
+
+  String _when(S s, DateTime t) {
+    final now = DateTime.now();
+    final diff = DateTime(t.year, t.month, t.day).difference(DateTime(now.year, now.month, now.day)).inDays;
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final time = '$h:${t.minute.toString().padLeft(2, '0')} ${s.ar ? (t.hour < 12 ? 'ص' : 'م') : (t.hour < 12 ? 'AM' : 'PM')}';
+    if (diff == 0) return '${s.ar ? 'النهارده' : 'Today'} · $time';
+    if (diff == 1) return '${s.ar ? 'بكرة' : 'Tomorrow'} · $time';
+    const arDays = ['الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الحد'];
+    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${(s.ar ? arDays : enDays)[t.weekday - 1]} ${t.day}/${t.month} · $time';
   }
 
   @override
@@ -126,45 +128,125 @@ class _MatchesScreenState extends State<MatchesScreen> {
       builder: (context, _, __) {
         _reload();
         final s = S.of(context);
+        final now = DateTime.now();
+        final sched = _schedule.where((m) => _team == null || m.team.id == _team).toList();
+        final live = sched.where((m) => m.isLive(now)).toList();
+        final upcoming = sched.where((m) => !m.isLive(now)).toList();
+        final teams = kTeams.where((t) => _team == null || t.id == _team);
+        final shown = _channels.take(_channelLimit).toList();
+
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: SizedBox(height: TopInset.of(context))),
+
+            // ---- header + team filter
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(32, 12, 32, 0),
+              padding: const EdgeInsets.fromLTRB(32, 14, 24, 0),
               sliver: SliverToBoxAdapter(
-                child: Row(children: [
-                  Text(s.matches, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-                  const SizedBox(width: 10),
-                  const Text('⚽', style: TextStyle(fontSize: 26)),
-                ]),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(s.matches, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
+                    const SizedBox(width: 8),
+                    for (final (id, label) in [
+                      (null, s.all),
+                      for (final t in kTeams) (t.id, s.ar ? t.nameAr : t.nameEn),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: _team == id,
+                        showCheckmark: false,
+                        selectedColor: id == null ? kAccent : teamColor(id),
+                        labelStyle: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: _team == id ? (id == 'madrid' ? Colors.black : (id == null ? kOnAccent : Colors.white)) : Colors.white,
+                        ),
+                        onSelected: (_) => setState(() => _team = id),
+                      ),
+                    const SizedBox(width: 6),
+                    if (_scanning)
+                      SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: kAccent))
+                    else
+                      IconButton(
+                        tooltip: _scannedAt == null
+                            ? s.refreshLibrary
+                            : '${s.lastSync}: ${_scannedAt!.hour.toString().padLeft(2, '0')}:${_scannedAt!.minute.toString().padLeft(2, '0')}',
+                        onPressed: () => _scan(force: true),
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                  ],
+                ),
               ),
             ),
 
-            // ---- upcoming matches (from your channels' EPG)
-            SliverToBoxAdapter(child: _scheduleSection(context)),
+            // ---- live now
+            for (final m in live)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(32, 18, 32, 0),
+                sliver: SliverToBoxAdapter(child: _LiveMatchHero(slot: m)),
+              ),
 
-            // ---- my teams
-            for (final t in _teams) ...[
-              if ((_teamLive[t.nameEn] ?? const []).isNotEmpty)
+            // ---- upcoming
+            SliverToBoxAdapter(
+              child: upcoming.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(32, 22, 32, 0),
+                      child: Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: kSurface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: kStroke),
+                        ),
+                        child: Row(children: [
+                          const Text('📅', style: TextStyle(fontSize: 22)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _scanning
+                                  ? (s.ar ? 'بدوّر في دليل برامج القنوات الرياضية في اشتراكك…' : 'Scanning your sports channels\' guide…')
+                                  : (s.ar
+                                      ? 'مفيش ماتشات جاية في دليل برامج قنواتك خلال الأسبوع الجاي.'
+                                      : 'No upcoming matches in your channels\' guide for the next 7 days.'),
+                              style: const TextStyle(color: kMuted),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    )
+                  : ShelfRow(
+                      title: s.ar ? 'الماتشات الجاية' : 'Upcoming matches',
+                      count: upcoming.length,
+                      height: 196,
+                      itemWidth: 360,
+                      builder: (c, i) => _MatchCard(slot: upcoming[i], when: _when(s, upcoming[i].start)),
+                    ),
+            ),
+
+            // ---- team highlights / programmes
+            for (final t in teams) ...[
+              if ((_teamLive[t.id] ?? const []).isNotEmpty)
                 SliverToBoxAdapter(
                   child: ShelfRow(
-                    title: '${s.ar ? t.nameAr : t.nameEn} · ${s.live}',
-                    count: _teamLive[t.nameEn]!.length,
+                    title: '${s.ar ? 'قنوات' : 'Channels'} · ${s.ar ? t.nameAr : t.nameEn}',
+                    count: _teamLive[t.id]!.length,
                     height: 170,
                     itemWidth: 200,
                     builder: (c, i) {
-                      final m = _teamLive[t.nameEn]![i];
-                      return ChannelCard(item: m, onTap: () => openItem(c, m));
+                      final m = _teamLive[t.id]![i];
+                      return ChannelCard(item: m, onTap: () => playLive(c, m, list: _teamLive[t.id]));
                     },
                   ),
                 ),
-              if ((_teamVod[t.nameEn] ?? const []).isNotEmpty)
+              if ((_teamVod[t.id] ?? const []).isNotEmpty)
                 SliverToBoxAdapter(
                   child: ShelfRow(
-                    title: s.ar ? t.nameAr : t.nameEn,
-                    count: _teamVod[t.nameEn]!.length,
+                    title: '${s.ar ? 'ملخصات وبرامج' : 'Highlights & shows'} · ${s.ar ? t.nameAr : t.nameEn}',
+                    count: _teamVod[t.id]!.length,
                     builder: (c, i) {
-                      final m = _teamVod[t.nameEn]![i];
+                      final m = _teamVod[t.id]![i];
                       return PosterCard(item: m, onTap: () => openItem(c, m));
                     },
                   ),
@@ -175,8 +257,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(32, 34, 32, 0),
               sliver: SliverToBoxAdapter(
-                child: Text(s.sportsChannels,
-                    style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+                child: Text(s.sportsChannels, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
               ),
             ),
             if (_cats.isEmpty)
@@ -220,100 +301,94 @@ class _MatchesScreenState extends State<MatchesScreen> {
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(32, 14, 32, 56),
+                padding: const EdgeInsets.fromLTRB(32, 14, 32, 10),
                 sliver: SliverGrid.builder(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 210,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    childAspectRatio: 1.25,
+                    maxCrossAxisExtent: 200,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: 1.2,
                   ),
-                  itemCount: _channels.length,
-                  itemBuilder: (c, i) => ChannelCard(item: _channels[i], onTap: () => openItem(c, _channels[i])),
+                  itemCount: shown.length,
+                  itemBuilder: (c, i) => RepaintBoundary(
+                    child: ChannelCard(item: shown[i], onTap: () => playLive(c, shown[i], list: _channels)),
+                  ),
                 ),
               ),
+              if (_channels.length > shown.length)
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: TextButton(
+                      onPressed: () => setState(() => _channelLimit += 120),
+                      child: Text(s.ar ? 'اعرض قنوات أكتر (${_channels.length - shown.length})' : 'Show more (${_channels.length - shown.length})'),
+                    ),
+                  ),
+                ),
             ],
+            const SliverToBoxAdapter(child: SizedBox(height: 56)),
           ],
         );
       },
     );
   }
+}
 
-  String _when(S s, DateTime t) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(t.year, t.month, t.day);
-    final diff = day.difference(today).inDays;
-    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
-    final m = t.minute.toString().padLeft(2, '0');
-    final ampm = s.ar ? (t.hour < 12 ? 'ص' : 'م') : (t.hour < 12 ? 'AM' : 'PM');
-    final time = '$h:$m $ampm';
-    if (diff == 0) return '${s.ar ? 'النهارده' : 'Today'} · $time';
-    if (diff == 1) return '${s.ar ? 'بكرة' : 'Tomorrow'} · $time';
-    const arDays = ['الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الحد'];
-    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final d = (s.ar ? arDays : enDays)[t.weekday - 1];
-    return '$d ${t.day}/${t.month} · $time';
-  }
+/// Big "live now" card with the team colour and one-tap channels.
+class _LiveMatchHero extends StatelessWidget {
+  final MatchSlot slot;
+  const _LiveMatchHero({required this.slot});
 
-  Widget _scheduleSection(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final s = S.of(context);
+    final c = teamColor(slot.team.id);
     final now = DateTime.now();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 22, 32, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Text(s.ar ? 'ماتشات فرقي الجاية' : 'My teams — upcoming',
-                style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
-            const SizedBox(width: 12),
-            if (_scanning)
-              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: kAccent)),
-            const Spacer(),
-            if (_scannedAt != null && !_scanning)
-              Text(
-                '${s.lastSync}: ${_scannedAt!.hour.toString().padLeft(2, '0')}:${_scannedAt!.minute.toString().padLeft(2, '0')}',
-                style: const TextStyle(color: kMuted, fontSize: 12),
-              ),
-            IconButton(
-              tooltip: s.refreshLibrary,
-              onPressed: _scanning ? null : () => _scan(force: true),
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          if (_schedule.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: kSurface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: kStroke),
-              ),
-              child: Text(
-                _scanning
-                    ? (s.ar ? 'بدوّر في دليل برامج القنوات الرياضية في اشتراكك…' : 'Scanning your sports channels\' TV guide…')
-                    : (s.ar
-                        ? 'مفيش ماتشات للأهلي أو ريال مدريد في دليل برامج قنواتك خلال الأسبوع الجاي.'
-                        : 'No Al Ahly or Real Madrid matches in your channels\' guide for the next 7 days.'),
-                style: const TextStyle(color: kMuted),
-              ),
-            )
-          else
-            for (final m in _schedule.take(12)) _MatchCard(slot: m, when: _when(s, m.start), live: m.isLive(now)),
-        ],
+    final frac = (now.difference(slot.start).inSeconds / slot.end.difference(slot.start).inSeconds).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(colors: [c.withValues(alpha: 0.35), kSurface], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        border: Border.all(color: c.withValues(alpha: 0.7), width: 1.5),
       ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
+            child: Text(s.ar ? '● مباشر الآن' : '● LIVE NOW',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12.5)),
+          ),
+          const SizedBox(width: 12),
+          Text(s.ar ? slot.team.nameAr : slot.team.nameEn, style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+        ]),
+        const SizedBox(height: 12),
+        Text(slot.title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 12),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(value: frac, minHeight: 5, color: c, backgroundColor: const Color(0x33FFFFFF)),
+        ),
+        const SizedBox(height: 16),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          for (final ch in slot.channels.take(5))
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+              onPressed: () => playLive(context, ch, list: slot.channels),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(ch.title, style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+        ]),
+      ]),
     );
   }
 }
 
+/// Fixture card in the "Upcoming matches" shelf.
 class _MatchCard extends StatefulWidget {
   final MatchSlot slot;
   final String when;
-  final bool live;
-  const _MatchCard({required this.slot, required this.when, required this.live});
+  const _MatchCard({required this.slot, required this.when});
 
   @override
   State<_MatchCard> createState() => _MatchCardState();
@@ -326,79 +401,50 @@ class _MatchCardState extends State<_MatchCard> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     final m = widget.slot;
-    final team = m.team;
-    final teamColor = team.id == 'ahly' ? const Color(0xFFE5243B) : const Color(0xFFFEBE10);
+    final c = teamColor(m.team.id);
     final reminded = app.prefs.hasReminder(m.key);
-    final channels = m.channels.take(4).toList();
+    final channels = m.channels.take(3).toList();
 
     return Container(
-      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: kSurface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: widget.live ? teamColor : kStroke, width: widget.live ? 1.6 : 1),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: kStroke),
+        gradient: LinearGradient(colors: [c.withValues(alpha: 0.16), kSurface], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              width: 6,
-              decoration: BoxDecoration(
-                color: teamColor,
-                borderRadius: const BorderRadiusDirectional.horizontal(start: Radius.circular(16)).resolve(Directionality.of(context)),
-              ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(widget.when,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c, fontWeight: FontWeight.w800)),
+          ),
+          IconButton(
+            tooltip: s.ar ? 'ذكّرني قبلها بـ15 دقيقة' : 'Remind me 15 min before',
+            onPressed: channels.isEmpty
+                ? null
+                : () => setState(() => app.prefs.toggleReminder(m.key, m.title, m.start, channels.first.id)),
+            icon: Icon(reminded ? Icons.notifications_active_rounded : Icons.notifications_none_rounded,
+                color: reminded ? kAccent : kMuted),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, height: 1.3)),
+        const Spacer(),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final ch in channels)
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.live_tv_rounded, size: 16),
+              label: Text(ch.title, overflow: TextOverflow.ellipsis),
+              onPressed: () => playLive(context, ch, list: m.channels),
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      if (widget.live)
-                        Container(
-                          margin: const EdgeInsetsDirectional.only(end: 10),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
-                          child: Text(s.ar ? 'مباشر' : 'LIVE',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.white)),
-                        ),
-                      Text(widget.when, style: TextStyle(color: teamColor, fontWeight: FontWeight.w800)),
-                      const SizedBox(width: 10),
-                      Text(s.ar ? team.nameAr : team.nameEn, style: const TextStyle(color: kMuted, fontSize: 12.5)),
-                    ]),
-                    const SizedBox(height: 6),
-                    Text(m.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 10),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final c in channels)
-                        ActionChip(
-                          avatar: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(c.title, overflow: TextOverflow.ellipsis),
-                          onPressed: () => playLive(context, c, list: m.channels),
-                        ),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
-            if (!widget.live)
-              IconButton(
-                tooltip: s.ar ? 'ذكّرني قبلها بـ15 دقيقة' : 'Remind me 15 min before',
-                onPressed: channels.isEmpty
-                    ? null
-                    : () => setState(() => app.prefs.toggleReminder(m.key, m.title, m.start, channels.first.id)),
-                icon: Icon(reminded ? Icons.notifications_active_rounded : Icons.notifications_none_rounded,
-                    color: reminded ? kAccent : kMuted),
-              ),
-            const SizedBox(width: 6),
-          ],
-        ),
-      ),
+        ]),
+      ]),
     );
   }
 }

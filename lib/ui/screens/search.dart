@@ -23,6 +23,7 @@ class SearchScreenState extends State<SearchScreen> {
   final _focus = FocusNode();
   Timer? _debounce;
   List<MediaItem> _results = const [];
+  MediaKind? _type; // null = all
 
   void focus() {
     _focus.requestFocus();
@@ -111,6 +112,26 @@ class SearchScreenState extends State<SearchScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(s.searchShortcut, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                const SizedBox(height: 14),
+                Wrap(spacing: 8, children: [
+                  for (final (k, label, n) in [
+                    (null, s.all, series.length + movies.length + live.length),
+                    (MediaKind.series, s.series, series.length),
+                    (MediaKind.movie, s.movies, movies.length),
+                    (MediaKind.live, s.live, live.length),
+                  ])
+                    ChoiceChip(
+                      label: Text(_ctrl.text.trim().isEmpty ? label : '$label  $n'),
+                      selected: _type == k,
+                      showCheckmark: false,
+                      selectedColor: kAccent,
+                      labelStyle: TextStyle(
+                        color: _type == k ? kOnAccent : Colors.white,
+                        fontWeight: _type == k ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                      onSelected: (_) => setState(() => _type = k),
+                    ),
+                ]),
               ],
             ),
           ),
@@ -120,9 +141,9 @@ class SearchScreenState extends State<SearchScreen> {
             hasScrollBody: false,
             child: Center(child: Text(s.noResults, style: const TextStyle(color: kMuted))),
           ),
-        ...section(s.series, series),
-        ...section(s.movies, movies),
-        ...section(s.live, live, channel: true),
+        if (_type == null || _type == MediaKind.series) ...section(s.series, series),
+        if (_type == null || _type == MediaKind.movie) ...section(s.movies, movies),
+        if (_type == null || _type == MediaKind.live) ...section(s.live, live, channel: true),
         const SliverToBoxAdapter(child: SizedBox(height: 48)),
       ],
     );
