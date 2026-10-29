@@ -884,12 +884,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  Future<void> _seekTo(Duration target) async {
+    final session = _session;
+    final wasPlaying = player.state.playing;
+    await player.seek(target);
+    if (wasPlaying && mounted && !_closing && session == _session) {
+      await _refreshVideoSurface();
+    }
+  }
+
   void _seekBy(int seconds) {
     final d = player.state.duration;
     var target = player.state.position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (d > Duration.zero && target > d) target = d;
-    player.seek(target);
+    unawaited(_seekTo(target));
   }
 
   Map<ShortcutActivator, VoidCallback> get _keys => {
@@ -1570,7 +1579,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onChangeStart: (v) => setState(() => _dragValue = v),
                 onChanged: (v) => setState(() => _dragValue = v),
                 onChangeEnd: (v) {
-                  player.seek(Duration(milliseconds: (v * durMs).round()));
+                  unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
                   setState(() => _dragValue = null);
                   _poke();
                 },
