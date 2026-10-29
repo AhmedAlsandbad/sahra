@@ -242,48 +242,50 @@ class EpisodeInfo {
 /// a map keyed by season or as a (nested) list.
 List<EpisodeInfo> parseEpisodes(Map<String, dynamic> info) {
   final out = <EpisodeInfo>[];
+  final seen = <int>{};
 
-  void addEp(dynamic raw, int? seasonHint) {
-    if (raw is! Map) return;
-    final id = toInt(raw['id']);
-    if (id == null) return;
-    final meta = raw['info'] is Map ? raw['info'] as Map : const {};
-    final season = toInt(raw['season']) ?? seasonHint ?? 1;
-    final number = toInt(raw['episode_num']) ?? (out.length + 1);
-    out.add(EpisodeInfo(
-      id: id,
-      season: season,
-      number: number,
-      title: toStr(raw['title']) ?? 'Episode $number',
-      ext: toStr(raw['container_extension']) ?? 'mp4',
-      image: toStr(meta['movie_image']) ?? toStr(meta['cover_big']),
-      plot: toStr(meta['plot']),
-      durationSecs: toInt(meta['duration_secs']),
-    ));
-  }
-
-  final eps = info['episodes'];
-  if (eps is Map) {
-    eps.forEach((k, v) {
-      final hint = toInt(k);
-      if (v is List) {
-        for (final e in v) {
-          addEp(e, hint);
-        }
+  void visit(dynamic value, {int? seasonHint, int? episodeHint}) {
+    if (value is List) {
+      for (var i = 0; i < value.length; i++) {
+        visit(value[i], seasonHint: seasonHint, episodeHint: i + 1);
       }
-    });
-  } else if (eps is List) {
-    for (final e in eps) {
-      if (e is List) {
-        for (final x in e) {
-          addEp(x, null);
-        }
+      return;
+    }
+    if (value is! Map) return;
+
+    if (value['episodes'] is Map || value['episodes'] is List) {
+      visit(value['episodes'], seasonHint: toInt(value['season']) ?? seasonHint);
+      return;
+    }
+
+    final id = toInt(value['id']) ?? toInt(value['stream_id']);
+    if (id != null && id > 0) {
+      if (!seen.add(id)) return;
+      final meta = value['info'] is Map ? value['info'] as Map : const {};
+      final season = toInt(value['season']) ?? seasonHint ?? 1;
+      final number = toInt(value['episode_num']) ?? toInt(value['episode_number']) ??
+          episodeHint ?? (out.where((e) => e.season == season).length + 1);
+      out.add(EpisodeInfo(
+        id: id, season: season, number: number,
+        title: toStr(value['title']) ?? 'Episode $number',
+        ext: toStr(value['container_extension']) ?? 'mp4',
+        image: toStr(meta['movie_image']) ?? toStr(meta['cover_big']),
+        plot: toStr(meta['plot']), durationSecs: toInt(meta['duration_secs']),
+      ));
+      return;
+    }
+
+    for (final entry in value.entries) {
+      final number = toInt(entry.key);
+      if (seasonHint == null) {
+        visit(entry.value, seasonHint: number);
       } else {
-        addEp(e, null);
+        visit(entry.value, seasonHint: seasonHint, episodeHint: number);
       }
     }
   }
 
+  visit(info['episodes']);
   out.sort((a, b) =>
       a.season != b.season ? a.season.compareTo(b.season) : a.number.compareTo(b.number));
   return out;
