@@ -36,6 +36,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
   bool _loading = true;
+  bool _loadFailed = false;
   int? _season;
   final Map<int, Map<int, ({String? still, String? name, String? overview})>> _stills = {};
 
@@ -63,19 +64,23 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     _details = d;
     _episodes = parseEpisodes(d);
     app.progress.setSeriesTotal(widget.item.id, _episodes.length);
-    if (_season == null && _episodes.isNotEmpty) {
+    if (_episodes.isNotEmpty && (_season == null || !_episodes.any((e) => e.season == _season))) {
       _season = _episodes[nextEpisodeIndex(widget.item.id, _episodes)].season;
     }
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() { _loading = true; _loadFailed = false; });
     try {
       final d = await app.catalog
           .details('series:${widget.item.id}', () => app.api.seriesInfo(widget.item.id),
-              maxAge: Duration(hours: 6));
+              maxAge: const Duration(hours: 6),
+              cacheUsable: (cached) => parseEpisodes(cached).isNotEmpty);
+      if (!mounted) return;
       _apply(d);
-    } catch (_) {}
+    } catch (_) {
+      _loadFailed = true;
+    }
     if (!mounted) return;
     setState(() => _loading = false);
 
@@ -288,9 +293,16 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   child: _loading
                       ? LoadState(loading: true, onRetry: _load)
                       : Padding(
-                          padding: EdgeInsets.all(40),
-                          child: Center(
-                              child: Text(s.noEpisodes, style: TextStyle(color: kMuted)))),
+                          padding: const EdgeInsets.all(40),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text(_loadFailed
+                                ? (s.ar ? 'تعذّر تحميل الحلقات من المزود.' : 'Could not load episodes from the provider.')
+                                : (s.ar ? 'المزود لم يرجع حلقات لهذا المسلسل.' : 'The provider returned no episodes for this series.'),
+                              textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded),
+                              label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
+                          ])),
                 )
               else
                 SliverPadding(

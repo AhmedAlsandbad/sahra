@@ -148,11 +148,14 @@ class CatalogRepo {
     String key,
     Future<Map<String, dynamic>> Function() fetch, {
     Duration maxAge = const Duration(hours: 24),
+    bool Function(Map<String, dynamic>)? cacheUsable,
   }) async {
     final r = db.raw.select('SELECT json, fetched_at FROM details WHERE key = ?', [key]);
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (r.isNotEmpty && now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds) {
-      return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+    final cached = r.isEmpty ? null : Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+    final canUseCache = cached != null && (cacheUsable == null || cacheUsable(cached));
+    if (canUseCache && now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds) {
+      return cached!;
     }
     try {
       final fresh = await fetch();
@@ -163,9 +166,8 @@ class CatalogRepo {
       );
       return fresh;
     } catch (e) {
-      if (r.isNotEmpty) {
-        return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
-      }
+      if (canUseCache) return cached!;
+
       rethrow;
     }
   }
