@@ -4,8 +4,21 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sahra/core/db.dart';
 import 'package:sahra/data/trakt.dart';
+import 'package:sahra/data/progress_repo.dart';
+import 'package:sahra/data/models.dart';
 
 void main() {
+  test('preserves a newer local rewatch and accepts a newer remote watch', () {
+    const local = ProgressEntry(key: 'e:1', kind: 'episode', itemId: 1, title: 'Episode', updatedAt: 2000);
+    const watched = ProgressEntry(key: 'e:2', kind: 'episode', itemId: 2, title: 'Episode', watched: true, updatedAt: 1000);
+    const queued = ProgressEntry(key: 'e:3', kind: 'episode', itemId: 3, title: 'Episode', queued: true, updatedAt: 3000);
+    expect(shouldImportTraktWatch(local, 1000), isFalse);
+    expect(shouldImportTraktWatch(local, 3000), isTrue);
+    expect(shouldImportTraktWatch(watched, 3000), isFalse);
+    expect(shouldImportTraktWatch(queued, 1000), isTrue);
+    expect(shouldImportTraktWatch(null, 0), isTrue);
+  });
+
   test('imports only exact TMDB matches and respects show reset', () async {
     final db = Db.open(':memory:');
     db.setKv('trakt_client_id', 'test');

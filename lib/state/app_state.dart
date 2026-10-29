@@ -176,8 +176,8 @@ class AppState extends ChangeNotifier {
       final time = watched['${e.season}:${e.number}'];
       if (time == null) continue;
       final old = progress.get(episodeKey(e.id));
+      if (!shouldImportTraktWatch(old, time)) continue;
       if (old != null) {
-        if (old.watched || (!old.queued && old.updatedAt >= time)) continue;
         progress.setWatched(old.key, true);
         imported++;
         continue;
@@ -199,8 +199,8 @@ class AppState extends ChangeNotifier {
     if (time == null) return false;
     final key = movieKey(item.id);
     final old = progress.get(key);
+    if (!shouldImportTraktWatch(old, time)) return false;
     if (old != null) {
-      if (old.watched || (!old.queued && old.updatedAt >= time)) return false;
       progress.setWatched(key, true);
       return true;
     }
