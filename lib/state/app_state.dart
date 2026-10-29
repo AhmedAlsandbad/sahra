@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:local_notifier/local_notifier.dart';
 
 import '../core/db.dart';
 import '../core/theme.dart';
@@ -54,9 +53,6 @@ class AppState extends ChangeNotifier {
   /// Root navigator, so a reminder can open the player from anywhere.
   final navigatorKey = GlobalKey<NavigatorState>();
 
-  /// In-app banner for a match that is about to start: (title, channelId).
-  final matchBanner = ValueNotifier<(String, int)?>(null);
-  Timer? _reminderTimer;
   Timer? _catalogRefreshTimer;
   int _activePlayers = 0;
   Future<void>? _catalogSyncDone;
@@ -73,41 +69,6 @@ class AppState extends ChangeNotifier {
         unawaited(refreshCatalog());
       }
     });
-  }
-
-  /// Called when the user taps a reminder (set by the UI layer).
-  void Function(int channelId)? onOpenChannel;
-
-  void startReminders() {
-    _reminderTimer?.cancel();
-    _reminderTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkReminders());
-    _checkReminders();
-  }
-
-  void _checkReminders() {
-    final list = prefs.reminders;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    var changed = false;
-    for (final r in list) {
-      if (r['done'] == true) continue;
-      final start = (r['start'] as num).toInt();
-      if (now >= start - const Duration(minutes: 15).inMilliseconds && now < start + const Duration(minutes: 100).inMilliseconds) {
-        r['done'] = true;
-        changed = true;
-        final title = '${r['title']}';
-        final ch = (r['channel'] as num).toInt();
-        matchBanner.value = (title, ch);
-        try {
-          final n = LocalNotification(
-            title: locale.languageCode == 'ar' ? 'الماتش هيبدأ كمان شوية ⚽' : 'Match starting soon ⚽',
-            body: title,
-          );
-          n.onClick = () => onOpenChannel?.call(ch);
-          n.show();
-        } catch (_) {}
-      }
-    }
-    if (changed) prefs.reminders = list;
   }
 
   XtreamApi get api => _api!;
@@ -149,7 +110,6 @@ class AppState extends ChangeNotifier {
           if (n > 0) catalogTick.value++;
         }, onError: (_) {}));
       }
-      startReminders();
       _scheduleCatalogRefresh();
     }
   }
@@ -163,13 +123,11 @@ class AppState extends ChangeNotifier {
     db.setKv('exp_date', '${info['exp_date'] ?? ''}');
     notifyListeners();
     unawaited(refreshCatalog());
-    startReminders();
     _scheduleCatalogRefresh();
   }
 
   Future<void> logout() async {
     _catalogRefreshTimer?.cancel();
-    _reminderTimer?.cancel();
     // Let the current sync finish before clearing the old account's catalog.
     await _catalogSyncDone;
     db.setKv('account', null);

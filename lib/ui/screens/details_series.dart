@@ -12,6 +12,7 @@ import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/dominant_color.dart';
 import 'details_common.dart';
+import '../widgets/smooth_scroll.dart';
 
 class SeriesDetailsScreen extends StatefulWidget {
   final MediaItem item;
@@ -22,6 +23,13 @@ class SeriesDetailsScreen extends StatefulWidget {
 }
 
 class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
+  final _sc = SmoothScrollController();
+  @override
+  void dispose() {
+    _sc.dispose();
+    super.dispose();
+  }
+
   final app = AppState.instance;
   Map<String, dynamic>? _details;
   List<EpisodeInfo> _episodes = const [];
@@ -175,6 +183,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
           }
 
           return CustomScrollView(
+      controller: _sc,
             slivers: [
               SliverToBoxAdapter(
                 child: DetailHeader(

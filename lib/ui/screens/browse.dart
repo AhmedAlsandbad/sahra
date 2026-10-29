@@ -10,6 +10,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cards.dart';
 import '../widgets/folder_tile.dart';
+import '../widgets/smooth_scroll.dart';
 
 /// Movies / Series browser, IPTVnator style: a searchable folder sidebar
 /// with counts, and a poster grid for the selected folder.
@@ -34,8 +35,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   String _folderFilter = '';
   String _itemFilter = '';
   int _version = -1;
-  late bool _sidebarOpen = app.db.getKv('sidebar_${widget.kind.key}') != 'hidden';
-  final _scroll = ScrollController();
+  bool _drawer = false;
+  final _scroll = SmoothScrollController();
+  final _folderScroll = SmoothScrollController();
   final _itemFilterController = TextEditingController();
 
   void _reload() {
@@ -68,6 +70,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   void _select(String id) {
     setState(() {
+      _drawer = false;
       _sel = id;
       _itemFilter = '';
       _itemFilterController.clear();
@@ -79,6 +82,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void dispose() {
     _scroll.dispose();
+    _folderScroll.dispose();
     _itemFilterController.dispose();
     super.dispose();
   }
@@ -99,19 +103,15 @@ class _BrowseScreenState extends State<BrowseScreen> {
         valueListenable: app.catalogTick,
         builder: (context, _, __) {
           _reload();
-          return LayoutBuilder(builder: (context, c) {
-            final wide = c.maxWidth >= 860;
-            return Padding(
-              padding: EdgeInsets.only(top: TopInset.of(context)),
-              child: wide
-                  ? Row(children: [
-                      if (_sidebarOpen)
-                        SizedBox(width: 300, child: SidePanel(child: _folders(context))),
-                      Expanded(child: _grid(context, compact: !_sidebarOpen, wide: true)),
-                    ])
-                  : _grid(context, compact: true),
-            );
-          });
+          return Padding(
+            padding: EdgeInsets.only(top: TopInset.of(context)),
+            child: FolderDrawerLayout(
+              open: _drawer,
+              onClose: () => setState(() => _drawer = false),
+              panel: SidePanel(child: _folders(context)),
+              child: _grid(context),
+            ),
+          );
         },
       ),
     );
@@ -151,6 +151,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       ),
       Expanded(
         child: ListView.builder(
+          controller: _folderScroll,
           padding: const EdgeInsets.only(bottom: 24),
           itemCount: cats.length + 3,
           itemBuilder: (context, index) {
@@ -172,7 +173,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     ]);
   }
 
-  Widget _grid(BuildContext context, {required bool compact, bool wide = false}) {
+  Widget _grid(BuildContext context) {
     final s = S.of(context);
     final f = normalizeForSearch(_itemFilter);
     final list = f.isEmpty ? _items : _items.where((m) => m.norm.contains(f)).toList();
@@ -188,33 +189,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (wide)
-                  IconButton(
-                    tooltip: _sidebarOpen
-                        ? (s.ar ? 'إخفاء الأقسام' : 'Hide categories')
-                        : (s.ar ? 'إظهار الأقسام' : 'Show categories'),
-                    onPressed: () => setState(() {
-                      _sidebarOpen = !_sidebarOpen;
-                      app.db.setKv('sidebar_${widget.kind.key}', _sidebarOpen ? 'open' : 'hidden');
-                    }),
-                    icon: Icon(_sidebarOpen ? Icons.view_sidebar_rounded : Icons.view_sidebar_outlined),
-                  ),
-                if (compact)
-                  DropdownButton<String>(
-                    value: _sel,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      DropdownMenuItem(value: _recentId, child: Text(s.ar ? 'أضيف حديثاً' : 'Recently added')),
-                      DropdownMenuItem(value: _allId, child: Text(s.all)),
-                      for (final c in _cats)
-                        DropdownMenuItem(value: c.id, child: Text(c.title, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) _select(v);
-                    },
-                  )
-                else
-                  Text(_selName(s), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
                 Text(s.items(list.length), style: const TextStyle(color: kMuted)),
                 SizedBox(
                   width: 260,
