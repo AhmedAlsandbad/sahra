@@ -21,6 +21,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   final _sc = SmoothScrollController();
   @override
   void dispose() {
+    app.traktTick.removeListener(_onTraktChanged);
     _sc.dispose();
     super.dispose();
   }
@@ -52,8 +53,17 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    app.traktTick.addListener(_onTraktChanged);
     _details = app.catalog.cachedDetails('vod:${widget.item.id}');
+    _onTraktChanged();
     _load();
+  }
+
+  void _onTraktChanged() {
+    if (!mounted) return;
+    if (app.importTraktMovie(widget.item, toStr(_info['tmdb_id']) ?? widget.item.tmdb)) {
+      app.bumpProgress();
+    }
   }
 
   Future<void> _load() async {
@@ -63,6 +73,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
           .details('vod:${widget.item.id}', () => app.api.vodInfo(widget.item.id));
     } catch (_) {}
     if (!mounted) return;
+    _onTraktChanged();
     setState(() => _loading = false);
 
     final tmdb = await app.tmdb.fetch(
@@ -134,6 +145,15 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                         icon: Icons.replay_rounded,
                         label: s.startOver,
                         onPressed: () => playMovie(context, it, _details, fromStart: true),
+                      ),
+                    if (saved?.watched ?? false)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 19),
+                          const SizedBox(width: 6),
+                          Text(s.ar ? 'تمت المشاهدة' : 'Watched'),
+                        ]),
                       ),
                     if (toStr(info['youtube_trailer']) case final yt?)
                       SecondaryButton(

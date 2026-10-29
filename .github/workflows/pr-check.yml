@@ -29,7 +29,7 @@ jobs:
             echo "::error title=analyze errors::$msg"
           fi
           exit $status
-      - run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/series_episodes_test.dart
+      - run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/series_episodes_test.dart test/trakt_watched_test.dart
       - name: Build Windows
         shell: bash
         run: |

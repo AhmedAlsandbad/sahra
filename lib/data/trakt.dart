@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:http/http.dart' as http;
+import 'models.dart';
 
 import '../core/db.dart';
 import '../core/normalize.dart';
@@ -48,14 +49,17 @@ class ScrobbleTarget {
 /// Every call is best-effort; failures never interrupt playback.
 class TraktService {
   final Db db;
-  final http.Client _client = http.Client();
+  final http.Client _client;
 
-  TraktService(this.db);
+  TraktService(this.db, [http.Client? client]) : _client = client ?? http.Client();
 
   static const _base = 'https://api.trakt.tv';
   static const _legacyRedirect = 'http://localhost';
   static const pkceRedirect = 'http://127.0.0.1:43877/callback';
   Future<bool>? _refreshInFlight;
+  Future<bool>? _watchedInFlight;
+  int _accountGeneration = 0;
+  Map<String, dynamic>? _watchedSnapshot;
 
   String? get clientId => db.getKv('trakt_client_id');
   String? get clientSecret => db.getKv('trakt_client_secret');
@@ -70,7 +74,9 @@ class TraktService {
   }
 
   void disconnect() {
-    for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user']) {
+    _accountGeneration++;
+    _watchedSnapshot = null;
+    for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at']) {
       db.setKv(k, null);
     }
   }
@@ -323,6 +329,107 @@ class TraktService {
     final s = await _resolve('show', 'show:$seriesId', showTmdb, showTitle, year);
     return s == null ? null : ScrobbleTarget.episode(s, season, number);
   }
+
+
+  // A watched snapshot is only committed after both requests succeed.
+  Future<bool> refreshWatched({bool force = false}) {
+    if (!connected) return Future.value(false);
+    final pending = _watchedInFlight;
+    if (pending != null) return pending;
+    final at = int.tryParse(db.getKv('trakt_watched_at') ?? '') ?? 0;
+    if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(hours: 6).inMilliseconds &&
+        db.getKv('trakt_watched_snapshot') != null) return Future.value(true);
+    final task = _refreshWatchedOnce();
+    _watchedInFlight = task;
+    task.whenComplete(() {
+      if (identical(_watchedInFlight, task)) _watchedInFlight = null;
+    }).ignore();
+    return task;
+  }
+
+  Future<bool> _refreshWatchedOnce() async {
+    final generation = _accountGeneration;
+    try {
+      await _ensureFresh();
+      Future<http.Response> get(String type) async {
+        var result = await _getReq('/sync/watched/$type', auth: true);
+        if (result.statusCode == 401 && await _refresh()) {
+          result = await _getReq('/sync/watched/$type', auth: true);
+        }
+        return result;
+      }
+      final responses = await Future.wait([get('movies'), get('shows')]);
+      if (generation != _accountGeneration || !connected ||
+          responses.any((r) => r.statusCode != 200)) return false;
+      final movies = jsonDecode(responses[0].body);
+      final shows = jsonDecode(responses[1].body);
+      if (movies is! List || shows is! List) return false;
+      final snapshot = <String, dynamic>{'movies': movies, 'shows': shows};
+      db.setKv('trakt_watched_snapshot', jsonEncode(snapshot));
+      db.setKv('trakt_watched_at', '${DateTime.now().millisecondsSinceEpoch}');
+      _watchedSnapshot = snapshot;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map<String, dynamic>? get watchedSnapshot {
+    if (!connected) return null;
+    if (_watchedSnapshot != null) return _watchedSnapshot;
+    final raw = db.getKv('trakt_watched_snapshot');
+    if (raw == null) return null;
+    try {
+      return _watchedSnapshot = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int? movieWatchedAt(String? tmdb) {
+    final id = int.tryParse(tmdb ?? '');
+    if (id == null || id <= 0) return null;
+    final movies = watchedSnapshot?['movies'];
+    if (movies is! List) return null;
+    for (final row in movies.whereType<Map>()) {
+      final movie = row['movie'];
+      final ids = movie is Map ? movie['ids'] : null;
+      if (ids is Map && toInt(ids['tmdb']) == id) {
+        return DateTime.tryParse('${row['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+      }
+    }
+    return null;
+  }
+
+  bool movieWatched(String? tmdb) => movieWatchedAt(tmdb) != null;
+
+  Map<String, int> watchedEpisodeTimes(String? tmdb) {
+    final id = int.tryParse(tmdb ?? '');
+    if (id == null || id <= 0) return const {};
+    final shows = watchedSnapshot?['shows'];
+    if (shows is! List) return const {};
+    final result = <String, int>{};
+    for (final row in shows.whereType<Map>()) {
+      final show = row['show'];
+      final ids = show is Map ? show['ids'] : null;
+      if (ids is! Map || toInt(ids['tmdb']) != id || row['seasons'] is! List) continue;
+      final reset = DateTime.tryParse('${row['reset_at'] ?? ''}');
+      for (final season in (row['seasons'] as List).whereType<Map>()) {
+        final number = toInt(season['number']);
+        if (number == null || season['episodes'] is! List) continue;
+        for (final episode in (season['episodes'] as List).whereType<Map>()) {
+          final n = toInt(episode['number']);
+          final watched = DateTime.tryParse('${episode['last_watched_at'] ?? ''}');
+          if (n != null && (reset == null || (watched != null && !watched.isBefore(reset)))) {
+            result['$number:$n'] = watched?.millisecondsSinceEpoch ?? 0;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  Set<String> watchedEpisodes(String? tmdb) => watchedEpisodeTimes(tmdb).keys.toSet();
 
   // ---------- scrobble ----------
 

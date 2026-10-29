@@ -48,6 +48,7 @@ class AppState extends ChangeNotifier {
 
   final catalogTick = ValueNotifier<int>(0);
   final progressTick = ValueNotifier<int>(0);
+  final traktTick = ValueNotifier<int>(0);
   final sync = ValueNotifier<SyncState>(const SyncState());
 
   /// Root navigator, so a reminder can open the player from anywhere.
@@ -111,6 +112,7 @@ class AppState extends ChangeNotifier {
         }, onError: (_) {}));
       }
       _scheduleCatalogRefresh();
+      if (trakt.connected) unawaited(syncTraktWatched());
     }
   }
 
@@ -124,6 +126,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     unawaited(refreshCatalog());
     _scheduleCatalogRefresh();
+    if (trakt.connected) unawaited(syncTraktWatched());
   }
 
   Future<void> logout() async {
@@ -156,6 +159,57 @@ class AppState extends ChangeNotifier {
     catalogTick.value++;
     finished.complete();
     _catalogSyncDone = null;
+  }
+
+  Future<bool> syncTraktWatched({bool force = false}) async {
+    final ok = await trakt.refreshWatched(force: force);
+    if (ok) traktTick.value++;
+    return ok;
+  }
+
+  /// Only import exact TMDB matches and never replace existing viewing progress.
+  int importTraktEpisodes(MediaItem show, String? tmdbId, List<EpisodeInfo> episodes) {
+    final watched = trakt.watchedEpisodeTimes(tmdbId);
+    if (watched.isEmpty) return 0;
+    var imported = 0;
+    for (final e in episodes) {
+      final time = watched['${e.season}:${e.number}'];
+      if (time == null) continue;
+      final old = progress.get(episodeKey(e.id));
+      if (old != null) {
+        if (old.watched || (!old.queued && old.updatedAt >= time)) continue;
+        progress.setWatched(old.key, true);
+        imported++;
+        continue;
+      }
+      progress.save(ProgressEntry(
+        key: episodeKey(e.id), kind: 'episode', itemId: e.id, seriesId: show.id,
+        season: e.season, episode: e.number, title: show.title,
+        subtitle: 'S${e.season}:E${e.number}', image: e.image ?? show.image, ext: e.ext,
+        positionMs: 1, durationMs: 1, watched: true,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ));
+      imported++;
+    }
+    return imported;
+  }
+
+  bool importTraktMovie(MediaItem item, String? tmdbId) {
+    final time = trakt.movieWatchedAt(tmdbId);
+    if (time == null) return false;
+    final key = movieKey(item.id);
+    final old = progress.get(key);
+    if (old != null) {
+      if (old.watched || (!old.queued && old.updatedAt >= time)) return false;
+      progress.setWatched(key, true);
+      return true;
+    }
+    progress.save(ProgressEntry(
+      key: key, kind: 'movie', itemId: item.id, title: item.title,
+      image: item.image, ext: item.ext, positionMs: 1, durationMs: 1,
+      watched: true, updatedAt: DateTime.now().millisecondsSinceEpoch,
+    ));
+    return true;
   }
 
   void setLocale(String code) {
