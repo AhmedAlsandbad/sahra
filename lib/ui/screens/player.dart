@@ -46,6 +46,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   ScrobbleTarget? _target;
   bool _scrobbling = false;
+  bool _traktStopSent = false;
   bool _markedWatched = false;
   bool _ended = false;
   bool _ready = false;
@@ -213,6 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final session = ++_session;
     _target = null;
     _scrobbling = false;
+    _traktStopSent = false;
     _markedWatched = false;
     _ended = false;
     _ready = false;
@@ -306,9 +308,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final t = _target;
     if (t == null) return;
     if (action == 'start') {
+      _traktStopSent = false;
       _scrobbling = true;
     } else {
       if (!_scrobbling && action == 'pause') return;
+      if (action == 'stop') {
+        if (_traktStopSent) return;
+        _traktStopSent = true;
+      }
       _scrobbling = false;
     }
     unawaited(app.trakt.scrobble(action, t, progress ?? _percent()));
