@@ -277,6 +277,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                   SizedBox(height: 10),
                   Text(s.traktScrobbleNote, style: TextStyle(color: kMuted, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Text(s.ar ? 'تظهر علامات المشاهدة عند فتح العمل المطابق بمعرّف TMDB، مع الاحتفاظ بالتقدم المحلي الأحدث.' : 'Watched marks are imported on opening a title with a matching TMDB ID; newer local progress is preserved.',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: _traktSyncing ? null : () async {

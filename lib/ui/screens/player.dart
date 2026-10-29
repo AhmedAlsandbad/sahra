@@ -884,11 +884,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  int _seekGeneration = 0;
+
   Future<void> _seekTo(Duration target) async {
+    final generation = ++_seekGeneration;
     final session = _session;
     final wasPlaying = player.state.playing;
     await player.seek(target);
-    if (wasPlaying && mounted && !_closing && session == _session) {
+    if (wasPlaying && mounted && !_closing && session == _session && generation == _seekGeneration) {
       await _refreshVideoSurface();
     }
   }
