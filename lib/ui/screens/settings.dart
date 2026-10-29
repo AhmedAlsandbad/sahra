@@ -23,7 +23,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   String _section = 'account';
-  late final _footballKey = TextEditingController(text: app.db.getKv('football_api_key') ?? '');
   bool _tmdbTesting = false;
   bool? _tmdbOk;
   String? _tmdbStatus;
@@ -33,7 +32,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _sc.dispose();
     _traktId.dispose();
     _tmdbKey.dispose();
-    _footballKey.dispose();
     super.dispose();
   }
 
@@ -311,28 +309,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                 ],
-              ]),
-
-              if (_section == 'services') _card(s.ar ? 'مواعيد المباريات' : 'Match fixtures', [
-                Text(s.ar
-                    ? 'أضف مفتاح API-Football لجلب مواعيد الفرق والدوريات. الموسم الحالي قد يحتاج خطة مدفوعة حسب المزود.'
-                    : 'Add an API-Football key for fixtures. The current season may require a paid plan.',
-                    style: const TextStyle(color: kMuted, fontSize: 13)),
-                const SizedBox(height: 12),
-                TextField(controller: _footballKey, obscureText: true, textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'API-Football key')),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: () {
-                    app.db.setKv('football_api_key', _footballKey.text.trim().isEmpty ? null : _footballKey.text.trim());
-                    app.db.setKv('football_fixtures_cache', null);
-                    app.db.setKv('football_fixtures_at', null);
-                    app.catalogTick.value++;
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تم حفظ إعداد المباريات' : 'Match settings saved')));
-                  },
-                  icon: const Icon(Icons.save_rounded),
-                  label: Text(s.save),
-                ),
               ]),
 
               // ---------------- tmdb
