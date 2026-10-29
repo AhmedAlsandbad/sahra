@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
+import 'smooth_scroll.dart';
 import '../../data/models.dart';
 import 'cached_image.dart';
 
@@ -23,8 +24,13 @@ class _HoverableState extends State<Hoverable> {
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
+      // Cards sliding under a still cursor while scrolling don't animate.
+      onEnter: (_) {
+        if (!isScrolling(context)) setState(() => _hover = true);
+      },
+      onExit: (_) {
+        if (_hover) setState(() => _hover = false);
+      },
       child: InkWell(
         // No ink: avoids repainting the page layer on every hover.
         splashFactory: NoSplash.splashFactory,
@@ -139,11 +145,14 @@ class ChannelCard extends StatelessWidget {
                         fit: BoxFit.contain, decodeWidth: 200, fallbackText: item.title),
                   ),
                   const SizedBox(height: 8),
-                  Text(item.title,
-                      maxLines: 1,
+                  Tooltip(
+                    message: item.title,
+                    child: Text(item.title,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ),
                 ],
               ),
             ),

@@ -41,6 +41,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late PlayRequest current;
   final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _saveTimer;
+  Timer? _zapTimer;
   late final AppLifecycleListener _lifecycle;
 
   ScrobbleTarget? _target;
@@ -108,7 +109,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
-    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save());
+    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false));
 
     _lifecycle = AppLifecycleListener(
       onInactive: _save,
@@ -232,7 +233,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final dynamic native = player.platform;
       final options = <String, String>{
-        'cache-secs': r.isLive ? '20' : '120',
+        'cache-secs': r.isLive ? '12' : '120',
+        'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
+        'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
+        'scale': r.isLive ? 'bilinear' : 'spline36',
+        'cscale': r.isLive ? 'bilinear' : 'spline36',
+        'dscale': r.isLive ? 'bilinear' : 'mitchell',
         'demuxer-readahead-secs': r.isLive ? '10' : '60',
         'cache-pause-initial': r.isLive ? 'no' : 'yes',
       };
@@ -347,6 +353,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   static const _introWindowMs = 6 * 60 * 1000;
 
+  late final bool _autoSkipPref = app.db.getKv('auto_skip_intro') == '1';
+
   void _onPosition(Duration d) {
     if (!mounted) return;
     final pos = d.inMilliseconds;
@@ -376,7 +384,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ? isInsideIntro(pos, _introStartMs ?? 0, intro)
             : pos < 5 * 60 * 1000);
     final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 30000 && dur - pos > 0;
-    if (skip && intro != null && !_autoSkipped && app.db.getKv('auto_skip_intro') == '1') {
+    if (skip && intro != null && !_autoSkipped && _autoSkipPref) {
       _autoSkipped = true;
       _skipIntro();
       _flash(S.of(context).ar ? 'تم تخطي المقدمة' : 'Intro skipped');
@@ -460,7 +468,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Persists the current position synchronously (SQLite), so closing the
   /// player or the app at any moment keeps your place.
-  void _save({bool forceWatched = false}) {
+  /// [notify] refreshes the pages behind the player; the 10-second autosave
+  /// skips it so home / details never rebuild while video is playing.
+  void _save({bool forceWatched = false, bool notify = true}) {
     final r = current;
     if (r.isLive || !_ready) return;
     final pos = player.state.position.inMilliseconds;
@@ -490,7 +500,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _markedWatched = true;
       _queueNext();
     }
-    app.bumpProgress();
+    if (notify) app.bumpProgress();
   }
 
   void _queueNext() {
@@ -558,6 +568,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (_) {}
     }
     if (_pip) _exitPip();
+    _zapTimer?.cancel();
     _saveTimer?.cancel();
     _toastTimer?.cancel();
     _hideTimer?.cancel();
@@ -614,7 +625,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _previousChannel = r;
     setState(() => current = next);
     _flash(next.title);
-    _open(next);
+    // Invalidate the old session immediately, then open only the last channel
+    // when several navigation keys arrive together.
+    _session++;
+    _zapTimer?.cancel();
+    _zapTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!_closing && identical(current, next)) unawaited(_open(next));
+    });
   }
 
   // ------------------------------------------------------------ fullscreen
@@ -869,8 +886,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.space): () => player.playOrPause(),
         const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () => player.playOrPause(),
         const SingleActivator(LogicalKeyboardKey.keyK): () => player.playOrPause(),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seekBy(-10),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seekBy(10),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => current.isLive ? _zap(-1) : _seekBy(-10),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => current.isLive ? _zap(1) : _seekBy(10),
         const SingleActivator(LogicalKeyboardKey.keyJ): () => _seekBy(-10),
         const SingleActivator(LogicalKeyboardKey.keyL): () => _seekBy(10),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _setVolume(_volume + 5),
@@ -1377,8 +1394,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _btn(Icons.forward_10_rounded, () => _seekBy(10), tip: s.ar ? 'تقديم 10 ثوانٍ' : 'Forward 10 seconds'),
               ],
               if (r.isLive && r.channels.length > 1) ...[
-                _btn(Icons.keyboard_arrow_up_rounded, () => _zap(-1), tip: 'PageUp'),
-                _btn(Icons.keyboard_arrow_down_rounded, () => _zap(1), tip: 'PageDown'),
+                _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1), tip: s.ar ? 'القناة السابقة (←)' : 'Previous channel (←)'),
+                _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1), tip: s.ar ? 'القناة التالية (→)' : 'Next channel (→)'),
               ],
               _volumeControl(),
               const SizedBox(width: 10),
