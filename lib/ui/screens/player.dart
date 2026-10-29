@@ -18,7 +18,7 @@ import '../../data/trakt.dart';
 import '../../state/app_state.dart';
 import '../../data/xtream_api.dart';
 import '../../core/normalize.dart';
-import '../launcher.dart' show liveRequest, episodeRequestAt, fmtClock;
+import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock;
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart' show ProgressBar;
 import '../play_request.dart';
