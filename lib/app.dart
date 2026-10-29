@@ -203,7 +203,7 @@ class _ShellState extends State<Shell> {
                       context: context,
                       builder: (sheetContext) => SafeArea(
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          for (final t in [_Tab.series, _Tab.movies, _Tab.myList, _Tab.settings])
+                          for (final t in [_Tab.series, _Tab.movies, _Tab.settings])
                             ListTile(
                               leading: Icon(_meta(t, s).$1),
                               title: Text(_meta(t, s).$3),
