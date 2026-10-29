@@ -8,13 +8,11 @@ import 'core/strings.dart';
 import 'core/theme.dart';
 import 'data/models.dart';
 import 'state/app_state.dart';
-import 'ui/launcher.dart';
 import 'ui/screens/browse.dart';
 import 'ui/widgets/app_background.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
-import 'ui/screens/matches.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 
@@ -48,7 +46,7 @@ class SahraApp extends StatelessWidget {
   }
 }
 
-enum _Tab { home, series, movies, matches, live, search, settings }
+enum _Tab { home, series, movies, live, search, settings }
 
 class Shell extends StatefulWidget {
   Shell({super.key});
@@ -65,69 +63,10 @@ class _ShellState extends State<Shell> {
     _Tab.home: const HomeScreen(),
     _Tab.series: BrowseScreen(kind: MediaKind.series),
     _Tab.movies: BrowseScreen(kind: MediaKind.movie),
-    _Tab.matches: MatchesScreen(),
     _Tab.live: LiveScreen(),
     _Tab.search: SearchScreen(key: _searchKey),
     _Tab.settings: SettingsScreen(),
   };
-
-  @override
-  void initState() {
-    super.initState();
-    final app = AppState.instance;
-    app.onOpenChannel = (id) {
-      final m = app.catalog.item(MediaKind.live, id);
-      final ctx = app.navigatorKey.currentContext;
-      if (m != null && ctx != null) playLive(ctx, m);
-    };
-  }
-
-  Widget _matchBanner() {
-    final app = AppState.instance;
-    return ValueListenableBuilder<(String, int)?>(
-      valueListenable: app.matchBanner,
-      builder: (context, b, _) {
-        if (b == null) return const SizedBox.shrink();
-        final s = S.of(context);
-        return Positioned(
-          top: kTopNavHeight + 10,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: Material(
-              color: kSurface2,
-              elevation: 12,
-              borderRadius: BorderRadius.circular(14),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 10, 10, 10),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Text('⚽', style: TextStyle(fontSize: 22)),
-                  const SizedBox(width: 12),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Text(b.$1, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w800)),
-                  ),
-                  const SizedBox(width: 14),
-                  FilledButton(
-                    onPressed: () {
-                      app.matchBanner.value = null;
-                      app.onOpenChannel?.call(b.$2);
-                    },
-                    child: Text(s.play),
-                  ),
-                  IconButton(
-                    onPressed: () => app.matchBanner.value = null,
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   void _select(_Tab t) {
     setState(() {
@@ -143,7 +82,6 @@ class _ShellState extends State<Shell> {
         _Tab.home => (Icons.home_outlined, Icons.home_rounded, s.home),
         _Tab.series => (Icons.video_library_outlined, Icons.video_library_rounded, s.series),
         _Tab.movies => (Icons.movie_outlined, Icons.movie_rounded, s.movies),
-        _Tab.matches => (Icons.sports_soccer_outlined, Icons.sports_soccer_rounded, s.matches),
         _Tab.live => (Icons.live_tv_outlined, Icons.live_tv_rounded, s.live),
         _Tab.search => (Icons.search_rounded, Icons.search_rounded, s.search),
         _Tab.settings => (Icons.person_outline_rounded, Icons.person_rounded, s.settings),
@@ -175,7 +113,7 @@ class _ShellState extends State<Shell> {
         autofocus: true,
         child: LayoutBuilder(builder: (context, c) {
           if (c.maxWidth < 760) {
-            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live, _Tab.search];
+            final tabs = [_Tab.home, _Tab.series, _Tab.movies, _Tab.live, _Tab.search];
             return Scaffold(
               body: SafeArea(
                 bottom: false,
@@ -205,7 +143,6 @@ class _ShellState extends State<Shell> {
                   onNotification: _onScroll,
                   child: TopInset(value: kTopNavHeight + 8, child: pages),
                 ),
-                _matchBanner(),
                 Positioned(
                   left: 0,
                   right: 0,
@@ -296,7 +233,7 @@ class _TopNav extends StatelessWidget {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.matches, _Tab.live])
+                  for (final t in [_Tab.home, _Tab.series, _Tab.movies, _Tab.live])
                     _NavLink(text: label(t), active: t == selected, onTap: () => onSelect(t)),
                 ]),
               ),
