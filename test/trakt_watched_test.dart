@@ -24,7 +24,9 @@ void main() {
     db.setKv('trakt_client_id', 'test');
     db.setKv('trakt_access', 'test-token');
     db.setKv('trakt_expires', '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 604800}');
+    var broken = false;
     final client = MockClient((request) async {
+      if (broken) return http.Response('{}', 200);
       if (request.url.path.endsWith('/movies')) {
         return http.Response(jsonEncode([
           {'movie': {'ids': {'tmdb': 123}}}
@@ -46,6 +48,9 @@ void main() {
     expect(trakt.movieWatched('999'), isFalse);
     expect(trakt.watchedEpisodes('456'), {'1:2'});
     expect(trakt.watchedEpisodes('999'), isEmpty);
+    broken = true;
+    expect(await trakt.refreshWatched(force: true), isFalse);
+    expect(trakt.watchedEpisodes('456'), {'1:2'});
     trakt.disconnect();
     expect(trakt.watchedEpisodes('456'), isEmpty);
     db.raw.dispose();

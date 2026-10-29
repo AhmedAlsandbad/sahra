@@ -319,7 +319,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Windows: the video texture can stop updating after pause -> play until
   /// the window is resized. Re-create the surface the same way a resize does.
-  Future<void> _refreshVideoSurface() async {
+  Future<void>? _surfaceRefresh;
+
+  Future<void> _refreshVideoSurface() {
+    final pending = _surfaceRefresh;
+    if (pending != null) return pending;
+    final future = _refreshVideoSurfaceOnce();
+    _surfaceRefresh = future;
+    future.whenComplete(() {
+      if (identical(_surfaceRefresh, future)) _surfaceRefresh = null;
+    }).ignore();
+    return future;
+  }
+
+  Future<void> _refreshVideoSurfaceOnce() async {
     if (!_desktop) return;
     final session = _session;
     await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -589,7 +602,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _lifecycle.dispose();
     // Let any in-flight native open finish before disposing its video resources.
-    unawaited(_openQueue.then((_) => player.dispose()));
+    unawaited(() async {
+      await _configured;
+      await _openQueue;
+      await _surfaceRefresh;
+      await player.dispose();
+    }());
     app.playbackFinished();
     super.dispose();
   }
