@@ -18,7 +18,7 @@ import '../../data/trakt.dart';
 import '../../state/app_state.dart';
 import '../../data/xtream_api.dart';
 import '../../core/normalize.dart';
-import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock;
+import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock, askResume;
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart' show ProgressBar;
 import '../play_request.dart';
@@ -1192,14 +1192,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// Jumps to another episode from the in-player episodes panel.
-  void _switchEpisode(int index) {
+  Future<void> _switchEpisode(int index) async {
     final show = _show;
     final eps = _allEpisodes;
-    if (show == null || eps == null) return;
+    if (show == null || eps == null || index < 0 || index >= eps.length) return;
+    final session = _session;
+    final episode = eps[index];
+    final saved = app.progress.get(episodeKey(episode.id));
+    final start = await askResume(context, saved,
+        '${show.title} · S${episode.season}:E${episode.number}');
+    if (!mounted || _closing || session != _session || start == null) return;
     _save();
     _scrobble('stop');
-    final saved = app.progress.get(episodeKey(eps[index].id));
-    final start = (saved != null && !saved.watched && !saved.queued) ? saved.positionMs : 0;
     final r = episodeRequestAt(show, _showDetails, eps, index, startMs: start);
     setState(() {
       current = r;
