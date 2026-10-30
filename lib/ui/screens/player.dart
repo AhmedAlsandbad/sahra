@@ -133,6 +133,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _reconnects = 0;
   DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
   bool _reconnecting = false;
+  bool _retryRequested = false;
 
   /// libmpv tuning for IPTV: big read-ahead buffer, wait for a few seconds
   /// of data before starting, and transparent reconnects on network drops.
@@ -184,13 +185,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Live channels: silently reopen the stream when it drops.
   void _reconnectLive() {
-    if (_closing || _reconnecting) return;
+    if (_closing) return;
+    if (_reconnecting) {
+      _retryRequested = true;
+      return;
+    }
     final now = DateTime.now();
     if (now.difference(_lastReconnect) > Duration(minutes: 2)) _reconnects = 0;
     if (_reconnects >= 6) return;
     _reconnects++;
     _lastReconnect = now;
     _reconnecting = true;
+    _retryRequested = false;
     final session = _session;
     final request = current;
     if (mounted) setState(() {});
@@ -200,10 +206,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           await _open(request);
         }
       } catch (_) {
-        // A later player error can schedule another retry.
+        _retryRequested = true;
       } finally {
         _reconnecting = false;
+        final retry = _retryRequested && !_closing && identical(request, current);
+        _retryRequested = false;
         if (mounted) setState(() {});
+        if (retry) _reconnectLive();
       }
     });
   }
@@ -233,6 +242,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final dynamic native = player.platform;
       final options = <String, String>{
+        // For live streams, let the player perform one controlled reopen;
+        // FFmpeg's separate retry can otherwise restart the same stream too.
+        'stream-lavf-o': r.isLive
+            ? 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0'
+            : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
         'cache-secs': r.isLive ? '12' : '120',
         'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
         'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
@@ -623,6 +637,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final idx = (r.channelIndex + delta) % n;
     final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
     _previousChannel = r;
+    _reconnects = 0;
+    _retryRequested = false;
     setState(() => current = next);
     _flash(next.title);
     // Invalidate the old session immediately, then open only the last channel
