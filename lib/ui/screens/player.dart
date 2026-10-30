@@ -269,6 +269,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (session != _session || _closing) return;
       await player.seek(Duration(milliseconds: r.startMs));
+      if (session != _session || _closing) return;
       await player.play();
     }
     if (session != _session || _closing) return;
