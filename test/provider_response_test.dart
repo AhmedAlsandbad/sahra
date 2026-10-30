@@ -12,6 +12,11 @@ void main() {
     expect(() => withBody('{"error":"denied"}').list('get_live_streams'), throwsA(isA<XtreamException>()));
     expect(() => withBody('null').list('get_live_streams'), throwsA(isA<XtreamException>()));
   });
+  test('rejects malformed series responses and accepts an explicit empty list', () async {
+    expect(() => withBody('{"error":"denied"}').seriesInfo(1), throwsA(isA<XtreamException>()));
+    expect(() => withBody('null').seriesInfo(1), throwsA(isA<XtreamException>()));
+    expect((await withBody('{"episodes":[]}').seriesInfo(1))['episodes'], isEmpty);
+  });
   test('accepts list and indexed-object catalogs, including an empty list', () async {
     expect(await withBody('[]').list('get_live_streams'), isEmpty);
     expect(await withBody('{"1":{"name":"Channel"}}').list('get_live_streams'), hasLength(1));

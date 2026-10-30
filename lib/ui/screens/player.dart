@@ -18,7 +18,7 @@ import '../../data/trakt.dart';
 import '../../state/app_state.dart';
 import '../../data/xtream_api.dart';
 import '../../core/normalize.dart';
-import '../launcher.dart' show liveRequest, episodeRequestAt, fmtClock;
+import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock, askResume;
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart' show ProgressBar;
 import '../play_request.dart';
@@ -46,6 +46,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   ScrobbleTarget? _target;
   bool _scrobbling = false;
+  bool _traktStopSent = false;
   bool _markedWatched = false;
   bool _ended = false;
   bool _ready = false;
@@ -130,6 +131,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ---------------------------------------------------------------- playback
 
   late final Future<void> _configured;
+  Future<void> _openQueue = Future<void>.value();
   int _reconnects = 0;
   DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
   bool _reconnecting = false;
@@ -212,6 +214,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final session = ++_session;
     _target = null;
     _scrobbling = false;
+    _traktStopSent = false;
     _markedWatched = false;
     _ended = false;
     _ready = false;
@@ -229,28 +232,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     await _configured;
     if (session != _session || _closing) return;
+    // Serialize native opens so a rapid episode switch cannot overlap a previous open.
+    final operation = _openQueue.then((_) async {
+      if (session != _session || _closing) return;
     // Live favours a short buffer; on-demand favours a longer read-ahead.
-    try {
-      final dynamic native = player.platform;
-      final options = <String, String>{
-        'cache-secs': r.isLive ? '12' : '120',
-        'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
-        'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
-        'scale': r.isLive ? 'bilinear' : 'spline36',
-        'cscale': r.isLive ? 'bilinear' : 'spline36',
-        'dscale': r.isLive ? 'bilinear' : 'mitchell',
-        'demuxer-readahead-secs': r.isLive ? '10' : '60',
-        'cache-pause-initial': r.isLive ? 'no' : 'yes',
-      };
-      for (final option in options.entries) {
-        if (session != _session || _closing) return;
-        try {
-          await native.setProperty(option.key, option.value);
-        } catch (_) {}
-      }
-    } catch (_) {}
-    if (session != _session || _closing) return;
-    await player.open(Media(r.url), play: r.startMs <= 0);
+      try {
+        final dynamic native = player.platform;
+        final options = <String, String>{
+          'cache-secs': r.isLive ? '12' : '120',
+          'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
+          'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
+          'scale': r.isLive ? 'bilinear' : 'spline36',
+          'cscale': r.isLive ? 'bilinear' : 'spline36',
+          'dscale': r.isLive ? 'bilinear' : 'mitchell',
+          'demuxer-readahead-secs': r.isLive ? '10' : '60',
+          'cache-pause-initial': r.isLive ? 'no' : 'yes',
+        };
+        for (final option in options.entries) {
+          if (session != _session || _closing) return;
+          try {
+            await native.setProperty(option.key, option.value);
+          } catch (_) {}
+        }
+      } catch (_) {}
+      if (session != _session || _closing) return;
+      await player.open(Media(r.url), play: r.startMs <= 0);
+      });
+    _openQueue = operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    await operation;
     if (session != _session || _closing) return;
     if (r.startMs > 0) {
       if (player.state.duration == Duration.zero) {
@@ -260,6 +269,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (session != _session || _closing) return;
       await player.seek(Duration(milliseconds: r.startMs));
+      if (session != _session || _closing) return;
       await player.play();
     }
     if (session != _session || _closing) return;
@@ -299,9 +309,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final t = _target;
     if (t == null) return;
     if (action == 'start') {
+      _traktStopSent = false;
       _scrobbling = true;
     } else {
       if (!_scrobbling && action == 'pause') return;
+      if (action == 'stop') {
+        if (_traktStopSent) return;
+        _traktStopSent = true;
+      }
       _scrobbling = false;
     }
     unawaited(app.trakt.scrobble(action, t, progress ?? _percent()));
@@ -312,10 +327,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Windows: the video texture can stop updating after pause -> play until
   /// the window is resized. Re-create the surface the same way a resize does.
-  Future<void> _refreshVideoSurface() async {
+  Future<void>? _surfaceRefresh;
+
+  Future<void> _refreshVideoSurface() {
+    final pending = _surfaceRefresh;
+    if (pending != null) return pending;
+    final future = _refreshVideoSurfaceOnce();
+    _surfaceRefresh = future;
+    future.whenComplete(() {
+      if (identical(_surfaceRefresh, future)) _surfaceRefresh = null;
+    }).ignore();
+    return future;
+  }
+
+  Future<void> _refreshVideoSurfaceOnce() async {
     if (!_desktop) return;
+    final session = _session;
     await Future<void>.delayed(const Duration(milliseconds: 150));
-    if (!mounted || _closing) return;
+    if (!mounted || _closing || session != _session) return;
     try {
       final w = player.state.width, h = player.state.height;
       if (w != null && h != null && w > 16 && h > 16) {
@@ -325,7 +354,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         await c.setSize(width: null, height: null);
       }
     } catch (_) {}
-    if (mounted && !_closing) setState(() => _videoKey++);
+    if (mounted && !_closing && session == _session) setState(() => _videoKey++);
   }
 
   void _onPlaying(bool playing) {
@@ -523,6 +552,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onCompleted() {
+    if (!_ready || _closing) return;
     if (current.isLive) {
       _reconnectLive();
       return;
@@ -582,7 +612,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       s.cancel();
     }
     _lifecycle.dispose();
-    player.dispose();
+    // Let any in-flight native open finish before disposing its video resources.
+    unawaited(() async {
+      await _configured;
+      await _openQueue;
+      await _surfaceRefresh;
+      await player.dispose();
+    }());
     app.playbackFinished();
     super.dispose();
   }
@@ -887,12 +923,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  int _seekGeneration = 0;
+
+  Future<void> _seekTo(Duration target) async {
+    final generation = ++_seekGeneration;
+    final session = _session;
+    final wasPlaying = player.state.playing;
+    await player.seek(target);
+    if (wasPlaying && mounted && !_closing && session == _session && generation == _seekGeneration) {
+      await _refreshVideoSurface();
+    }
+  }
+
   void _seekBy(int seconds) {
     final d = player.state.duration;
     var target = player.state.position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (d > Duration.zero && target > d) target = d;
-    player.seek(target);
+    unawaited(_seekTo(target));
   }
 
   Map<ShortcutActivator, VoidCallback> get _keys => {
@@ -1045,6 +1093,60 @@ class _PlayerScreenState extends State<PlayerScreen> {
   MediaItem? _show;
   Map<String, dynamic>? _showDetails;
   int? _episodesSeason;
+  int? _episodesSeriesId;
+  bool _episodesLoading = false;
+  bool _episodesFailed = false;
+  final Map<int, Map<int, ({String? still, String? name, String? overview})>> _episodeStills = {};
+
+  Future<void> _loadEpisodeStills(int sid, int season) async {
+    if (!app.tmdb.enabled || _episodeStills.containsKey(season)) return;
+    final show = _show;
+    if (show == null) return;
+    _episodeStills[season] = const {};
+    var id = int.tryParse(showTmdbFrom(_showDetails, show) ?? current.tmdb ?? '');
+    if (id == null || id <= 0) {
+      final found = await app.tmdb.fetch(
+        type: 'tv', cacheKey: 'series:$sid', title: show.name,
+        year: show.year, language: app.locale.languageCode,
+      );
+      if (!mounted || _episodesSeriesId != sid) return;
+      id = found?.id;
+    }
+    if (id == null || id <= 0) return;
+    final stills = await app.tmdb.season(id, season, app.locale.languageCode);
+    if (!mounted || _episodesSeriesId != sid) return;
+    setState(() => _episodeStills[season] = stills);
+  }
+
+  Future<void> _loadEpisodes(int sid) async {
+    if (_episodesLoading) return;
+    setState(() { _episodesLoading = true; _episodesFailed = false; });
+    try {
+      final details = await app.catalog.details(
+        'series:$sid', () => app.api.seriesInfo(sid),
+        maxAge: const Duration(hours: 6),
+        cacheUsable: (data) => parseEpisodes(data).isNotEmpty,
+      );
+      if (!mounted || _episodesSeriesId != sid) return;
+      final eps = parseEpisodes(details);
+      final season = eps.any((e) => e.season == current.season)
+          ? current.season : (eps.isEmpty ? null : eps.first.season);
+      setState(() {
+        _showDetails = details;
+        _allEpisodes = eps;
+        _episodesSeason = season;
+      });
+      final show = _show;
+      if (show != null && app.importTraktEpisodes(show, showTmdbFrom(details, show), eps) > 0) {
+        app.bumpProgress();
+      }
+      if (season != null) unawaited(_loadEpisodeStills(sid, season));
+    } catch (_) {
+      if (mounted && _episodesSeriesId == sid) setState(() => _episodesFailed = true);
+    } finally {
+      if (mounted && _episodesSeriesId == sid) setState(() => _episodesLoading = false);
+    }
+  }
 
   bool get _anyPanel => _panel || _episodesOpen || _channelsOpen;
 
@@ -1080,27 +1182,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _openEpisodes() {
     final sid = current.seriesId;
     if (sid == null) return;
-    if (_allEpisodes == null) {
+    if (_episodesSeriesId != sid) {
+      _episodesSeriesId = sid;
       _showDetails = app.catalog.cachedDetails('series:$sid');
-      _allEpisodes = _showDetails == null ? const [] : parseEpisodes(_showDetails!);
+      _allEpisodes = _showDetails == null ? null : parseEpisodes(_showDetails!);
       _show = app.catalog.item(MediaKind.series, sid);
+      _episodeStills.clear();
     }
-    _episodesSeason = current.season;
-    setState(() {
-      _episodesOpen = !_episodesOpen;
-      _panel = false;
-    });
+    final eps = _allEpisodes ?? const <EpisodeInfo>[];
+    _episodesSeason = eps.any((e) => e.season == current.season)
+        ? current.season : (eps.isEmpty ? null : eps.first.season);
+    setState(() { _episodesOpen = !_episodesOpen; _panel = false; });
+    if (!_episodesOpen) return;
+    final show = _show;
+    if (show != null && app.importTraktEpisodes(show, showTmdbFrom(_showDetails, show), eps) > 0) {
+      app.bumpProgress();
+    }
+    if (eps.isEmpty) {
+      unawaited(_loadEpisodes(sid));
+    } else if (_episodesSeason case final season?) {
+      unawaited(_loadEpisodeStills(sid, season));
+    }
   }
 
   /// Jumps to another episode from the in-player episodes panel.
-  void _switchEpisode(int index) {
+  Future<void> _switchEpisode(int index) async {
     final show = _show;
     final eps = _allEpisodes;
-    if (show == null || eps == null) return;
+    if (show == null || eps == null || index < 0 || index >= eps.length) return;
+    final session = _session;
+    final episode = eps[index];
+    final saved = app.progress.get(episodeKey(episode.id));
+    final start = await askResume(context, saved,
+        '${show.title} · S${episode.season}:E${episode.number}');
+    if (!mounted || _closing || session != _session || start == null) return;
     _save();
     _scrobble('stop');
-    final saved = app.progress.get(episodeKey(eps[index].id));
-    final start = (saved != null && !saved.watched && !saved.queued) ? saved.positionMs : 0;
     final r = episodeRequestAt(show, _showDetails, eps, index, startMs: start);
     setState(() {
       current = r;
@@ -1508,7 +1625,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onChangeStart: (v) => setState(() => _dragValue = v),
                 onChanged: (v) => setState(() => _dragValue = v),
                 onChangeEnd: (v) {
-                  player.seek(Duration(milliseconds: (v * durMs).round()));
+                  unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
                   setState(() => _dragValue = null);
                   _poke();
                 },
@@ -1679,7 +1796,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       top: 0,
       bottom: 0,
       end: 0,
-      width: 430,
+      width: MediaQuery.sizeOf(context).width < 480 ? MediaQuery.sizeOf(context).width * 0.92 : 430,
       child: Material(
         color: kSurface.withValues(alpha: 0.97),
         child: Column(children: [
@@ -1694,13 +1811,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   underline: const SizedBox.shrink(),
                   dropdownColor: kSurface2,
                   items: [for (final n in seasons) DropdownMenuItem(value: n, child: Text('${s.season} $n'))],
-                  onChanged: (v) => setState(() => _episodesSeason = v),
+                  onChanged: (v) {
+                    setState(() => _episodesSeason = v);
+                    if (v != null && current.seriesId != null) unawaited(_loadEpisodeStills(current.seriesId!, v));
+                  },
                 ),
               IconButton(onPressed: () => setState(() => _episodesOpen = false), icon: const Icon(Icons.close_rounded)),
             ]),
           ),
-          if (eps.isEmpty)
-            Padding(padding: const EdgeInsets.all(24), child: Text(s.noEpisodes, style: const TextStyle(color: kMuted)))
+          if (_episodesLoading)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (eps.isEmpty)
+            Expanded(child: Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(_episodesFailed ? (s.ar ? 'تعذّر تحميل الحلقات.' : 'Could not load episodes.')
+                    : (s.ar ? 'لم يرسل المزود حلقات لهذا المسلسل.' : 'The provider returned no episodes.'),
+                  textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(onPressed: () => _loadEpisodes(current.seriesId!),
+                    icon: const Icon(Icons.refresh_rounded), label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
+              ]),
+            )))
           else
             Expanded(
               child: ListView.builder(
@@ -1729,7 +1861,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             width: 150,
                             height: 84,
                             child: Stack(fit: StackFit.expand, children: [
-                              NetImage(e.image ?? _show?.backdrop ?? _show?.image, decodeWidth: 160),
+                              NetImage(_episodeStills[e.season]?[e.number]?.still ?? e.image ?? _show?.backdrop ?? _show?.image, decodeWidth: 160),
                               if (frac > 0)
                                 Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
                             ]),
@@ -1743,6 +1875,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontWeight: FontWeight.w700, color: isCur ? kAccent : Colors.white)),
+                            if (isCur)
+                              Text(s.ar ? 'قيد المشاهدة' : 'Now playing', style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
                             if (e.durationSecs != null)
                               Text(s.minutes((e.durationSecs! / 60).round()),
                                   style: const TextStyle(color: kMuted, fontSize: 12)),
