@@ -45,7 +45,7 @@ Keep provider credentials private. The application stores account settings and v
 http://127.0.0.1:43877/callback
 ```
 
-The PKCE flow does not require a client secret. Sahra currently sends playback activity when it can identify the title; importing an existing Trakt watch history and full two-way history synchronization are not yet implemented.
+The PKCE flow does not require a client secret. Sahra sends playback activity when it can identify the title and imports watched status from Trakt for titles with matching TMDB IDs. It preserves newer local viewing progress. Existing locally watched history is not automatically uploaded, so full two-way history synchronization is not yet implemented.
 
 **TMDB:** Add your own API key in Settings to enable supported metadata and artwork features. Availability depends on the provider data, matching and network access.
 

@@ -26,6 +26,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   final _sc = SmoothScrollController();
   @override
   void dispose() {
+    app.traktTick.removeListener(_onTraktChanged);
     _sc.dispose();
     super.dispose();
   }
@@ -55,15 +56,24 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    app.traktTick.addListener(_onTraktChanged);
     final cached = app.catalog.cachedDetails('series:${widget.item.id}');
     if (cached != null) _apply(cached);
     _load();
+  }
+
+  void _onTraktChanged() {
+    if (!mounted) return;
+    if (app.importTraktEpisodes(widget.item, showTmdbFrom(_details, widget.item), _episodes) > 0) {
+      app.bumpProgress();
+    }
   }
 
   void _apply(Map<String, dynamic> d) {
     _details = d;
     _episodes = parseEpisodes(d);
     app.progress.setSeriesTotal(widget.item.id, _episodes.length);
+    _onTraktChanged();
     if (_episodes.isNotEmpty && (_season == null || !_episodes.any((e) => e.season == _season))) {
       _season = _episodes[nextEpisodeIndex(widget.item.id, _episodes)].season;
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -24,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   String _section = 'account';
   bool _tmdbTesting = false;
+  bool _traktSyncing = false;
   bool? _tmdbOk;
   String? _tmdbStatus;
 
@@ -274,6 +277,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                   SizedBox(height: 10),
                   Text(s.traktScrobbleNote, style: TextStyle(color: kMuted, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Text(s.ar ? 'تظهر علامات المشاهدة عند فتح العمل المطابق بمعرّف TMDB، مع الاحتفاظ بالتقدم المحلي الأحدث.' : 'Watched marks are imported on opening a title with a matching TMDB ID; newer local progress is preserved.',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: _traktSyncing ? null : () async {
+                      setState(() => _traktSyncing = true);
+                      final ok = await app.syncTraktWatched(force: true);
+                      if (!mounted) return;
+                      setState(() => _traktSyncing = false);
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok
+                          ? (s.ar ? 'تم تحديث سجل Trakt.' : 'Trakt watch history updated.')
+                          : (s.ar ? 'تعذر تحديث سجل Trakt، حاول مرة أخرى.' : 'Could not refresh Trakt history. Try again.'))));
+                    },
+                    icon: const Icon(Icons.sync_rounded),
+                    label: Text(s.ar ? 'مزامنة المشاهدة' : 'Sync watched history'),
+                  ),
                 ] else ...[
                   Text(
                     s.ar ? 'في إعدادات تطبيق Trakt للتطوير، أضف Redirect URI التالي، ثم أدخل Client ID. لا تحتاج Client Secret.'
@@ -302,6 +322,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                       if (!context.mounted) return;
                       setState(() {});
+                      if (ok == true) unawaited(app.syncTraktWatched(force: true));
                       if (ok != true) {
                         ScaffoldMessenger.of(context)
                             .showSnackBar(SnackBar(content: Text(s.traktFailed)));

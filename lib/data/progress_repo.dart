@@ -12,6 +12,11 @@ class SeriesProgress {
   bool get finished => total != null && total! > 0 && watched >= total!;
 }
 
+/// Imported history must not overwrite newer local rewatch progress.
+bool shouldImportTraktWatch(ProgressEntry? existing, int watchedAt) =>
+    existing == null ||
+    (!existing.watched && (existing.queued || existing.updatedAt < watchedAt));
+
 /// Local watch-progress store. Every write is synchronous and durable.
 class ProgressRepo {
   final Db db;
