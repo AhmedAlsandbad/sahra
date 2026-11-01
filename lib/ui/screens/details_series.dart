@@ -152,6 +152,8 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     final it = widget.item;
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final side = compact ? 18.0 : 40.0;
     final info = _info;
     final seasons = _episodes.map((e) => e.season).toSet().toList()..sort();
 
@@ -215,6 +217,12 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                       progress: resumable ? nextProg!.fraction : null,
                       onPressed: next == null ? null : () => _play(nextIdx, ask: false),
                     ),
+                    if (resumable)
+                      SecondaryButton(
+                        icon: Icons.replay_rounded,
+                        label: s.startOver,
+                        onPressed: () => _play(nextIdx, fromStart: true),
+                      ),
                     if (toStr(info['youtube_trailer']) case final yt?)
                       SecondaryButton(
                         icon: Icons.smart_display_rounded,
@@ -244,12 +252,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               // ---- Episodes header + season picker
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(40, 20, 40, 8),
-                  child: Row(
+                  padding: EdgeInsets.fromLTRB(side, 20, side, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(s.ar ? 'الحلقات' : 'Episodes',
                           style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                      Spacer(),
                       if (_season != null && _episodes.isNotEmpty)
                         Builder(builder: (context) {
                           final inSeason = _episodes.where((e) => e.season == _season).toList();
@@ -316,7 +327,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                 )
               else
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(40, 8, 40, 10),
+                  padding: EdgeInsets.fromLTRB(side, 8, side, 10),
                   sliver: SliverGrid.builder(
                     gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                       maxCrossAxisExtent: 330,
