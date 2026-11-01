@@ -1748,7 +1748,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       top: 0,
       bottom: 0,
       right: 0,
-      width: 380,
+      width: (MediaQuery.sizeOf(context).width * 0.92).clamp(0.0, 380.0),
       child: Material(
         color: kSurface.withValues(alpha: 0.97),
         child: Column(children: [
@@ -2079,7 +2079,7 @@ class _ControlsPanel extends StatelessWidget {
     return Directionality(
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
       child: Container(
-        width: 320,
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 320.0),
         padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
           color: kSurface.withValues(alpha: 0.95),
