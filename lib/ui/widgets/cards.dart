@@ -362,16 +362,18 @@ class _ShelfRowState extends State<ShelfRow> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.count == 0) return SizedBox.shrink();
+    if (widget.count == 0) return const SizedBox.shrink();
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final sidePadding = compact ? 18.0 : 32.0;
     return Padding(
-      padding: EdgeInsets.only(top: 26),
+      padding: EdgeInsets.only(top: compact ? 20 : 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: 32),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding),
             child: Text(widget.title,
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                style: TextStyle(fontSize: compact ? 17 : 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(height: 12),
           MouseRegion(
@@ -384,16 +386,16 @@ class _ShelfRowState extends State<ShelfRow> {
                   ListView.separated(
                     controller: _ctrl,
                     scrollDirection: Axis.horizontal,
-                    padding: EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                    padding: EdgeInsets.symmetric(horizontal: sidePadding, vertical: 6),
                     itemCount: widget.count,
-                    separatorBuilder: (_, __) => SizedBox(width: 16),
+                    separatorBuilder: (_, __) => SizedBox(width: compact ? 10 : 16),
                     itemBuilder: (c, i) => RepaintBoundary(
                       child: SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
                     ),
                   ),
                   // Physical left / right arrows regardless of text direction.
-                  _arrow(Icons.chevron_left_rounded, -1, left: true),
-                  _arrow(Icons.chevron_right_rounded, 1, left: false),
+                  if (!compact) _arrow(Icons.chevron_left_rounded, -1, left: true),
+                  if (!compact) _arrow(Icons.chevron_right_rounded, 1, left: false),
                 ],
               ),
             ),
