@@ -252,7 +252,10 @@ class _HeroCarouselState extends State<HeroCarousel> {
   Widget build(BuildContext context) {
     final items = widget.items;
     final size = MediaQuery.sizeOf(context);
-    final h = (size.height * 0.56).clamp(340.0, 600.0);
+    final compact = size.width < 600;
+    final h = compact
+        ? (size.height * 0.55).clamp(300.0, 440.0)
+        : (size.height * 0.56).clamp(340.0, 600.0);
     return MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
@@ -271,7 +274,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
                   builder: (c, child) {
                     var page = _index.toDouble();
                     if (_ctrl.hasClients && _ctrl.position.haveDimensions) page = _ctrl.page ?? page;
-                    final t = (1 - (page - i).abs() * 0.08).clamp(0.9, 1.0);
+                    final t = compact ? 1.0 : (1 - (page - i).abs() * 0.08).clamp(0.9, 1.0);
                     return Transform.scale(scale: t, child: child);
                   },
                   child: Padding(
@@ -289,7 +292,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
                   ),
                 ),
               ),
-              if (items.length > 1) ...[
+              if (items.length > 1 && !compact) ...[
                 Positioned(left: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_left_rounded, () => _go((_index - 1 + items.length) % items.length)))),
                 Positioned(right: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_right_rounded, () => _go((_index + 1) % items.length)))),
               ],
@@ -412,6 +415,7 @@ class _HeroBannerState extends State<HeroBanner> {
     final size = MediaQuery.sizeOf(context);
     final h = widget.height ?? (size.height * 0.62).clamp(380.0, 640.0);
     final plot = _tmdb?.overview ?? it.plot;
+    final compact = size.width < 600;
 
     return SizedBox(
       height: h,
@@ -420,16 +424,16 @@ class _HeroBannerState extends State<HeroBanner> {
         children: [
           ArtBackdrop(hd: _tmdb?.backdrop, fallback: it.backdrop, poster: _tmdb?.poster ?? it.image),
           PositionedDirectional(
-            start: 40,
-            bottom: 44,
-            width: min(560.0, size.width * 0.55),
+            start: compact ? 20 : 40,
+            bottom: compact ? 24 : 44,
+            width: compact ? size.width * 0.72 : min(560.0, size.width * 0.55),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (_tmdb?.logo != null)
                   ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: 130, maxWidth: 420),
+                    constraints: BoxConstraints(maxHeight: compact ? 78 : 130, maxWidth: compact ? size.width * 0.7 : 420),
                     child: NetImage(_tmdb!.logo, fit: BoxFit.contain,
                         alignment: AlignmentDirectional.centerStart.resolve(Directionality.of(context))),
                   )
@@ -438,7 +442,7 @@ class _HeroBannerState extends State<HeroBanner> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 42, fontWeight: FontWeight.w900, height: 1.1,
+                          fontSize: compact ? 26 : 42, fontWeight: FontWeight.w900, height: 1.1,
                           shadows: [Shadow(blurRadius: 18, color: Colors.black54)])),
                 SizedBox(height: 12),
                 Wrap(
@@ -456,11 +460,11 @@ class _HeroBannerState extends State<HeroBanner> {
                 if (plot != null) ...[
                   SizedBox(height: 10),
                   Text(plot,
-                      maxLines: 3,
+                      maxLines: compact ? 2 : 3,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.5, color: Color(0xE6FFFFFF))),
+                      style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),
                 ],
-                SizedBox(height: 20),
+                SizedBox(height: compact ? 12 : 20),
                 Wrap(
                   spacing: 10,
                   runSpacing: 8,
