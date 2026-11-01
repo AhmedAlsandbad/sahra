@@ -4,6 +4,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import 'smooth_scroll.dart';
 import '../../data/models.dart';
+import '../../state/app_state.dart';
 import 'cached_image.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
@@ -84,11 +85,49 @@ class PosterCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   NetImage(item.image, decodeWidth: 300, fallbackText: item.title),
+                  const Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x33000000), Colors.transparent, Color(0x66000000)],
+                            stops: [0, 0.42, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   if (item.hasRating)
                     PositionedDirectional(
                       top: 8,
                       start: 8,
                       child: _Badge(text: '★ ${item.rating.toStringAsFixed(1)}'),
+                    ),
+                  if (item.kind == MediaKind.movie)
+                    PositionedDirectional(
+                      top: 8,
+                      end: 8,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: AppState.instance.traktTick,
+                        builder: (context, _, __) {
+                          if (!AppState.instance.trakt.movieWatched(item.tmdb)) {
+                            return const SizedBox.shrink();
+                          }
+                          return Tooltip(
+                            message: S.of(context).ar ? 'تمت المشاهدة على Trakt' : 'Watched on Trakt',
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: kAccent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   if (badge != null)
                     PositionedDirectional(
