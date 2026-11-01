@@ -598,7 +598,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _closing = true;
-    if (_fullscreen) {
+    if (_fullscreen && Platform.isAndroid) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    } else if (_fullscreen && _desktop) {
       try {
         if (_fakeFullscreen) {
           windowManager.setTitleBarStyle(TitleBarStyle.normal);
@@ -881,7 +884,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _toggleFullscreen([bool? value]) async {
-    if (!_desktop || _fullscreenChanging) return;
+    if (_fullscreenChanging) return;
+    if (Platform.isAndroid) {
+      final next = value ?? !_fullscreen;
+      await SystemChrome.setPreferredOrientations(next
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : DeviceOrientation.values);
+      await SystemChrome.setEnabledSystemUIMode(next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      if (mounted) setState(() => _fullscreen = next);
+      return;
+    }
+    if (!_desktop) return;
     _fullscreenChanging = true;
     try {
       final currentState = await windowManager.isFullScreen() || _fakeFullscreen;
@@ -1580,7 +1593,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               if (_desktop) _btn(Icons.picture_in_picture_alt_rounded, _togglePip, tip: 'P'),
-              if (_desktop)
+              if (_desktop || Platform.isAndroid)
                 _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, () => _toggleFullscreen(),
                     tip: _fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen'), size: 32),
             ]),
@@ -1735,7 +1748,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       top: 0,
       bottom: 0,
       right: 0,
-      width: 380,
+      width: (MediaQuery.sizeOf(context).width * 0.92).clamp(0.0, 380.0),
       child: Material(
         color: kSurface.withValues(alpha: 0.97),
         child: Column(children: [
@@ -2066,7 +2079,7 @@ class _ControlsPanel extends StatelessWidget {
     return Directionality(
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
       child: Container(
-        width: 320,
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 320.0),
         padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
           color: kSurface.withValues(alpha: 0.95),

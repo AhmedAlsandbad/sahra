@@ -4,6 +4,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import 'smooth_scroll.dart';
 import '../../data/models.dart';
+import '../../state/app_state.dart';
 import 'cached_image.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
@@ -84,11 +85,54 @@ class PosterCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   NetImage(item.image, decodeWidth: 300, fallbackText: item.title),
+                  const Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x33000000), Colors.transparent, Color(0x66000000)],
+                            stops: [0, 0.42, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   if (item.hasRating)
                     PositionedDirectional(
                       top: 8,
                       start: 8,
                       child: _Badge(text: '★ ${item.rating.toStringAsFixed(1)}'),
+                    ),
+                  if (item.kind == MediaKind.movie)
+                    PositionedDirectional(
+                      top: 8,
+                      end: 8,
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          AppState.instance.traktTick,
+                          AppState.instance.progressTick,
+                        ]),
+                        builder: (context, _) {
+                          final app = AppState.instance;
+                          final local = app.progress.get(movieKey(item.id))?.watched ?? false;
+                          if (!local && !app.trakt.movieWatched(item.tmdb)) {
+                            return const SizedBox.shrink();
+                          }
+                          return Tooltip(
+                            message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: kAccent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   if (badge != null)
                     PositionedDirectional(
@@ -362,16 +406,18 @@ class _ShelfRowState extends State<ShelfRow> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.count == 0) return SizedBox.shrink();
+    if (widget.count == 0) return const SizedBox.shrink();
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final sidePadding = compact ? 18.0 : 32.0;
     return Padding(
-      padding: EdgeInsets.only(top: 26),
+      padding: EdgeInsets.only(top: compact ? 20 : 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: 32),
+            padding: EdgeInsets.symmetric(horizontal: sidePadding),
             child: Text(widget.title,
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                style: TextStyle(fontSize: compact ? 17 : 19, fontWeight: FontWeight.w800)),
           ),
           SizedBox(height: 12),
           MouseRegion(
@@ -384,16 +430,16 @@ class _ShelfRowState extends State<ShelfRow> {
                   ListView.separated(
                     controller: _ctrl,
                     scrollDirection: Axis.horizontal,
-                    padding: EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                    padding: EdgeInsets.symmetric(horizontal: sidePadding, vertical: 6),
                     itemCount: widget.count,
-                    separatorBuilder: (_, __) => SizedBox(width: 16),
+                    separatorBuilder: (_, __) => SizedBox(width: compact ? 10 : 16),
                     itemBuilder: (c, i) => RepaintBoundary(
                       child: SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
                     ),
                   ),
                   // Physical left / right arrows regardless of text direction.
-                  _arrow(Icons.chevron_left_rounded, -1, left: true),
-                  _arrow(Icons.chevron_right_rounded, 1, left: false),
+                  if (!compact) _arrow(Icons.chevron_left_rounded, -1, left: true),
+                  if (!compact) _arrow(Icons.chevron_right_rounded, 1, left: false),
                 ],
               ),
             ),

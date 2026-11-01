@@ -185,6 +185,8 @@ class _LiveScreenState extends State<LiveScreen> {
 
   Widget _grid(BuildContext context) {
     final s = S.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_channelFilter);
     final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
 
@@ -192,7 +194,7 @@ class _LiveScreenState extends State<LiveScreen> {
       controller: _scroll,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(28, 16, 28, 6),
+          padding: EdgeInsets.fromLTRB(side, 16, side, 6),
           sliver: SliverToBoxAdapter(
             child: Wrap(
               spacing: 16,
@@ -218,7 +220,7 @@ class _LiveScreenState extends State<LiveScreen> {
                   label: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview'),
                 ),
                 SizedBox(
-                  width: 260,
+                  width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
                     controller: _channelFilterController,
                     onChanged: (v) => setState(() => _channelFilter = v),
@@ -246,7 +248,7 @@ class _LiveScreenState extends State<LiveScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(28, 10, 28, 48),
+            padding: EdgeInsets.fromLTRB(side, 12, side, 48),
             sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 200,

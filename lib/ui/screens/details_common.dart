@@ -43,7 +43,10 @@ class DetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final dir = Directionality.of(context);
-    final h = (size.height * 0.68).clamp(420.0, 720.0);
+    final compact = size.width < 600;
+    final h = compact
+        ? (size.height * 0.78).clamp(480.0, 620.0)
+        : (size.height * 0.68).clamp(420.0, 720.0);
     return SizedBox(
       height: h,
       child: Stack(
@@ -69,16 +72,16 @@ class DetailHeader extends StatelessWidget {
               ),
             ),
           PositionedDirectional(
-            start: 40,
-            bottom: 36,
-            width: min(620.0, size.width * 0.62),
+            start: compact ? 20 : 40,
+            bottom: compact ? 24 : 36,
+            width: compact ? size.width - 40 : min(620.0, size.width * 0.62),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (logo != null)
                   ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: 140, maxWidth: 440),
+                    constraints: BoxConstraints(maxHeight: compact ? 80 : 140, maxWidth: compact ? size.width - 40 : 440),
                     child: NetImage(logo,
                         fit: BoxFit.contain,
                         alignment: AlignmentDirectional.centerStart.resolve(dir)),
@@ -88,23 +91,25 @@ class DetailHeader extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 40,
+                          fontSize: compact ? 27 : 40,
                           fontWeight: FontWeight.w900,
                           height: 1.1,
                           shadows: [Shadow(blurRadius: 18, color: Colors.black54)])),
                 SizedBox(height: 12),
                 if (meta.isNotEmpty)
                   Text(meta.join('  •  '),
-                      style: TextStyle(color: Color(0xD9FFFFFF), fontSize: 14.5)),
+                      maxLines: compact ? 2 : 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: const Color(0xD9FFFFFF), fontSize: compact ? 13 : 14.5)),
                 if (plot != null) ...[
                   SizedBox(height: 12),
                   Text(plot!,
-                      maxLines: 4,
+                      maxLines: compact ? 2 : 4,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.55, color: Color(0xE6FFFFFF))),
+                      style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),
                 ],
-                SizedBox(height: 20),
-                Wrap(spacing: 12, runSpacing: 10, children: actions),
+                SizedBox(height: compact ? 12 : 20),
+                Wrap(spacing: 8, runSpacing: 8, children: actions),
                 if (below != null) ...[SizedBox(height: 14), below!],
               ],
             ),
@@ -131,8 +136,9 @@ class PlayButton extends StatelessWidget {
         children: [
           Icon(Icons.play_arrow_rounded, size: 28),
           SizedBox(width: 6),
-          Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          if (progress != null && progress! > 0) ...[
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+          if (progress != null && progress! > 0 && MediaQuery.sizeOf(context).width >= 600) ...[
             SizedBox(width: 12),
             SizedBox(
               width: 60,
@@ -179,7 +185,8 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(40, 28, 40, 14),
+        padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 28,
+            MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 14),
         child: Text(text, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
       );
 }
@@ -196,7 +203,8 @@ class CastSection extends StatelessWidget {
     if (cast.isEmpty) {
       if (fallback == null) return SizedBox.shrink();
       return Padding(
-        padding: EdgeInsets.fromLTRB(40, 20, 40, 0),
+        padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 20,
+            MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 0),
         child: Text.rich(TextSpan(children: [
           TextSpan(text: '${s.cast}: ', style: TextStyle(color: kMuted)),
           TextSpan(text: fallback),
@@ -211,7 +219,7 @@ class CastSection extends StatelessWidget {
           height: 170,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: 40),
+            padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 600 ? 18 : 40),
             itemCount: cast.length,
             separatorBuilder: (_, __) => SizedBox(width: 18),
             itemBuilder: (context, i) {
@@ -279,7 +287,7 @@ class MoreLikeThis extends StatelessWidget {
           height: 290,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: 40),
+            padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 600 ? 18 : 40),
             itemCount: items.length,
             separatorBuilder: (_, __) => SizedBox(width: 16),
             itemBuilder: (c, i) => SizedBox(

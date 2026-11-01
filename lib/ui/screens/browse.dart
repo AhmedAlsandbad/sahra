@@ -175,6 +175,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   Widget _grid(BuildContext context) {
     final s = S.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_itemFilter);
     final list = f.isEmpty ? _items : _items.where((m) => m.norm.contains(f)).toList();
 
@@ -182,7 +184,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       controller: _scroll,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(28, 18, 28, 6),
+          padding: EdgeInsets.fromLTRB(side, 16, side, 6),
           sliver: SliverToBoxAdapter(
             child: Wrap(
               spacing: 16,
@@ -192,7 +194,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
                 Text(s.items(list.length), style: const TextStyle(color: kMuted)),
                 SizedBox(
-                  width: 260,
+                  width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
                     controller: _itemFilterController,
                     onChanged: (v) => setState(() => _itemFilter = v),
@@ -223,7 +225,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(28, 12, 28, 48),
+            padding: EdgeInsets.fromLTRB(side, 12, side, 48),
             sliver: SliverGrid.builder(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 180,

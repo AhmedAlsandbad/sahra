@@ -30,8 +30,8 @@ Future<void> main() async {
     MediaKit.ensureInitialized();
     // Keep more decoded posters in memory so going back never re-decodes.
     PaintingBinding.instance.imageCache
-      ..maximumSize = 1500
-      ..maximumSizeBytes = 350 << 20;
+      ..maximumSize = Platform.isAndroid ? 400 : 1500
+      ..maximumSizeBytes = (Platform.isAndroid ? 80 : 350) << 20;
     if (Platform.isWindows || Platform.isMacOS) {
       try {
         await windowManager.ensureInitialized();
