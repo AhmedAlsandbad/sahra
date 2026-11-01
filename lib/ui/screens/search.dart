@@ -66,6 +66,8 @@ class SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final side = compact ? 18.0 : 32.0;
     final movies = dedupeItems(_results.where((r) => r.kind == MediaKind.movie));
     final series = dedupeItems(_results.where((r) => r.kind == MediaKind.series));
     final live = _results.where((r) => r.kind == MediaKind.live).toList();
@@ -80,19 +82,19 @@ class SearchScreenState extends State<SearchScreen> {
       if (items.isEmpty) return const [];
       return [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(32, 28, 32, 12),
+          padding: EdgeInsets.fromLTRB(side, 24, side, 12),
           sliver: SliverToBoxAdapter(
             child: Text('$title  (${items.length})',
                 style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
           ),
         ),
         SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+          padding: EdgeInsets.symmetric(horizontal: side),
           sliver: SliverGrid.builder(
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: channel ? 210 : 165,
+              maxCrossAxisExtent: compact ? (channel ? 165 : 150) : (channel ? 210 : 165),
               mainAxisSpacing: channel ? 16 : 20,
-              crossAxisSpacing: 16,
+              crossAxisSpacing: compact ? 10 : 16,
               childAspectRatio: channel ? 1.25 : 0.56,
             ),
             itemCount: items.length,
@@ -108,20 +110,20 @@ class SearchScreenState extends State<SearchScreen> {
       controller: _sc,
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 0),
+          padding: EdgeInsets.fromLTRB(side, TopInset.of(context) + 16, side, 0),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(s.ar ? 'ابحث في سهرة' : 'Search Sahra',
-                    style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+                    style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _ctrl,
                   focusNode: _focus,
                   autofocus: false,
                   onChanged: _onChanged,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                  style: TextStyle(fontSize: compact ? 16 : 20, fontWeight: FontWeight.w600),
                   decoration: InputDecoration(
                     hintText: s.searchHint,
                     prefixIcon: const Icon(Icons.search_rounded, size: 26),
@@ -134,11 +136,11 @@ class SearchScreenState extends State<SearchScreen> {
                               _onChanged('');
                             },
                           ),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                    contentPadding: EdgeInsets.symmetric(vertical: compact ? 14 : 20, horizontal: 16),
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text(s.searchShortcut, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                if (!compact) Text(s.searchShortcut, style: const TextStyle(color: kMuted, fontSize: 12.5)),
                 const SizedBox(height: 14),
                 Wrap(spacing: 8, children: [
                   for (final (k, label, n) in [
