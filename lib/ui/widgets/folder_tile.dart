@@ -148,6 +148,7 @@ class FolderDrawerLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final drawerWidth = (MediaQuery.sizeOf(context).width * 0.88).clamp(0.0, _width);
     return CallbackShortcuts(
       bindings: {if (open) const SingleActivator(LogicalKeyboardKey.escape): onClose},
       child: Stack(children: [
@@ -170,8 +171,8 @@ class FolderDrawerLayout extends StatelessWidget {
           curve: Curves.easeOutCubic,
           top: 0,
           bottom: 0,
-          start: open ? 0 : -_width - 20,
-          width: _width,
+          start: open ? 0 : -drawerWidth - 20,
+          width: drawerWidth,
           child: RepaintBoundary(child: Focus(autofocus: open, child: panel)),
         ),
       ]),
@@ -203,7 +204,7 @@ class FolderButton extends StatelessWidget {
             Icon(Icons.grid_view_rounded, size: 20, color: kAccent),
             const SizedBox(width: 10),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
+              constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width - 130).clamp(80.0, 360.0)),
               child: Text(label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
