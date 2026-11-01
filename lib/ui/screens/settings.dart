@@ -40,7 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _card(String title, List<Widget> children) => Container(
         margin: EdgeInsets.only(bottom: 18),
-        padding: EdgeInsets.all(22),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 16 : 22),
         decoration: BoxDecoration(
           color: kSurface,
           borderRadius: BorderRadius.circular(16),
@@ -69,7 +69,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     return ListView(
       controller: _sc,
-      padding: EdgeInsets.fromLTRB(32, TopInset.of(context) + 16, 32, 48),
+      padding: EdgeInsets.fromLTRB(
+          MediaQuery.sizeOf(context).width < 600 ? 18 : 32,
+          TopInset.of(context) + 16,
+          MediaQuery.sizeOf(context).width < 600 ? 18 : 32, 48),
       children: [
         Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
         SizedBox(height: 14),
@@ -394,7 +397,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               SizedBox(height: 8),
               Center(
-                child: Text('Sahra 0.7.0', style: TextStyle(color: kMuted, fontSize: 12)),
+                child: Text(s.appName, style: TextStyle(color: kMuted, fontSize: 12)),
               ),
             ],
           ),
@@ -404,14 +407,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _kv(String k, String v) => Padding(
-        padding: EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        padding: const EdgeInsets.only(bottom: 12),
+        child: LayoutBuilder(builder: (context, constraints) {
+          if (constraints.maxWidth < 360) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(k, style: TextStyle(color: kMuted)),
+              const SizedBox(height: 4),
+              SelectableText(v),
+            ]);
+          }
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(width: 130, child: Text(k, style: TextStyle(color: kMuted))),
             Expanded(child: SelectableText(v)),
-          ],
-        ),
+          ]);
+        }),
       );
 }
 
