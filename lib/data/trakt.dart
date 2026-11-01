@@ -60,6 +60,8 @@ class TraktService {
   Future<bool>? _watchedInFlight;
   int _accountGeneration = 0;
   Map<String, dynamic>? _watchedSnapshot;
+  Map<String, dynamic>? _movieIndexSnapshot;
+  final Map<int, int> _movieWatchIndex = {};
 
   String? get clientId => db.getKv('trakt_client_id');
   String? get clientSecret => db.getKv('trakt_client_secret');
@@ -76,6 +78,8 @@ class TraktService {
   void disconnect() {
     _accountGeneration++;
     _watchedSnapshot = null;
+    _movieIndexSnapshot = null;
+    _movieWatchIndex.clear();
     for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at']) {
       db.setKv(k, null);
     }
@@ -389,16 +393,25 @@ class TraktService {
   int? movieWatchedAt(String? tmdb) {
     final id = int.tryParse(tmdb ?? '');
     if (id == null || id <= 0) return null;
-    final movies = watchedSnapshot?['movies'];
-    if (movies is! List) return null;
-    for (final row in movies.whereType<Map>()) {
-      final movie = row['movie'];
-      final ids = movie is Map ? movie['ids'] : null;
-      if (ids is Map && toInt(ids['tmdb']) == id) {
-        return DateTime.tryParse('${row['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+    final snapshot = watchedSnapshot;
+    if (snapshot == null) return null;
+    if (!identical(_movieIndexSnapshot, snapshot)) {
+      _movieWatchIndex.clear();
+      final movies = snapshot['movies'];
+      if (movies is List) {
+        for (final row in movies.whereType<Map>()) {
+          final movie = row['movie'];
+          final ids = movie is Map ? movie['ids'] : null;
+          final movieId = ids is Map ? toInt(ids['tmdb']) : null;
+          if (movieId != null && movieId > 0) {
+            _movieWatchIndex[movieId] =
+                DateTime.tryParse('${row['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+          }
+        }
       }
+      _movieIndexSnapshot = snapshot;
     }
-    return null;
+    return _movieWatchIndex[id];
   }
 
   bool movieWatched(String? tmdb) => movieWatchedAt(tmdb) != null;
