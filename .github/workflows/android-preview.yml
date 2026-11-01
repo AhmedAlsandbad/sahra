@@ -23,7 +23,7 @@ jobs:
           python3 tool/patch_android.py
       - run: flutter pub get
       - name: Run focused tests
-        run: flutter test test/intro_timing_test.dart test/provider_response_test.dart
+        run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/responsive_navigation_test.dart
       - name: Build preview APK
         run: flutter build apk --release
       - uses: actions/upload-artifact@v4
