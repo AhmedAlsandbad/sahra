@@ -124,6 +124,8 @@ class _ShellState extends State<Shell> {
                 child: TopInset(value: 12, child: pages),
               ),
               bottomNavigationBar: NavigationBar(
+                height: 68,
+                labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
                 backgroundColor: kSurface,
                 indicatorColor: kAccent.withValues(alpha: 0.18),
                 selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : tabs.length,
@@ -133,8 +135,15 @@ class _ShellState extends State<Shell> {
                   } else {
                     showModalBottomSheet<void>(
                       context: context,
+                      showDragHandle: true,
                       builder: (sheetContext) => SafeArea(
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                            child: Align(alignment: AlignmentDirectional.centerStart,
+                              child: Text(s.ar ? 'استكشف سهرة' : 'Explore Sahra',
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+                          ),
                           for (final t in [_Tab.series, _Tab.movies, _Tab.settings])
                             ListTile(
                               leading: Icon(_meta(t, s).$1),
@@ -339,8 +348,13 @@ class _NavLinkState extends State<_NavLink> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Padding(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          decoration: BoxDecoration(
+            color: a ? kAccent.withValues(alpha: 0.12) : (_hover ? Colors.white.withValues(alpha: 0.05) : Colors.transparent),
+            borderRadius: BorderRadius.circular(14),
+          ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 160),
