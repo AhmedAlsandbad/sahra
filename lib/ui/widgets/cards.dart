@@ -109,14 +109,19 @@ class PosterCard extends StatelessWidget {
                     PositionedDirectional(
                       top: 8,
                       end: 8,
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: AppState.instance.traktTick,
-                        builder: (context, _, __) {
-                          if (!AppState.instance.trakt.movieWatched(item.tmdb)) {
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          AppState.instance.traktTick,
+                          AppState.instance.progressTick,
+                        ]),
+                        builder: (context, _) {
+                          final app = AppState.instance;
+                          final local = app.progress.get(movieKey(item.id))?.watched ?? false;
+                          if (!local && !app.trakt.movieWatched(item.tmdb)) {
                             return const SizedBox.shrink();
                           }
                           return Tooltip(
-                            message: S.of(context).ar ? 'تمت المشاهدة على Trakt' : 'Watched on Trakt',
+                            message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
                             child: Container(
                               padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
