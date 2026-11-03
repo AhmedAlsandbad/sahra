@@ -78,10 +78,20 @@ class XtreamApi {
   Future<Map<String, dynamic>> seriesInfo(int id) async {
     final j = await _get({'action': 'get_series_info', 'series_id': '$id'},
         timeout: const Duration(seconds: 30));
-    if (j is! Map || (j['episodes'] is! Map && j['episodes'] is! List)) {
+    if (j is! Map) throw XtreamException('Invalid series response from provider');
+    final result = Map<String, dynamic>.from(j);
+    final episodes = result['episodes'];
+    if (episodes is String) {
+      try {
+        result['episodes'] = jsonDecode(episodes);
+      } on FormatException {
+        throw XtreamException('Invalid episode data from provider');
+      }
+    }
+    if (result['episodes'] is! Map && result['episodes'] is! List) {
       throw XtreamException('Invalid series response from provider');
     }
-    return Map<String, dynamic>.from(j);
+    return result;
   }
 
   /// Now / next programmes for a live channel (titles are base64 on most panels).
