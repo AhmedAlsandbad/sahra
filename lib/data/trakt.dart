@@ -416,6 +416,29 @@ class TraktService {
 
   bool movieWatched(String? tmdb) => movieWatchedAt(tmdb) != null;
 
+  /// Match only an unambiguous watched show with the same title and year.
+  /// This is a fallback for providers that omit the TMDB identifier.
+  String? watchedShowTmdbByTitle(String title, String? year) {
+    final expectedYear = int.tryParse(year ?? '');
+    final normalized = normalizeForSearch(displayTitle(title));
+    if (expectedYear == null || expectedYear < 1900 || normalized.isEmpty) return null;
+    final shows = watchedSnapshot?['shows'];
+    if (shows is! List) return null;
+    int? match;
+    for (final row in shows.whereType<Map>()) {
+      final show = row['show'];
+      if (show is! Map || toInt(show['year']) != expectedYear) continue;
+      final remoteTitle = show['title'];
+      if (remoteTitle is! String || normalizeForSearch(displayTitle(remoteTitle)) != normalized) continue;
+      final ids = show['ids'];
+      final id = ids is Map ? toInt(ids['tmdb']) : null;
+      if (id == null || id <= 0) continue;
+      if (match != null && match != id) return null;
+      match = id;
+    }
+    return match?.toString();
+  }
+
   Map<String, int> watchedEpisodeTimes(String? tmdb) {
     final id = int.tryParse(tmdb ?? '');
     if (id == null || id <= 0) return const {};
