@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/db.dart';
+import '../core/normalize.dart' show extractYear;
 import '../core/theme.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
@@ -173,7 +174,7 @@ class AppState extends ChangeNotifier {
     final id = int.tryParse(tmdbId ?? '');
     final matchedId = id != null && id > 0
         ? '$id'
-        : trakt.watchedShowTmdbByTitle(show.title, show.year);
+        : trakt.watchedShowTmdbByTitle(show.title, show.year ?? extractYear(show.name));
     final watched = trakt.watchedEpisodeTimes(matchedId);
     if (watched.isEmpty) return 0;
     var imported = 0;
