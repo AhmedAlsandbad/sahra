@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -16,6 +18,13 @@ void main() {
     expect(() => withBody('{"error":"denied"}').seriesInfo(1), throwsA(isA<XtreamException>()));
     expect(() => withBody('null').seriesInfo(1), throwsA(isA<XtreamException>()));
     expect((await withBody('{"episodes":[]}').seriesInfo(1))['episodes'], isEmpty);
+  });
+  test('accepts JSON-encoded episode containers and rejects invalid ones', () async {
+    final body = jsonEncode({'episodes': jsonEncode({'1': [{'id': '101'}]})});
+    final result = await withBody(body).seriesInfo(1);
+    expect(parseEpisodes(result).single.id, 101);
+    expect(() => withBody(jsonEncode({'episodes': '{bad'})).seriesInfo(1),
+        throwsA(isA<XtreamException>()));
   });
   test('accepts list and indexed-object catalogs, including an empty list', () async {
     expect(await withBody('[]').list('get_live_streams'), isEmpty);
