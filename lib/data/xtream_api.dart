@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:http/http.dart' as http;
 
@@ -20,6 +21,21 @@ class XtreamException implements Exception {
   XtreamException(this.message);
   @override
   String toString() => message;
+}
+
+/// Safe, actionable categories that never expose provider URLs or credentials.
+enum SeriesLoadFailure { timeout, network, invalidResponse, server, unknown }
+
+SeriesLoadFailure classifySeriesLoadFailure(Object error) {
+  if (error is TimeoutException) return SeriesLoadFailure.timeout;
+  if (error is SocketException || error is http.ClientException) return SeriesLoadFailure.network;
+  if (error is FormatException) return SeriesLoadFailure.invalidResponse;
+  if (error is XtreamException) {
+    return error.message.startsWith('HTTP ')
+        ? SeriesLoadFailure.server
+        : SeriesLoadFailure.invalidResponse;
+  }
+  return SeriesLoadFailure.unknown;
 }
 
 /// Minimal Xtream Codes `player_api.php` client.
