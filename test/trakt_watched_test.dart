@@ -26,6 +26,7 @@ void main() {
     db.setKv('trakt_expires', '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 604800}');
     var broken = false;
     var movieId = 123;
+    var duplicateShow = false;
     final client = MockClient((request) async {
       if (broken) return http.Response('{}', 200);
       if (request.url.path.endsWith('/movies')) {
@@ -34,13 +35,15 @@ void main() {
         ]), 200);
       }
       return http.Response(jsonEncode([
-        {'show': {'ids': {'tmdb': 456}}, 'reset_at': '2025-01-01T00:00:00Z',
+        {'show': {'title': 'حالة خاصة', 'year': 2024, 'ids': {'tmdb': 456}}, 'reset_at': '2025-01-01T00:00:00Z',
          'seasons': [
            {'number': 1, 'episodes': [
              {'number': 1, 'last_watched_at': '2024-01-01T00:00:00Z'},
              {'number': 2, 'last_watched_at': '2025-02-01T00:00:00Z'}
            ]}
-         ]}
+         ]},
+        if (duplicateShow)
+          {'show': {'title': 'حالة خاصة', 'year': 2024, 'ids': {'tmdb': 999}}, 'seasons': []}
       ]), 200);
     });
     final trakt = TraktService(db, client);
@@ -49,10 +52,16 @@ void main() {
     expect(trakt.movieWatched('999'), isFalse);
     expect(trakt.watchedEpisodes('456'), {'1:2'});
     expect(trakt.watchedEpisodes('999'), isEmpty);
+    expect(trakt.watchedShowTmdbByTitle('حاله خاصه', '2024'), '456');
+    expect(trakt.watchedShowTmdbByTitle('حالة خاصة', null), isNull);
+    expect(trakt.watchedShowTmdbByTitle('حالة خاصة', '2023'), isNull);
+    expect(trakt.watchedShowTmdbByTitle('حالة مختلفة', '2024'), isNull);
+    duplicateShow = true;
     movieId = 789;
     expect(await trakt.refreshWatched(force: true), isTrue);
     expect(trakt.movieWatched('123'), isFalse);
     expect(trakt.movieWatched('789'), isTrue);
+    expect(trakt.watchedShowTmdbByTitle('حالة خاصة', '2024'), isNull);
     broken = true;
     expect(await trakt.refreshWatched(force: true), isFalse);
     expect(trakt.watchedEpisodes('456'), {'1:2'});
