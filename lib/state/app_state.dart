@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/db.dart';
+import '../core/normalize.dart' show extractYear;
 import '../core/theme.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
@@ -167,9 +168,14 @@ class AppState extends ChangeNotifier {
     return ok;
   }
 
-  /// Only import exact TMDB matches and never replace existing viewing progress.
-  int importTraktEpisodes(MediaItem show, String? tmdbId, List<EpisodeInfo> episodes) {
-    final watched = trakt.watchedEpisodeTimes(tmdbId);
+  /// Match by TMDB ID or an unambiguous exact title and year in Trakt history.
+  /// Existing newer local viewing progress is never replaced.
+  int importTraktEpisodes(MediaItem show, String? tmdbId, List<EpisodeInfo> episodes, {String? releaseYear}) {
+    final id = int.tryParse(tmdbId ?? '');
+    final matchedId = id != null && id > 0
+        ? '$id'
+        : trakt.watchedShowTmdbByTitle(show.title, show.year ?? releaseYear ?? extractYear(show.name));
+    final watched = trakt.watchedEpisodeTimes(matchedId);
     if (watched.isEmpty) return 0;
     var imported = 0;
     for (final e in episodes) {
