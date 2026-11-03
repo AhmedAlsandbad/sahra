@@ -6,6 +6,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/tmdb.dart';
+import '../../data/xtream_api.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
@@ -38,6 +39,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   List<MediaItem> _related = const [];
   bool _loading = true;
   bool _loadFailed = false;
+  SeriesLoadFailure? _loadIssue;
   int? _season;
   final Map<int, Map<int, ({String? still, String? name, String? overview})>> _stills = {};
 
@@ -82,8 +84,16 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     }
   }
 
+  String _loadFailureMessage(S s) => switch (_loadIssue) {
+    SeriesLoadFailure.timeout => s.ar ? 'المزود تأخر في الرد. جرّب مرة تانية.' : 'The provider took too long to respond. Try again.',
+    SeriesLoadFailure.network => s.ar ? 'تعذّر الاتصال بالمزود. تحقق من الاتصال وحاول مجددًا.' : 'Could not connect to the provider. Check your connection and try again.',
+    SeriesLoadFailure.invalidResponse => s.ar ? 'المزود رجّع بيانات حلقات غير صالحة لهذا المسلسل.' : 'The provider returned invalid episode data for this show.',
+    SeriesLoadFailure.server => s.ar ? 'المزود رفض طلب الحلقات أو رجّع خطأ. حاول مجددًا.' : 'The provider rejected the episode request or returned an error. Try again.',
+    _ => s.ar ? 'تعذّر تحميل الحلقات من المزود.' : 'Could not load episodes from the provider.',
+  };
+
   Future<void> _load() async {
-    setState(() { _loading = true; _loadFailed = false; });
+    setState(() { _loading = true; _loadFailed = false; _loadIssue = null; });
     try {
       final d = await app.catalog
           .details('series:${widget.item.id}', () => app.api.seriesInfo(widget.item.id),
@@ -91,8 +101,9 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               cacheUsable: (cached) => parseEpisodes(cached).isNotEmpty);
       if (!mounted) return;
       _apply(d);
-    } catch (_) {
+    } catch (error) {
       _loadFailed = true;
+      _loadIssue = classifySeriesLoadFailure(error);
     }
     if (!mounted) return;
     setState(() => _loading = false);
@@ -320,7 +331,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                           padding: const EdgeInsets.all(40),
                           child: Column(mainAxisSize: MainAxisSize.min, children: [
                             Text(_loadFailed
-                                ? (s.ar ? 'تعذّر تحميل الحلقات من المزود.' : 'Could not load episodes from the provider.')
+                                ? _loadFailureMessage(s)
                                 : (s.ar ? 'المزود لم يرجع حلقات لهذا المسلسل.' : 'The provider returned no episodes for this series.'),
                               textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
                             const SizedBox(height: 12),
