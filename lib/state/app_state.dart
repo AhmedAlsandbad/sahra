@@ -170,11 +170,11 @@ class AppState extends ChangeNotifier {
 
   /// Match by TMDB ID or an unambiguous exact title and year in Trakt history.
   /// Existing newer local viewing progress is never replaced.
-  int importTraktEpisodes(MediaItem show, String? tmdbId, List<EpisodeInfo> episodes) {
+  int importTraktEpisodes(MediaItem show, String? tmdbId, List<EpisodeInfo> episodes, {String? releaseYear}) {
     final id = int.tryParse(tmdbId ?? '');
     final matchedId = id != null && id > 0
         ? '$id'
-        : trakt.watchedShowTmdbByTitle(show.title, show.year ?? extractYear(show.name));
+        : trakt.watchedShowTmdbByTitle(show.title, show.year ?? releaseYear ?? extractYear(show.name));
     final watched = trakt.watchedEpisodeTimes(matchedId);
     if (watched.isEmpty) return 0;
     var imported = 0;
