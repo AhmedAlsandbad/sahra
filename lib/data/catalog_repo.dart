@@ -159,6 +159,9 @@ class CatalogRepo {
     }
     try {
       final fresh = await fetch();
+      // A temporarily empty or malformed provider response must not replace
+      // a previously usable episode list.
+      if (canUseCache && cacheUsable != null && !cacheUsable(fresh)) return cached!;
       db.raw.execute(
         'INSERT INTO details(key, json, fetched_at) VALUES(?, ?, ?) '
         'ON CONFLICT(key) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at',
