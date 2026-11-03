@@ -44,7 +44,7 @@ void main() {
          ]},
         if (duplicateShow)
           {'show': {'title': 'حالة خاصة', 'year': 2024, 'ids': {'tmdb': 999}}, 'seasons': []}
-      ]), 200);
+      ]), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     final trakt = TraktService(db, client);
     expect(await trakt.refreshWatched(force: true), isTrue);
