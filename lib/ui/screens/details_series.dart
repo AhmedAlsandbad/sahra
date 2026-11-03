@@ -64,7 +64,10 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
 
   void _onTraktChanged() {
     if (!mounted) return;
-    if (app.importTraktEpisodes(widget.item, showTmdbFrom(_details, widget.item), _episodes) > 0) {
+    final releaseYear = extractYear(toStr(_info['releaseDate']) ??
+        toStr(_info['release_date']) ?? toStr(_info['year']));
+    if (app.importTraktEpisodes(widget.item, showTmdbFrom(_details, widget.item), _episodes,
+            releaseYear: releaseYear) > 0) {
       app.bumpProgress();
     }
   }
