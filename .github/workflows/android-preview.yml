@@ -26,9 +26,12 @@ jobs:
         run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/responsive_navigation_test.dart
       - name: Build preview APK
         run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+      # A full Actions artifact quota must not hide a successful build/test.
+      - name: Upload optional preview
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Sahra-Android-preview
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
