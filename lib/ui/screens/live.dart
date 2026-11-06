@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/layout.dart';
@@ -24,6 +26,7 @@ class LiveScreen extends StatefulWidget {
 
 const _favId = '__fav__';
 const _recentId = '__recent__';
+const _allId = '__all_channels__';
 
 class _LiveScreenState extends State<LiveScreen> {
   final app = AppState.instance;
@@ -39,6 +42,45 @@ class _LiveScreenState extends State<LiveScreen> {
   final _scroll = SmoothScrollController();
   final _folderScroll = SmoothScrollController();
   final _channelFilterController = TextEditingController();
+  static const _pageSize = 160;
+  bool _allHasMore = false;
+  int _allTotal = 0;
+  int _totalLive = 0;
+  Timer? _filterTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_loadMoreOnScroll);
+  }
+
+  void _loadMoreOnScroll() {
+    if (!mounted || _sel != _allId || !_allHasMore || !_scroll.hasClients) return;
+    if (_scroll.position.extentAfter > 800) return;
+    setState(() => _loadAllPage());
+  }
+
+  void _loadAllPage({bool reset = false}) {
+    if (reset) {
+      _channels = <MediaItem>[];
+      _allTotal = app.catalog.liveCount(filter: _channelFilter);
+    }
+    final page = app.catalog.livePage(filter: _channelFilter, limit: _pageSize + 1, offset: _channels.length);
+    _channels.addAll(page.take(_pageSize));
+    _allHasMore = page.length > _pageSize;
+  }
+
+  void _filterChannels(String value) {
+    _filterTimer?.cancel();
+    _filterTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      setState(() {
+        _channelFilter = value;
+        if (_sel == _allId) _loadAllPage(reset: true);
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    });
+  }
 
   void _reload() {
     final v = app.catalogTick.value * 1000 + app.layoutTick.value;
@@ -50,16 +92,19 @@ class _LiveScreenState extends State<LiveScreen> {
         .where((c) => !hidden.contains('live:${c.id}'))
         .toList();
     _counts = app.catalog.categoryCounts(MediaKind.live);
+    _totalLive = app.catalog.liveCount();
     _favs = app.catalog.favoriteIds(MediaKind.live);
-    if (_sel != null && _sel != _favId && _sel != _recentId && !_cats.any((c) => c.id == _sel)) _sel = null;
+    if (_sel != null && _sel != _favId && _sel != _recentId && _sel != _allId && !_cats.any((c) => c.id == _sel)) _sel = null;
     _sel ??= app.prefs.recentLive.isNotEmpty
         ? _recentId
-        : (_favs.isNotEmpty ? _favId : (_cats.isNotEmpty ? _cats.first.id : null));
+        : (_favs.isNotEmpty ? _favId : _allId);
     _load();
   }
 
   void _load() {
     switch (_sel) {
+      case _allId:
+        _loadAllPage(reset: true);
       case _favId:
         _channels = app.catalog.favorites().where((m) => m.kind == MediaKind.live).toList();
       case _recentId:
@@ -72,6 +117,7 @@ class _LiveScreenState extends State<LiveScreen> {
   }
 
   void _select(String id) {
+    _filterTimer?.cancel();
     setState(() {
       _drawer = false;
       _sel = id;
@@ -103,6 +149,7 @@ class _LiveScreenState extends State<LiveScreen> {
   void dispose() {
     _scroll.dispose();
     _folderScroll.dispose();
+    _filterTimer?.cancel();
     _channelFilterController.dispose();
     super.dispose();
   }
@@ -132,6 +179,7 @@ class _LiveScreenState extends State<LiveScreen> {
   String _selName(S s) {
     if (_sel == _favId) return s.favorites;
     if (_sel == _recentId) return s.recentChannels;
+    if (_sel == _allId) return s.ar ? 'كل القنوات' : 'All channels';
     return _cats.firstWhere((c) => c.id == _sel, orElse: () => Category('', s.live)).title;
   }
 
@@ -165,17 +213,18 @@ class _LiveScreenState extends State<LiveScreen> {
         child: ListView.builder(
           controller: _folderScroll,
           padding: const EdgeInsets.only(bottom: 24),
-          itemCount: cats.length + 3,
+          itemCount: cats.length + 4,
           itemBuilder: (context, index) {
-            if (index == 0) return tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length);
-            if (index == 1) return tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent);
-            if (index == 2) {
+            if (index == 0) return tile(_allId, s.ar ? 'كل القنوات' : 'All channels', icon: Icons.live_tv_rounded, count: _totalLive);
+            if (index == 1) return tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length);
+            if (index == 2) return tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent);
+            if (index == 3) {
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Divider(height: 1, color: kStroke),
               );
             }
-            final category = cats[index - 3];
+            final category = cats[index - 4];
             return tile(category.id, category.title, count: _counts[category.id]);
           },
         ),
@@ -188,7 +237,7 @@ class _LiveScreenState extends State<LiveScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_channelFilter);
-    final list = f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
+    final list = _sel == _allId || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
 
     return CustomScrollView(
       controller: _scroll,
@@ -202,7 +251,9 @@ class _LiveScreenState extends State<LiveScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
-                Text(s.items(list.length), style: const TextStyle(color: kMuted)),
+                Text(s.items(_sel == _allId ? _allTotal : list.length), style: const TextStyle(color: kMuted)),
+                if (_sel == _allId && _allHasMore)
+                  Text(s.ar ? 'تم تحميل ${list.length}' : '${list.length} loaded', style: const TextStyle(color: kMuted, fontSize: 12)),
                 OutlinedButton.icon(
                   onPressed: list.isEmpty
                       ? null
@@ -210,7 +261,9 @@ class _LiveScreenState extends State<LiveScreen> {
                             builder: (_) => GuideScreen(title: _selName(s), channels: list),
                           )),
                   icon: const Icon(Icons.view_timeline_rounded),
-                  label: Text(s.ar ? 'دليل البرامج' : 'TV guide'),
+                  label: Text(_sel == _allId && _allHasMore
+                      ? (s.ar ? 'دليل القنوات المحمّلة' : 'Guide for loaded channels')
+                      : (s.ar ? 'دليل البرامج' : 'TV guide')),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute(
@@ -223,7 +276,7 @@ class _LiveScreenState extends State<LiveScreen> {
                   width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
                     controller: _channelFilterController,
-                    onChanged: (v) => setState(() => _channelFilter = v),
+                    onChanged: _filterChannels,
                     decoration: InputDecoration(
                       isDense: true,
                       hintText: s.ar ? 'دوّر على قناة هنا…' : 'Find a channel…',
@@ -265,6 +318,8 @@ class _LiveScreenState extends State<LiveScreen> {
                     favorite: _favs.contains(m.id),
                     onTap: () => _play(m, list),
                     onFavorite: () => _toggleFav(m),
+                    onGuide: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => GuideScreen(title: m.title, channels: [m]))),
                   ),
                 );
               },

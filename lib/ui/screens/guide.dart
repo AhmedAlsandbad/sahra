@@ -24,12 +24,15 @@ class _GuideScreenState extends State<GuideScreen> {
   static const _headH = 38.0;
   static const _leftW = 230.0;
   static const _pxPerMin = 4.4;
-  static const _maxChannels = 200;
+  static const _pageSize = 100;
 
   late final DateTime _from;
   late final DateTime _to;
-  late final List<MediaItem> _channels = widget.channels.take(_maxChannels).toList();
+  late List<MediaItem> _channels;
+  int _page = 0;
+  int _loadGeneration = 0;
   bool _loading = true;
+  int get _pageCount => (widget.channels.length + _pageSize - 1) ~/ _pageSize;
 
   final _vLeft = ScrollController();
   final _vRight = ScrollController();
@@ -39,6 +42,7 @@ class _GuideScreenState extends State<GuideScreen> {
   @override
   void initState() {
     super.initState();
+    _channels = widget.channels.take(_pageSize).toList();
     final now = DateTime.now();
     _from = DateTime(now.year, now.month, now.day, now.hour, now.minute < 30 ? 0 : 30)
         .subtract(const Duration(minutes: 30));
@@ -56,13 +60,27 @@ class _GuideScreenState extends State<GuideScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    final channels = List<MediaItem>.of(_channels);
     final acc = app.account;
     if (acc != null) {
       try {
-        await refreshEpgInBackground(app.db.path, acc, _channels.map((c) => c.id).toList());
+        await refreshEpgInBackground(app.db.path, acc, channels.map((c) => c.id).toList());
       } catch (_) {}
     }
-    if (mounted) setState(() => _loading = false);
+    if (mounted && generation == _loadGeneration) setState(() => _loading = false);
+  }
+
+  void _goToPage(int page) {
+    if (page < 0 || page >= _pageCount || page == _page) return;
+    setState(() {
+      _page = page;
+      _channels = widget.channels.skip(page * _pageSize).take(_pageSize).toList();
+      _loading = true;
+    });
+    if (_vLeft.hasClients) _vLeft.jumpTo(0);
+    if (_vRight.hasClients) _vRight.jumpTo(0);
+    _load();
   }
 
   @override
@@ -82,13 +100,29 @@ class _GuideScreenState extends State<GuideScreen> {
     final s = S.of(context);
     final totalW = _x(_to);
     final now = DateTime.now();
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final leftWidth = compact ? 120.0 : _leftW;
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: kSurface,
         title: Text('${s.ar ? 'دليل البرامج' : 'TV guide'} · ${widget.title}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w800)),
         actions: [
+          if (_pageCount > 1) ...[
+            IconButton(
+              tooltip: s.ar ? 'القنوات السابقة' : 'Previous channels',
+              onPressed: _page > 0 ? () => _goToPage(_page - 1) : null,
+              icon: const Icon(Icons.chevron_left_rounded),
+            ),
+            Text('${_page + 1}/$_pageCount'),
+            IconButton(
+              tooltip: s.ar ? 'القنوات التالية' : 'Next channels',
+              onPressed: _page + 1 < _pageCount ? () => _goToPage(_page + 1) : null,
+              icon: const Icon(Icons.chevron_right_rounded),
+            ),
+          ],
           if (_loading)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -97,8 +131,8 @@ class _GuideScreenState extends State<GuideScreen> {
           IconButton(
             tooltip: s.ar ? 'دلوقتي' : 'Now',
             icon: const Icon(Icons.schedule_rounded),
-            onPressed: () => _h.animateTo((_x(now) - 120).clamp(0, totalW),
-                duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic),
+            onPressed: () => _h.hasClients ? _h.animateTo((_x(now) - 120).clamp(0, _h.position.maxScrollExtent),
+                duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic) : null,
           ),
         ],
       ),
@@ -109,7 +143,7 @@ class _GuideScreenState extends State<GuideScreen> {
           children: [
             // ---- channel column
             SizedBox(
-              width: _leftW,
+              width: leftWidth,
               child: Column(children: [
                 SizedBox(height: _headH),
                 Expanded(
@@ -122,13 +156,13 @@ class _GuideScreenState extends State<GuideScreen> {
                       return InkWell(
                         onTap: () => playLive(context, ch, list: _channels),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 12),
                           decoration: BoxDecoration(
                             color: kSurface,
                             border: Border(bottom: BorderSide(color: kStroke), right: BorderSide(color: kStroke)),
                           ),
                           child: Row(children: [
-                            SizedBox(width: 54, height: 40, child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 60)),
+                            SizedBox(width: compact ? 32 : 54, height: 40, child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 60)),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(ch.title,

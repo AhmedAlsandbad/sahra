@@ -164,7 +164,8 @@ class ChannelCard extends StatelessWidget {
   final VoidCallback onTap;
   final bool favorite;
   final VoidCallback? onFavorite;
-  ChannelCard({super.key, required this.item, required this.onTap, this.favorite = false, this.onFavorite});
+  final VoidCallback? onGuide;
+  ChannelCard({super.key, required this.item, required this.onTap, this.favorite = false, this.onFavorite, this.onGuide});
 
   @override
   Widget build(BuildContext context) {
@@ -200,6 +201,18 @@ class ChannelCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (onGuide != null)
+              PositionedDirectional(
+                top: 2,
+                start: 2,
+                child: IconButton(
+                  tooltip: S.of(context).ar ? 'دليل برامج القناة' : 'Channel programme guide',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  onPressed: onGuide,
+                  icon: const Icon(Icons.view_timeline_outlined, color: Color(0xCCFFFFFF)),
+                ),
+              ),
             if (onFavorite != null)
               PositionedDirectional(
                 top: 2,

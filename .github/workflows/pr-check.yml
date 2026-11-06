@@ -29,7 +29,7 @@ jobs:
             echo "::error title=analyze errors::$msg"
           fi
           exit $status
-      - run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/series_episodes_test.dart test/trakt_watched_test.dart test/responsive_navigation_test.dart
+      - run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/series_episodes_test.dart test/trakt_watched_test.dart test/responsive_navigation_test.dart test/catalog_sync_test.dart test/epg_repo_test.dart
       - name: Build Windows
         shell: bash
         run: |
@@ -41,7 +41,11 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
-      - uses: actions/upload-artifact@v4
+      # A full Actions artifact quota must not hide a successful build/test.
+      - name: Upload optional preview
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Sahra-Windows-preview
           path: build/windows/x64/runner/Release/
+          retention-days: 3

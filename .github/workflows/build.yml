@@ -10,7 +10,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sahra build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          body: |
+            Automatic build from ${{ github.sha }}.
+            - Windows: run Sahra-Setup.exe (no admin needed).
+            - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
+            - macOS: unzip Sahra-macOS.zip and move Sahra.app to Applications.
+
   windows:
+    needs: prepare
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,12 +81,18 @@ jobs:
         run: |
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath dist\Sahra-Windows-portable.zip
           Get-ChildItem dist | Format-Table Name, Length | Out-Host
-      - uses: actions/upload-artifact@v4
+      - name: Upload Windows files to draft release
+        uses: softprops/action-gh-release@v2
         with:
-          name: Sahra-Windows
-          path: dist/*
+          tag_name: build-${{ github.run_number }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: dist/*
 
   macos:
+    needs: windows
+    permissions:
+      contents: write
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
@@ -94,10 +121,13 @@ jobs:
         run: |
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
           ditto -c -k --sequesterRsrc --keepParent "$APP" Sahra-macOS.zip
-      - uses: actions/upload-artifact@v4
+      - name: Upload macOS file to draft release
+        uses: softprops/action-gh-release@v2
         with:
-          name: Sahra-macOS
-          path: Sahra-macOS.zip
+          tag_name: build-${{ github.run_number }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: Sahra-macOS.zip
 
   release:
     needs: [windows, macos]
@@ -105,19 +135,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publish build
+      - name: Publish completed release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Sahra build ${{ github.run_number }}
-          body: |
-            Automatic build from ${{ github.sha }}.
-            - Windows: run Sahra-Setup.exe (no admin needed). If SmartScreen appears: More info → Run anyway.
-            - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe
-            - macOS: unzip Sahra-macOS.zip, move Sahra.app to Applications, right-click → Open the first time
-          files: dist/*
+          draft: false
           make_latest: true

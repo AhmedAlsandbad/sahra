@@ -32,7 +32,19 @@ class EpgRepo {
     return DateTime.now().millisecondsSinceEpoch - (r.first['fetched_at'] as int) < maxAge.inMilliseconds;
   }
 
+  void _retrySoon(int id) {
+    final nextTry = DateTime.now().millisecondsSinceEpoch -
+        maxAge.inMilliseconds + const Duration(minutes: 5).inMilliseconds;
+    db.raw.execute('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)',
+        [id, nextTry]);
+  }
+
   void _store(int id, List<EpgEntry> list) {
+    if (list.isEmpty &&
+        db.raw.select('SELECT 1 FROM epg WHERE stream_id = ? LIMIT 1', [id]).isNotEmpty) {
+      _retrySoon(id);
+      return;
+    }
     db.raw.execute('BEGIN');
     try {
       db.raw.execute('DELETE FROM epg WHERE stream_id = ?', [id]);
@@ -65,12 +77,19 @@ class EpgRepo {
       while (i < todo.length) {
         final id = todo[i++];
         try {
-          final list = await api.fullEpg(id);
+          List<EpgEntry> list;
+          try {
+            list = await api.fullEpg(id);
+          } catch (_) {
+            list = const [];
+          }
+          if (list.isEmpty) {
+            list = (await api.shortEpg(id)).where((e) => e.end.isAfter(e.start)).toList();
+          }
           _store(id, list);
         } catch (_) {
-          // Mark as fetched anyway so a dead channel isn't retried constantly.
-          db.raw.execute('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)',
-              [id, DateTime.now().millisecondsSinceEpoch]);
+          // Preserve cached guide data and retry failed requests after a short cooldown.
+          _retrySoon(id);
         }
       }
     }
