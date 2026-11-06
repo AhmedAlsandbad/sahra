@@ -75,6 +75,25 @@ class CatalogRepo {
         .toList();
   }
 
+  /// Bounded pages keep a very large live catalogue responsive.
+  List<MediaItem> livePage({String filter = '', int limit = 160, int offset = 0}) {
+    final q = normalizeForSearch(filter);
+    return db.raw.select(
+      "SELECT * FROM items WHERE kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0) "
+      'ORDER BY num, name, id LIMIT ? OFFSET ?',
+      [q, q, limit, offset],
+    ).map(MediaItem.fromRow).toList();
+  }
+
+  int liveCount({String filter = ''}) {
+    final q = normalizeForSearch(filter);
+    final r = db.raw.select(
+      "SELECT COUNT(*) AS n FROM items WHERE kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0)",
+      [q, q],
+    );
+    return r.first['n'] as int;
+  }
+
   List<MediaItem> recent(MediaKind kind, {int limit = 30}) =>
       items(kind, sort: SortMode.recent, limit: limit);
 
