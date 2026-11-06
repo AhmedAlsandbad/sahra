@@ -41,7 +41,11 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
-      - uses: actions/upload-artifact@v4
+      # A full Actions artifact quota must not hide a successful build/test.
+      - name: Upload optional preview
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: Sahra-Windows-preview
           path: build/windows/x64/runner/Release/
+          retention-days: 3
