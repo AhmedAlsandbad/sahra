@@ -52,6 +52,7 @@ class Db {
          PRIMARY KEY(kind, id))''',
     'CREATE INDEX IF NOT EXISTS items_cat ON items(kind, category_id)',
     'CREATE INDEX IF NOT EXISTS items_added ON items(kind, added DESC)',
+    'CREATE INDEX IF NOT EXISTS items_live_order ON items(kind, num, name, id)',
     '''CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
          norm,
          kind UNINDEXED,
