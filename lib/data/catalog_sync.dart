@@ -51,12 +51,13 @@ Future<int> backfillDerived(String dbPath) => Isolate.run(() {
 class CatalogSync {
   final String dbPath;
   final Account account;
+  final XtreamApi? _api;
 
-  CatalogSync(this.dbPath, this.account);
+  CatalogSync(this.dbPath, this.account, {XtreamApi? api}) : _api = api;
 
   /// Returns the number of indexed items.
   Future<int> run() async {
-    final api = XtreamApi(account);
+    final api = _api ?? XtreamApi(account);
     final results = await Future.wait([
       api.list('get_live_categories'),
       api.list('get_vod_categories'),
@@ -72,10 +73,19 @@ class CatalogSync {
     var count = 0;
     try {
       d.execute('BEGIN IMMEDIATE');
-      final previous = d.select('SELECT COUNT(*) AS n FROM items').first['n'] as int;
-      if (previous > 0 && results.skip(3).every((items) => items.isEmpty)) {
-        throw XtreamException('Provider returned an empty library; the existing library was preserved');
+      final previous = {
+        for (final row in d.select('SELECT kind, COUNT(*) AS n FROM items GROUP BY kind'))
+          row['kind'] as String: row['n'] as int,
+      };
+      for (final entry in [('live', 3), ('movie', 4), ('series', 5)]) {
+        if ((previous[entry.$1] ?? 0) > 0 && results[entry.$2].isEmpty) {
+          throw XtreamException('Provider returned an empty section; the existing library was preserved');
+        }
       }
+      // Keep artwork when a temporary provider response omits it.
+      d.execute('CREATE TEMP TABLE previous_art(kind TEXT, id INTEGER, icon TEXT, backdrop TEXT, PRIMARY KEY(kind, id))');
+      d.execute('INSERT INTO previous_art SELECT kind, id, icon, backdrop FROM items '
+          "WHERE COALESCE(icon, '') != '' OR COALESCE(backdrop, '') != ''");
       d.execute('DELETE FROM categories');
       d.execute('DELETE FROM items');
       d.execute('DELETE FROM search');
@@ -151,7 +161,7 @@ class CatalogSync {
         var rating = toDouble(s['rating']);
         if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
         add('movie', id, name, [
-          toStr(s['stream_icon']),
+          toStr(s['stream_icon']) ?? toStr(s['cover']) ?? toStr(s['cover_big']) ?? toStr(s['movie_image']),
           catOf(s),
           rating,
           toInt(s['added']) ?? 0,
@@ -174,7 +184,7 @@ class CatalogSync {
         var rating = toDouble(s['rating']);
         if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
         add('series', id, name, [
-          toStr(s['cover']),
+          toStr(s['cover']) ?? toStr(s['stream_icon']) ?? toStr(s['cover_big']),
           catOf(s),
           rating,
           toInt(s['last_modified']) ?? 0,
@@ -195,6 +205,16 @@ class CatalogSync {
       cat.dispose();
       item.dispose();
       idx.dispose();
+
+      d.execute("UPDATE items SET icon = (SELECT p.icon FROM previous_art p "
+          "WHERE p.kind = items.kind AND p.id = items.id) "
+          "WHERE (icon IS NULL OR icon = '') AND EXISTS "
+          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.icon IS NOT NULL AND p.icon != '')");
+      d.execute("UPDATE items SET backdrop = (SELECT p.backdrop FROM previous_art p "
+          "WHERE p.kind = items.kind AND p.id = items.id) "
+          "WHERE (backdrop IS NULL OR backdrop = '') AND EXISTS "
+          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.backdrop IS NOT NULL AND p.backdrop != '')");
+      d.execute('DROP TABLE previous_art');
 
       d.execute('INSERT INTO search(search) VALUES(\'optimize\')');
       d.execute('COMMIT');
