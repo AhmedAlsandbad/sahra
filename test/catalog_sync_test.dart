@@ -1,0 +1,72 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sahra/core/db.dart';
+import 'package:sahra/core/normalize.dart';
+import 'package:sahra/data/catalog_repo.dart';
+import 'package:sahra/data/catalog_sync.dart';
+import 'package:sahra/data/models.dart';
+import 'package:sahra/data/xtream_api.dart';
+
+void main() {
+  test('all channels are paged in stable order and searchable', () {
+    final db = Db.open(':memory:');
+    for (var i = 1; i <= 350; i++) {
+      final name = i == 231 ? 'القناة المصرية' : 'Channel $i';
+      db.raw.execute('INSERT INTO items(kind, id, name, num, norm) VALUES(?, ?, ?, ?, ?)',
+          ['live', i, name, i, normalizeForSearch(name)]);
+    }
+    final repo = CatalogRepo(db);
+    expect(repo.liveCount(), 350);
+    final first = repo.livePage(limit: 160);
+    final second = repo.livePage(limit: 160, offset: 160);
+    final third = repo.livePage(limit: 160, offset: 320);
+    expect([first.length, second.length, third.length], [160, 160, 30]);
+    expect({...first.map((e) => e.id), ...second.map((e) => e.id), ...third.map((e) => e.id)}.length, 350);
+    expect(repo.liveCount(filter: 'القناه المصريه'), 1);
+    expect(repo.livePage(filter: 'القناه المصريه').single.id, 231);
+    db.raw.dispose();
+  });
+
+  test('refresh preserves existing catalog on an empty section and keeps missing artwork', () async {
+    final directory = await Directory.systemTemp.createTemp('sahra-catalog-test-');
+    final dbPath = '${directory.path}/test.db';
+    try {
+      var db = Db.open(dbPath);
+      db.raw.execute("INSERT INTO items(kind, id, name, icon) VALUES('live', 1, 'Channel', 'old-live')");
+      db.raw.execute("INSERT INTO items(kind, id, name, icon) VALUES('movie', 2, 'Movie', 'old-movie')");
+      db.raw.execute("INSERT INTO items(kind, id, name, icon) VALUES('series', 3, 'Series', 'old-series')");
+      db.raw.dispose();
+      const account = Account(server: 'https://example.test', username: 'test', password: 'test');
+      var emptyMovie = true;
+      final client = MockClient((request) async {
+        final action = request.url.queryParameters['action'];
+        final data = switch (action) {
+          'get_live_streams' => [{'stream_id': 1, 'name': 'Channel'}],
+          'get_vod_streams' => emptyMovie ? [] : [{'stream_id': 2, 'name': 'Movie'}],
+          'get_series' => [{'series_id': 3, 'name': 'Series', 'stream_icon': 'new-series'}],
+          _ => [],
+        };
+        return http.Response(jsonEncode(data), 200);
+      });
+      final sync = CatalogSync(dbPath, account, api: XtreamApi(account, client));
+      await expectLater(sync.run(), throwsA(isA<XtreamException>()));
+      db = Db.open(dbPath);
+      expect(CatalogRepo(db).item(MediaKind.movie, 2)?.image, 'old-movie');
+      db.raw.dispose();
+      emptyMovie = false;
+      expect(await sync.run(), 3);
+      db = Db.open(dbPath);
+      final catalog = CatalogRepo(db);
+      expect(catalog.item(MediaKind.live, 1)?.image, 'old-live');
+      expect(catalog.item(MediaKind.movie, 2)?.image, 'old-movie');
+      expect(catalog.item(MediaKind.series, 3)?.image, 'new-series');
+      db.raw.dispose();
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+}
