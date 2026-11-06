@@ -77,7 +77,12 @@ class EpgRepo {
       while (i < todo.length) {
         final id = todo[i++];
         try {
-          var list = await api.fullEpg(id);
+          List<EpgEntry> list;
+          try {
+            list = await api.fullEpg(id);
+          } catch (_) {
+            list = const [];
+          }
           if (list.isEmpty) {
             list = (await api.shortEpg(id)).where((e) => e.end.isAfter(e.start)).toList();
           }
