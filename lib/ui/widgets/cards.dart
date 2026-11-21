@@ -19,7 +19,15 @@ class Hoverable extends StatefulWidget {
 }
 
 class _HoverableState extends State<Hoverable> {
+  final _focus = FocusNode();
   bool _hover = false;
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +47,14 @@ class _HoverableState extends State<Hoverable> {
         highlightColor: Colors.transparent,
         focusColor: Colors.transparent,
         borderRadius: widget.radius,
-        onFocusChange: (focused) => setState(() => _hover = focused),
-        onTap: widget.onTap,
+        focusNode: _focus,
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        onTap: () {
+          _focus.requestFocus();
+          widget.onTap();
+        },
         child: AnimatedScale(
-          scale: _hover ? 1.04 : 1,
+          scale: _hover && !MediaQuery.disableAnimationsOf(context) ? 1.04 : 1,
           duration: Duration(milliseconds: 160),
           curve: Curves.easeOut,
           child: AnimatedContainer(
@@ -53,7 +65,14 @@ class _HoverableState extends State<Hoverable> {
                   ? [BoxShadow(color: kAccent.withValues(alpha: 0.25), blurRadius: 12)]
                   : [],
             ),
-            child: widget.child,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: widget.radius,
+                border: _focused ? Border.all(color: kAccent, width: 3) : null,
+              ),
+              child: widget.child,
+            ),
           ),
         ),
       ),
@@ -246,6 +265,7 @@ class ContinueCard extends StatelessWidget {
       if (entry.season != null && entry.episode != null) s.se(entry.season!, entry.episode!),
       if (entry.queued) s.nextEpisode else if (entry.durationMs > 0) s.minutesLeft(entry.minutesLeft),
     ].join(' · ');
+    final action = entry.queued ? s.nextEpisode : s.resume;
     return SizedBox(
       width: 290,
       child: Column(
@@ -272,11 +292,22 @@ class ContinueCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Center(
-                      child: CircleAvatar(
-                        radius: 22,
-                        backgroundColor: Color(0x99000000),
-                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
+                    PositionedDirectional(
+                      start: 10,
+                      bottom: 10,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xDD17171A),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 20),
+                            const SizedBox(width: 4),
+                            Text(action, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                          ]),
+                        ),
                       ),
                     ),
                     Positioned(
@@ -441,14 +472,13 @@ class _ShelfRowState extends State<ShelfRow> {
               child: Stack(
                 children: [
                   ListView.separated(
+                    key: const PageStorageKey<String>('shelf-scroll'),
                     controller: _ctrl,
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.symmetric(horizontal: sidePadding, vertical: 6),
                     itemCount: widget.count,
                     separatorBuilder: (_, __) => SizedBox(width: compact ? 10 : 16),
-                    itemBuilder: (c, i) => RepaintBoundary(
-                      child: SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
-                    ),
+                    itemBuilder: (c, i) => SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
                   ),
                   // Physical left / right arrows regardless of text direction.
                   if (!compact) _arrow(Icons.chevron_left_rounded, -1, left: true),
