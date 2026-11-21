@@ -143,7 +143,7 @@ Future<void> playMovie(BuildContext context, MediaItem item, Map<String, dynamic
 PlayRequest episodeRequestAt(MediaItem show, Map<String, dynamic>? details, List<EpisodeInfo> episodes, int index,
     {int startMs = 0}) {
   final tmdb = showTmdbFrom(details, show);
-  final queue = [for (final e in episodes.skip(index + 1).take(40)) _episodeRequest(show, tmdb, e)];
+  final queue = [for (final e in episodes.skip(index + 1)) _episodeRequest(show, tmdb, e)];
   return _episodeRequest(show, tmdb, episodes[index], startMs: startMs).copyWith(queue: queue);
 }
 
