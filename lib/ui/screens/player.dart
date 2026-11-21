@@ -286,7 +286,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (session != _session || _closing) return;
     _ready = true;
-    if (r.isEpisode) unawaited(_introFromChapters(session));
+    if (r.isEpisode) {
+      unawaited(_introFromChapters(session));
+      if (r.queue.isEmpty) unawaited(_findFollowingEpisodes(r, session));
+      if (mounted) setState(() {});
+    }
     if (!r.isLive) unawaited(_resolveTrakt(r, session));
     if (r.isLive) unawaited(_loadEpg(r));
   }
@@ -431,8 +435,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _flash(S.of(context).ar ? 'تم تخطي المقدمة' : 'Intro skipped');
       return;
     }
-    if (skip != _showSkip || next != _showNext || next) {
-      // While the up-next card is visible, rebuild every tick for its countdown.
+    if (skip != _showSkip || next != _showNext) {
       setState(() {
         _showSkip = skip;
         _showNext = next;
@@ -544,6 +547,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (notify) app.bumpProgress();
   }
 
+  Future<void> _findFollowingEpisodes(PlayRequest request, int session) async {
+    final sid = request.seriesId;
+    if (sid == null) return;
+    try {
+      final show = app.catalog.item(MediaKind.series, sid) ??
+          MediaItem(kind: MediaKind.series, id: sid, name: request.title,
+              image: request.image, tmdb: request.tmdb, year: request.year);
+      final details = await app.catalog.details(
+        'series:$sid',
+        () => app.api.seriesInfo(sid),
+        maxAge: Duration.zero,
+        cacheUsable: (data) => parseEpisodes(data).isNotEmpty,
+      );
+      if (!mounted || _closing || session != _session || _ended) return;
+      final episodes = parseEpisodes(details);
+      final index = episodes.indexWhere((episode) => episode.id == request.id);
+      if (index < 0 || index == episodes.length - 1) return;
+      final updated = episodeRequestAt(show, details, episodes, index);
+      setState(() => current = current.copyWith(queue: updated.queue));
+      if (_markedWatched) _queueNext();
+    } catch (_) {
+      // Keep playing when the provider cannot refresh the episode list.
+    }
+  }
+
   void _queueNext() {
     final next = current.queue.isEmpty ? null : current.queue.first;
     if (next == null) return;
@@ -581,7 +609,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _playNext() {
-    if (current.queue.isEmpty) return;
+    if (!_ready || _closing || current.queue.isEmpty) return;
     if (!_ended) {
       _save();
       _scrobble('stop');
@@ -591,6 +619,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final start = (saved != null && !saved.watched && !saved.queued) ? saved.positionMs : 0;
     setState(() {
       current = next.copyWith(startMs: start, queue: current.queue.sublist(1));
+      _episodesOpen = false;
+      _panel = false;
     });
     _open(current);
   }
@@ -969,7 +999,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _setVolume(_volume - 5),
         const SingleActivator(LogicalKeyboardKey.keyF): () => _toggleFullscreen(),
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_fullscreen) {
+          if (_anyPanel) {
+            _onSurfaceTap();
+            _poke();
+          } else if (_fullscreen) {
             _toggleFullscreen(false);
           } else {
             Navigator.of(context).maybePop();
@@ -1242,10 +1275,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   String _clock(Duration d) => fmtClock(d.inMilliseconds);
 
+  int _secondsUntilEnd(Duration position) =>
+      ((player.state.duration - position).inMilliseconds / 1000).ceil().clamp(0, 999);
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     final showUi = _chrome || _anyPanel || !player.state.playing;
+    final nextEpisode = current.queue.isEmpty ? null : current.queue.first;
 
     return CallbackShortcuts(
       bindings: _keys,
@@ -1320,18 +1357,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   // Skip intro / up next stay visible even when the chrome hides.
                   PositionedDirectional(
-                    end: 40,
-                    bottom: showUi ? 150 : 60,
+                    end: 16,
+                    bottom: showUi ? 174 : 40,
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
-                      child: _showNext
-                          ? _UpNextCard(
-                              key: const ValueKey('next'),
-                              next: current.queue.isNotEmpty ? current.queue.first : null,
-                              secondsLeft: ((player.state.duration - player.state.position).inSeconds).clamp(0, 999),
-                              onPlay: _playNext,
+                      child: _showNext && !showUi && nextEpisode != null
+                          ? StreamBuilder<int>(
+                              key: ValueKey(('next', nextEpisode.id)),
+                              stream: player.stream.position.map(_secondsUntilEnd).distinct(),
+                              initialData: _secondsUntilEnd(player.state.position),
+                              builder: (context, snapshot) => _UpNextCard(
+                                next: nextEpisode,
+                                secondsLeft: snapshot.data ?? 0,
+                                onPlay: _playNext,
+                              ),
                             )
-                          : _showSkip
+                          : _showSkip && !_anyPanel
                               ? _OverlayButton(
                                   key: const ValueKey('skip'),
                                   icon: Icons.fast_forward_rounded,
@@ -1345,13 +1386,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     PositionedDirectional(
                       top: 76,
                       end: 24,
-                      bottom: 120,
+                      bottom: 16,
                       child: _ControlsPanel(
                         player: player,
                         volume: _volume,
                         brightness: _brightness,
-                        speed: _speed,
+                        speed: current.isLive ? null : _speed,
                         onSpeed: _setSpeed,
+                        onPictureSize: _cycleFit,
+                        onPictureInPicture: _desktop ? () {
+                          setState(() => _panel = false);
+                          _togglePip();
+                        } : null,
                         subScale: _subScale,
                         onSubScale: _setSubScale,
                         audioDelay: _audioDelay,
@@ -1520,79 +1566,50 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (r.isLive) _liveStrip(s) else _scrubber(),
             const SizedBox(height: 6),
-            Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              StreamBuilder<bool>(
-                stream: player.stream.playing,
-                initialData: player.state.playing,
-                builder: (_, snap) => _btn(
-                  (snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  () => player.playOrPause(),
-                  tip: (snap.data ?? false)
-                      ? (s.ar ? 'إيقاف مؤقت (Space)' : 'Pause (Space)')
-                      : (s.ar ? 'تشغيل (Space)' : 'Play (Space)'),
-                  size: 32,
-                ),
-              ),
-              if (!r.isLive) ...[
-                _btn(Icons.replay_10_rounded, () => _seekBy(-10), tip: s.ar ? 'رجوع 10 ثوانٍ' : 'Back 10 seconds'),
-                _btn(Icons.forward_10_rounded, () => _seekBy(10), tip: s.ar ? 'تقديم 10 ثوانٍ' : 'Forward 10 seconds'),
-              ],
-              if (r.isLive && r.channels.length > 1) ...[
-                _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1), tip: s.ar ? 'القناة السابقة (←)' : 'Previous channel (←)'),
-                _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1), tip: s.ar ? 'القناة التالية (→)' : 'Next channel (→)'),
-              ],
-              _volumeControl(),
-              const SizedBox(width: 10),
+            Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center, children: [
               if (r.isEpisode && r.queue.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () {
+                FilledButton.icon(
+                  onPressed: _ready ? () {
                     _playNext();
                     _poke();
-                  },
-                  icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
-                  label: Text(s.nextEpisode, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  } : null,
+                  icon: const Icon(Icons.skip_next_rounded),
+                  label: Text(s.nextEpisode),
                 ),
               if (r.isEpisode && r.seriesId != null)
-                _btn(Icons.video_library_rounded, _openEpisodes,
-                    tip: s.ar ? 'الحلقات' : 'Episodes', color: _episodesOpen ? kAccent : null),
-              if (r.isLive && r.channels.length > 1)
+                TextButton.icon(
+                  onPressed: () {
+                    _openEpisodes();
+                    _poke();
+                  },
+                  icon: const Icon(Icons.video_library_rounded),
+                  label: Text(s.ar ? 'الحلقات' : 'Episodes'),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                ),
+              if (r.isLive && r.channels.length > 1) ...[
+                _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
+                    tip: s.ar ? 'القناة السابقة' : 'Previous channel'),
+                _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1),
+                    tip: s.ar ? 'القناة التالية' : 'Next channel'),
                 _btn(Icons.format_list_bulleted_rounded, () => setState(() {
                       _channelsOpen = !_channelsOpen;
                       _panel = false;
-                      _episodesOpen = false;
                     }),
-                    tip: s.ar ? 'القنوات (C)' : 'Channels (C)', color: _channelsOpen ? kAccent : null),
+                    tip: s.ar ? 'القنوات' : 'Channels', color: _channelsOpen ? kAccent : null),
+              ],
               if (r.isLive && _previousChannel != null)
-                _btn(Icons.history_rounded, _recallChannel, tip: s.ar ? 'القناة اللي فاتت (⌫)' : 'Last channel (⌫)'),
-              _btn(Icons.aspect_ratio_rounded, _cycleFit, tip: s.ar ? 'حجم الصورة (Z)' : 'Picture size (Z)'),
-              _btn(Icons.subtitles_rounded, () => setState(() {
+                _btn(Icons.history_rounded, _recallChannel, tip: s.ar ? 'القناة اللي فاتت' : 'Last channel'),
+              _btn(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                  () => _setVolume(_volume > 0 ? 0 : 100),
+                  tip: _volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')),
+              _btn(Icons.tune_rounded, () => setState(() {
                     _panel = !_panel;
                     _episodesOpen = false;
+                    _channelsOpen = false;
                   }),
-                  tip: s.ar ? 'الصوت والترجمة والصورة' : 'Audio, subtitles & picture',
+                  tip: s.ar ? 'إعدادات التشغيل' : 'Playback settings',
                   color: _panel ? kAccent : null),
-              if (!r.isLive)
-                PopupMenuButton<double>(
-                  tooltip: s.ar ? 'السرعة' : 'Speed',
-                  initialValue: _speed,
-                  color: kSurface2,
-                  onSelected: _setSpeed,
-                  itemBuilder: (_) => [
-                    for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-                      PopupMenuItem(value: v, child: Text(v == 1.0 ? (s.ar ? 'عادي' : 'Normal') : '${v}x')),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(children: [
-                      const Icon(Icons.speed_rounded, color: Colors.white, size: 26),
-                      if (_speed != 1.0) ...[
-                        const SizedBox(width: 4),
-                        Text('${_speed}x', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      ],
-                    ]),
-                  ),
-                ),
-              if (_desktop) _btn(Icons.picture_in_picture_alt_rounded, _togglePip, tip: 'P'),
               if (_desktop || Platform.isAndroid)
                 _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, () => _toggleFullscreen(),
                     tip: _fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen'), size: 32),
@@ -1711,37 +1728,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _volumeControl() {
-    return StatefulBuilder(builder: (context, setLocal) {
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        _btn(_volume == 0 ? Icons.volume_off_rounded : (_volume < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
-            () => _setVolume(_volume > 0 ? 0 : 100, flash: false), tip: 'M'),
-        SizedBox(
-          width: 110,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              activeTrackColor: Colors.white,
-              inactiveTrackColor: const Color(0x40FFFFFF),
-              thumbColor: Colors.white,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-            ),
-            child: Slider(
-              value: _volume.clamp(0, 100).toDouble(),
-              max: 100,
-              onChanged: (v) {
-                _setVolume(v, flash: false);
-                setLocal(() {});
-                _poke();
-              },
-            ),
-          ),
-        ),
-      ]);
-    });
-  }
-
   Widget _channelsDrawer(BuildContext context, S s) {
     final list = current.channels;
     return Positioned(
@@ -1804,13 +1790,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final eps = _allEpisodes ?? const <EpisodeInfo>[];
     final seasons = eps.map((e) => e.season).toSet().toList()..sort();
     final season = _episodesSeason ?? (seasons.isEmpty ? null : seasons.first);
-    final list = eps.where((e) => e.season == season).toList();
+    final list = eps.asMap().entries.where((entry) => entry.value.season == season).toList();
+    final narrow = MediaQuery.sizeOf(context).width < 480;
     final progress = current.seriesId == null ? const <int, ProgressEntry>{} : app.progress.forSeries(current.seriesId!);
     return PositionedDirectional(
       top: 0,
       bottom: 0,
       end: 0,
-      width: MediaQuery.sizeOf(context).width < 480 ? MediaQuery.sizeOf(context).width * 0.92 : 430,
+      width: narrow ? MediaQuery.sizeOf(context).width * 0.92 : 430,
       child: Material(
         color: kSurface.withValues(alpha: 0.97),
         child: Column(children: [
@@ -1853,8 +1840,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
                 itemCount: list.length,
                 itemBuilder: (c, i) {
-                  final e = list[i];
-                  final idx = eps.indexOf(e);
+                  final entry = list[i];
+                  final e = entry.value;
+                  final idx = entry.key;
                   final p = progress[e.id];
                   final isCur = e.id == current.id;
                   final frac = (p?.watched ?? false) ? 1.0 : (p == null || p.queued ? 0.0 : p.fraction);
@@ -1872,8 +1860,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: SizedBox(
-                            width: 150,
-                            height: 84,
+                            width: narrow ? 108 : 150,
+                            height: narrow ? 61 : 84,
                             child: Stack(fit: StackFit.expand, children: [
                               NetImage(_episodeStills[e.season]?[e.number]?.still ?? e.image ?? _show?.backdrop ?? _show?.image, decodeWidth: 160),
                               if (frac > 0)
@@ -1921,6 +1909,7 @@ class _UpNextCard extends StatelessWidget {
     final s = S.of(context);
     final n = next;
     if (n == null) return const SizedBox.shrink();
+    final compact = MediaQuery.sizeOf(context).width < 460;
     return Material(
       color: kSurface.withValues(alpha: 0.94),
       borderRadius: BorderRadius.circular(14),
@@ -1934,8 +1923,8 @@ class _UpNextCard extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: SizedBox(
-                width: 150,
-                height: 84,
+                width: compact ? 80 : 150,
+                height: compact ? 48 : 84,
                 child: Stack(fit: StackFit.expand, children: [
                   NetImage(n.image, decodeWidth: 160),
                   const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 40)),
@@ -1944,7 +1933,9 @@ class _UpNextCard extends StatelessWidget {
             ),
             const SizedBox(width: 14),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 220),
+              constraints: BoxConstraints(maxWidth: compact
+                  ? (MediaQuery.sizeOf(context).width - 142).clamp(80.0, 220.0)
+                  : 220),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(s.ar ? 'الحلقة الجاية خلال $secondsLeft ث' : 'Next episode in ${secondsLeft}s',
                     style: TextStyle(color: kAccent, fontWeight: FontWeight.w800, fontSize: 13)),
@@ -2019,8 +2010,10 @@ class _ControlsPanel extends StatelessWidget {
   final ValueChanged<double> onVolume;
   final ValueChanged<double> onBrightness;
   final VoidCallback onClose;
-  final double speed;
+  final double? speed;
   final ValueChanged<double> onSpeed;
+  final VoidCallback onPictureSize;
+  final VoidCallback? onPictureInPicture;
   final double subScale;
   final ValueChanged<double> onSubScale;
   final double audioDelay;
@@ -2036,6 +2029,8 @@ class _ControlsPanel extends StatelessWidget {
     required this.brightness,
     required this.speed,
     required this.onSpeed,
+    required this.onPictureSize,
+    required this.onPictureInPicture,
     required this.onVolume,
     required this.onBrightness,
     required this.onClose,
@@ -2092,71 +2087,10 @@ class _ControlsPanel extends StatelessWidget {
           shrinkWrap: true,
           children: [
             Row(children: [
-              Text(ar ? 'الصوت والصورة' : 'Picture & sound',
+              Text(ar ? 'إعدادات التشغيل' : 'Playback settings',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               Spacer(),
               IconButton(onPressed: onClose, icon: Icon(Icons.close_rounded)),
-            ]),
-            label(ar ? 'مستوى الصوت' : 'Volume'),
-            Row(children: [
-              IconButton(
-                onPressed: () => onVolume(volume > 0 ? 0 : 100),
-                icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
-              ),
-              Expanded(
-                child: Slider(
-                  value: volume.clamp(0, 200).toDouble(),
-                  max: 200,
-                  activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
-                  onChanged: onVolume,
-                ),
-              ),
-              SizedBox(width: 44, child: Text('${volume.round()}%')),
-            ]),
-            label(ar ? 'الإضاءة' : 'Brightness'),
-            Row(children: [
-              IconButton(
-                onPressed: () => onBrightness(0),
-                tooltip: ar ? 'إعادة ضبط' : 'Reset',
-                icon: Icon(Icons.brightness_6_rounded),
-              ),
-              Expanded(
-                child: Slider(
-                  value: brightness.clamp(-60, 60).toDouble(),
-                  min: -60,
-                  max: 60,
-                  activeColor: kAccent,
-                  onChanged: onBrightness,
-                ),
-              ),
-              SizedBox(width: 38, child: Text('${brightness.round()}')),
-            ]),
-            label(ar ? 'حجم الترجمة' : 'Subtitle size'),
-            Row(children: [
-              const Icon(Icons.text_fields_rounded, size: 20, color: kMuted),
-              Expanded(
-                child: Slider(
-                  value: subScale.clamp(0.5, 2.5).toDouble(),
-                  min: 0.5,
-                  max: 2.5,
-                  divisions: 20,
-                  activeColor: kAccent,
-                  onChanged: onSubScale,
-                ),
-              ),
-              SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
-            ]),
-            label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
-            Row(children: [
-              IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
-              Expanded(
-                child: Center(
-                  child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
-                      style: const TextStyle(fontWeight: FontWeight.w800)),
-                ),
-              ),
-              IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
-              TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
             ]),
             if (audio.length > 1) ...[
               label(ar ? 'الصوت' : 'Audio'),
@@ -2170,12 +2104,100 @@ class _ControlsPanel extends StatelessWidget {
                 option(_trackLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
                     () => player.setSubtitleTrack(t)),
             ],
-            SizedBox(height: 8),
-            Text(
-              ar
-                  ? 'اختصارات: B / Shift+B للإضاءة · + / − للصوت · M كتم'
-                  : 'Shortcuts: B / Shift+B brightness · + / − volume · M mute',
-              style: TextStyle(color: kMuted, fontSize: 11.5),
+            if (speed case final rate?)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(ar ? 'سرعة التشغيل' : 'Playback speed'),
+                trailing: DropdownButton<double>(
+                  value: rate,
+                  onChanged: (value) {
+                    if (value != null) onSpeed(value);
+                  },
+                  items: [
+                    for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                      DropdownMenuItem(value: v, child: Text('${v}×')),
+                  ],
+                ),
+              ),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(ar ? 'خيارات إضافية' : 'More options'),
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.aspect_ratio_rounded),
+                  title: Text(ar ? 'تغيير حجم الصورة' : 'Change picture size'),
+                  onTap: onPictureSize,
+                ),
+                if (onPictureInPicture != null)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.picture_in_picture_alt_rounded),
+                    title: Text(ar ? 'صورة داخل صورة' : 'Picture in picture'),
+                    onTap: onPictureInPicture,
+                  ),
+                label(ar ? 'مستوى الصوت' : 'Volume'),
+                Row(children: [
+                  IconButton(
+                    onPressed: () => onVolume(volume > 0 ? 0 : 100),
+                    icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: volume.clamp(0, 200).toDouble(),
+                      max: 200,
+                      activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
+                      onChanged: onVolume,
+                    ),
+                  ),
+                  SizedBox(width: 44, child: Text('${volume.round()}%')),
+                ]),
+                label(ar ? 'الإضاءة' : 'Brightness'),
+                Row(children: [
+                  IconButton(
+                    onPressed: () => onBrightness(0),
+                    tooltip: ar ? 'إعادة ضبط' : 'Reset',
+                    icon: Icon(Icons.brightness_6_rounded),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: brightness.clamp(-60, 60).toDouble(),
+                      min: -60,
+                      max: 60,
+                      activeColor: kAccent,
+                      onChanged: onBrightness,
+                    ),
+                  ),
+                  SizedBox(width: 38, child: Text('${brightness.round()}')),
+                ]),
+                label(ar ? 'حجم الترجمة' : 'Subtitle size'),
+                Row(children: [
+                  const Icon(Icons.text_fields_rounded, size: 20, color: kMuted),
+                  Expanded(
+                    child: Slider(
+                      value: subScale.clamp(0.5, 2.5).toDouble(),
+                      min: 0.5,
+                      max: 2.5,
+                      divisions: 20,
+                      activeColor: kAccent,
+                      onChanged: onSubScale,
+                    ),
+                  ),
+                  SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
+                ]),
+                label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
+                Row(children: [
+                  IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
+                  Expanded(
+                    child: Center(
+                      child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
+                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                  IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
+                  TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
+                ]),
+              ],
             ),
           ],
         ),
