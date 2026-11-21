@@ -1003,6 +1003,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _seekBy(int seconds) {
+    if (_ended) return;
     final d = player.state.duration;
     var target = player.state.position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
