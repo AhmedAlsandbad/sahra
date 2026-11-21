@@ -60,6 +60,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _naturalTicks = 0;
   bool _showSkip = false;
   bool _showNext = false;
+  bool _autoplayCancelled = false;
   bool _autoSkipped = false;
   bool _adjustIntro = false;
   Timer? _adjustTimer;
@@ -226,6 +227,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _traktStopSent = false;
     _markedWatched = false;
     _ended = false;
+    _autoplayCancelled = false;
     _ready = false;
     _naturalTicks = 0;
     _lastPosMs = 0;
@@ -405,7 +407,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final pos = d.inMilliseconds;
     final prev = _lastPosMs;
     _lastPosMs = pos;
-    if (!_ready || !current.isEpisode) return;
+    if (!_ready || _ended || !current.isEpisode) return;
 
     final delta = pos - prev;
     if (delta >= 0 && delta < 2000) {
@@ -516,7 +518,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// skips it so home / details never rebuild while video is playing.
   void _save({bool forceWatched = false, bool notify = true}) {
     final r = current;
-    if (r.isLive || !_ready) return;
+    if (r.isLive || !_ready || (_ended && !forceWatched)) return;
     final pos = player.state.position.inMilliseconds;
     final dur = player.state.duration.inMilliseconds;
     if (dur <= 0 || (pos < 5000 && !forceWatched)) return;
@@ -560,7 +562,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         maxAge: Duration.zero,
         cacheUsable: (data) => parseEpisodes(data).isNotEmpty,
       );
-      if (!mounted || _closing || session != _session || _ended) return;
+      if (!mounted || _closing || session != _session) return;
       final episodes = parseEpisodes(details);
       final index = episodes.indexWhere((episode) => episode.id == request.id);
       if (index < 0 || index == episodes.length - 1) return;
@@ -592,7 +594,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _onCompleted() {
-    if (!_ready || _closing) return;
+    if (!mounted || !_ready || _closing) return;
     if (current.isLive) {
       _reconnectLive();
       return;
@@ -601,11 +603,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _ended = true;
     _save(forceWatched: true);
     _scrobble('stop', progress: 100);
-    if (current.queue.isNotEmpty) {
+    if (current.queue.isNotEmpty && !_autoplayCancelled) {
       _playNext();
-    } else if (mounted) {
+    } else if (current.isEpisode) {
+      if (_pip) unawaited(_exitPip());
+      setState(() {
+        _showNext = false;
+        _showSkip = false;
+        _chrome = true;
+        _episodesOpen = false;
+        _panel = false;
+        _adjustIntro = false;
+      });
+    } else {
       Navigator.of(context).maybePop();
     }
+  }
+
+  void _togglePlayback() {
+    if (!_ended) unawaited(player.playOrPause());
+  }
+
+  void _replayEpisode() {
+    if (!_ended || _closing) return;
+    setState(() => current = current.copyWith(startMs: 0));
+    unawaited(_open(current));
   }
 
   void _playNext() {
@@ -647,6 +669,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _saveTimer?.cancel();
     _toastTimer?.cancel();
     _hideTimer?.cancel();
+    _episodeScroll.dispose();
     _epgTimer?.cancel();
     _save();
     _scrobble('stop');
@@ -878,7 +901,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   initialData: player.state.playing,
                   builder: (_, snap) => btn(
                     (snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    () => player.playOrPause(),
+                    _togglePlayback,
                     size: 36,
                   ),
                 ),
@@ -980,6 +1003,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _seekBy(int seconds) {
+    if (_ended) return;
     final d = player.state.duration;
     var target = player.state.position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
@@ -988,9 +1012,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Map<ShortcutActivator, VoidCallback> get _keys => {
-        const SingleActivator(LogicalKeyboardKey.space): () => player.playOrPause(),
-        const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () => player.playOrPause(),
-        const SingleActivator(LogicalKeyboardKey.keyK): () => player.playOrPause(),
+        const SingleActivator(LogicalKeyboardKey.space): _togglePlayback,
+        const SingleActivator(LogicalKeyboardKey.mediaPlayPause): _togglePlayback,
+        const SingleActivator(LogicalKeyboardKey.keyK): _togglePlayback,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => current.isLive ? _zap(-1) : _seekBy(-10),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => current.isLive ? _zap(1) : _seekBy(10),
         const SingleActivator(LogicalKeyboardKey.keyJ): () => _seekBy(-10),
@@ -1134,6 +1158,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _chrome = true;
   Timer? _hideTimer;
   bool _episodesOpen = false;
+  final _episodeScroll = ScrollController(keepScrollOffset: false);
   double _speed = 1.0;
   double? _dragValue;
   List<EpisodeInfo>? _allEpisodes;
@@ -1191,7 +1216,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {
       if (mounted && _episodesSeriesId == sid) setState(() => _episodesFailed = true);
     } finally {
-      if (mounted && _episodesSeriesId == sid) setState(() => _episodesLoading = false);
+      if (mounted && _episodesSeriesId == sid) {
+        setState(() => _episodesLoading = false);
+        _positionEpisodeList();
+      }
     }
   }
 
@@ -1241,6 +1269,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ? current.season : (eps.isEmpty ? null : eps.first.season);
     setState(() { _episodesOpen = !_episodesOpen; _panel = false; });
     if (!_episodesOpen) return;
+    _positionEpisodeList();
     final show = _show;
     if (show != null && app.importTraktEpisodes(show, showTmdbFrom(_showDetails, show), eps) > 0) {
       app.bumpProgress();
@@ -1250,6 +1279,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (_episodesSeason case final season?) {
       unawaited(_loadEpisodeStills(sid, season));
     }
+  }
+
+  double get _episodeExtent {
+    final narrow = MediaQuery.sizeOf(context).width < 480;
+    final textHeight = MediaQuery.textScalerOf(context).scale(14) * 5 + 24;
+    return textHeight.clamp(narrow ? 96.0 : 110.0, double.infinity);
+  }
+
+  void _positionEpisodeList() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_episodesOpen || !_episodeScroll.hasClients) return;
+      final episodes = _allEpisodes ?? const <EpisodeInfo>[];
+      final index = episodes.where((episode) => episode.season == _episodesSeason)
+          .toList().indexWhere((episode) => episode.id == current.id);
+      final position = _episodeScroll.position;
+      _episodeScroll.jumpTo(
+        ((index - 1) * _episodeExtent).clamp(0.0, position.maxScrollExtent),
+      );
+    });
   }
 
   /// Jumps to another episode from the in-player episodes panel.
@@ -1282,6 +1330,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     final showUi = _chrome || _anyPanel || !player.state.playing;
+    final showEnding = _ended && current.isEpisode;
     final nextEpisode = current.queue.isEmpty ? null : current.queue.first;
 
     return CallbackShortcuts(
@@ -1335,9 +1384,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         : const SizedBox.shrink(),
                   ),
                   IgnorePointer(
-                    ignoring: !showUi,
+                    ignoring: !showUi || showEnding,
                     child: AnimatedOpacity(
-                      opacity: showUi ? 1 : 0,
+                      opacity: showUi && !showEnding ? 1 : 0,
                       duration: const Duration(milliseconds: 220),
                       child: _chromeLayer(context, s),
                     ),
@@ -1361,7 +1410,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     bottom: showUi ? 174 : 40,
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
-                      child: _showNext && !showUi && nextEpisode != null
+                      child: _showNext && !_autoplayCancelled && !_anyPanel && !showEnding && nextEpisode != null
                           ? StreamBuilder<int>(
                               key: ValueKey(('next', nextEpisode.id)),
                               stream: player.stream.position.map(_secondsUntilEnd).distinct(),
@@ -1370,6 +1419,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 next: nextEpisode,
                                 secondsLeft: snapshot.data ?? 0,
                                 onPlay: _playNext,
+                                onCancel: () => setState(() => _autoplayCancelled = true),
                               ),
                             )
                           : _showSkip && !_anyPanel
@@ -1409,6 +1459,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   if (_episodesOpen) _episodesDrawer(context, s),
                   if (_channelsOpen) _channelsDrawer(context, s),
+                  if (showEnding && !_anyPanel) _episodeEnding(s, nextEpisode),
                   if (_adjustIntro)
                     Positioned(
                       right: 40,
@@ -1455,6 +1506,55 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ],
               ],
             ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _episodeEnding(S s, PlayRequest? next) {
+    return ColoredBox(
+      color: const Color(0xCE000000),
+      child: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Directionality(
+              textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                  next == null
+                      ? (s.ar ? 'خلصت آخر حلقة متاحة' : 'Last available episode finished')
+                      : (s.ar ? 'الحلقة خلصت' : 'Episode finished'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+                ),
+                if (next?.subtitle case final subtitle?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(subtitle, textAlign: TextAlign.center),
+                  ),
+                const SizedBox(height: 20),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: next == null ? _replayEpisode : _playNext,
+                      icon: Icon(next == null ? Icons.replay_rounded : Icons.skip_next_rounded),
+                      label: Text(next == null
+                          ? (s.ar ? 'إعادة الحلقة' : 'Replay episode')
+                          : s.nextEpisode),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      child: Text(s.ar ? 'رجوع' : 'Back'),
+                    ),
+                  ],
+                ),
+              ]),
             ),
           ),
         ),
@@ -1533,7 +1633,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () {
-                  player.playOrPause();
+                  _togglePlayback();
                   _poke();
                 },
                 child: Padding(
@@ -1814,6 +1914,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   items: [for (final n in seasons) DropdownMenuItem(value: n, child: Text('${s.season} $n'))],
                   onChanged: (v) {
                     setState(() => _episodesSeason = v);
+                    _positionEpisodeList();
                     if (v != null && current.seriesId != null) unawaited(_loadEpisodeStills(current.seriesId!, v));
                   },
                 ),
@@ -1837,6 +1938,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           else
             Expanded(
               child: ListView.builder(
+                controller: _episodeScroll,
+                itemExtent: _episodeExtent,
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
                 itemCount: list.length,
                 itemBuilder: (c, i) {
@@ -1877,6 +1980,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontWeight: FontWeight.w700, color: isCur ? kAccent : Colors.white)),
+                            if (!isCur && frac > 0 && !(p?.watched ?? false))
+                              Text(s.resume, style: const TextStyle(color: kMuted, fontSize: 12)),
                             if (isCur)
                               Text(s.ar ? 'قيد المشاهدة' : 'Now playing', style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
                             if (e.durationSecs != null)
@@ -1884,7 +1989,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   style: const TextStyle(color: kMuted, fontSize: 12)),
                           ]),
                         ),
-                        if (p?.watched ?? false) Icon(Icons.check_circle_rounded, color: kAccent, size: 20),
+                        if (p?.watched ?? false)
+                          Tooltip(
+                            message: s.ar ? 'تمت المشاهدة' : 'Watched',
+                            child: Icon(Icons.check_circle_rounded, color: kAccent, size: 20),
+                          ),
                       ]),
                     ),
                   );
@@ -1897,57 +2006,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 }
 
-/// Netflix-style "Next episode in N s" card shown during the credits.
+/// Offers a manual choice before the next episode starts.
 class _UpNextCard extends StatelessWidget {
-  final PlayRequest? next;
+  final PlayRequest next;
   final int secondsLeft;
   final VoidCallback onPlay;
-  const _UpNextCard({super.key, required this.next, required this.secondsLeft, required this.onPlay});
+  final VoidCallback onCancel;
+
+  const _UpNextCard({
+    required this.next,
+    required this.secondsLeft,
+    required this.onPlay,
+    required this.onCancel,
+  });
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final n = next;
-    if (n == null) return const SizedBox.shrink();
-    final compact = MediaQuery.sizeOf(context).width < 460;
     return Material(
-      color: kSurface.withValues(alpha: 0.94),
+      color: kSurface.withValues(alpha: 0.96),
       borderRadius: BorderRadius.circular(14),
-      elevation: 10,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onPlay,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SizedBox(
-                width: compact ? 80 : 150,
-                height: compact ? 48 : 84,
-                child: Stack(fit: StackFit.expand, children: [
-                  NetImage(n.image, decodeWidth: 160),
-                  const Center(child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 40)),
-                ]),
-              ),
-            ),
-            const SizedBox(width: 14),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: compact
-                  ? (MediaQuery.sizeOf(context).width - 142).clamp(80.0, 220.0)
-                  : 220),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      elevation: 8,
+      child: Directionality(
+        textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
+        child: SizedBox(
+          width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 340.0),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(s.ar ? 'الحلقة الجاية خلال $secondsLeft ث' : 'Next episode in ${secondsLeft}s',
-                    style: TextStyle(color: kAccent, fontWeight: FontWeight.w800, fontSize: 13)),
-                const SizedBox(height: 4),
-                Text(n.subtitle ?? n.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-              ]),
+                    style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
+                Text(next.subtitle ?? next.title,
+                    maxLines: 2, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 4, children: [
+                  FilledButton.icon(
+                    onPressed: onPlay,
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(s.ar ? 'تشغيل الآن' : 'Play now'),
+                  ),
+                  TextButton(
+                    onPressed: onCancel,
+                    child: Text(s.ar ? 'إلغاء التشغيل التلقائي' : 'Cancel autoplay'),
+                  ),
+                ]),
+              ],
             ),
-            const SizedBox(width: 8),
-          ]),
+          ),
         ),
       ),
     );
