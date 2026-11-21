@@ -33,7 +33,7 @@ class HomeScreen extends StatelessWidget {
           valueListenable: app.layoutTick,
           builder: (context, _, __) => ValueListenableBuilder<int>(
             valueListenable: app.progressTick,
-            builder: (context, _, __) => const _HomeBody(),
+            builder: (context, _, __) => _HomeBody(),
           ),
         );
       },
@@ -72,7 +72,7 @@ class _HomeBodyState extends State<_HomeBody> {
     final v = app.progressTick.value * 1000 + app.catalogTick.value;
     if (_pv == v) return;
     _pv = v;
-    _cont = app.progress.continueWatching(limit: 40).where((e) => e.kind == 'movie').take(20).toList();
+    _cont = app.progress.continueWatching(limit: 20);
     _watching = [
       for (final w in app.progress.watchingSeries(limit: 20))
         if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
@@ -124,21 +124,27 @@ class _HomeBodyState extends State<_HomeBody> {
     _prepare();
     _prepareProgress();
     final inset = TopInset.of(context);
+    final resumeSeries = _rows.contains('continue')
+        ? {for (final entry in _cont) entry.seriesId}
+        : const <int?>{};
 
     Widget rowFor(String id) {
       switch (id) {
         case 'continue':
-          // Series live in "Watching now"; this row is for movies only (no duplicates).
           final cont = _cont;
           return ShelfRow(
-            title: s.continueMovies,
+            title: s.continueWatching,
             count: cont.length,
             height: 236,
             itemWidth: 290,
-            builder: (c, i) => ContinueCard(entry: cont[i], onTap: () => resumeEntry(c, cont[i])),
+            builder: (c, i) => ContinueCard(
+              key: ValueKey(cont[i].key),
+              entry: cont[i],
+              onTap: () => resumeEntry(c, cont[i]),
+            ),
           );
         case 'watching':
-          final watching = _watching;
+          final watching = _watching.where((row) => !resumeSeries.contains(row.$1.id)).toList();
           return ShelfRow(
             title: s.watchingNow,
             count: watching.length,
@@ -184,7 +190,15 @@ class _HomeBodyState extends State<_HomeBody> {
         const SliverToBoxAdapter(child: SizedBox(height: 12)),
         SliverList.builder(
           itemCount: _rows.length,
-          itemBuilder: (c, i) => rowFor(_rows[i]),
+          findChildIndexCallback: (key) {
+            if (key is! PageStorageKey<String>) return null;
+            final index = _rows.indexOf(key.value);
+            return index < 0 ? null : index;
+          },
+          itemBuilder: (c, i) {
+            final id = _rows[i];
+            return KeyedSubtree(key: PageStorageKey<String>(id), child: rowFor(id));
+          },
         ),
         SliverToBoxAdapter(
           child: Padding(
