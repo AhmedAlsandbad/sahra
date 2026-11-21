@@ -312,15 +312,13 @@ class _LiveScreenState extends State<LiveScreen> {
               itemCount: list.length,
               itemBuilder: (c, i) {
                 final m = list[i];
-                return RepaintBoundary(
-                  child: ChannelCard(
-                    item: m,
-                    favorite: _favs.contains(m.id),
-                    onTap: () => _play(m, list),
-                    onFavorite: () => _toggleFav(m),
-                    onGuide: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => GuideScreen(title: m.title, channels: [m]))),
-                  ),
+                return ChannelCard(
+                  item: m,
+                  favorite: _favs.contains(m.id),
+                  onTap: () => _play(m, list),
+                  onFavorite: () => _toggleFav(m),
+                  onGuide: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => GuideScreen(title: m.title, channels: [m]))),
                 );
               },
             ),
