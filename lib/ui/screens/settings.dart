@@ -155,12 +155,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // ---------------- app updates
               if (_section == 'account') _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
-                Text(s.ar ? 'افتح صفحة الإصدارات لتنزيل أحدث نسخة وتثبيتها.' : 'Open the releases page to download and install the latest version.',
+                Text(
+                    s.ar
+                        ? 'نزّل نسخة جهازك من صفحة الإصدارات. لو GitHub طلب تسجيل الدخول، استخدم حساب عنده صلاحية الوصول للمشروع.'
+                        : 'Download the build for your device from the releases page. If GitHub asks you to sign in, use an account with access to the project.',
                     style: TextStyle(color: kMuted, fontSize: 13)),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: () async {
-                    final ok = await launchUrl(Uri.parse('https://github.com/AhmedAlsandbad/sahra/releases/latest'), mode: LaunchMode.externalApplication);
+                    final ok = await launchUrl(
+                      Uri.parse('https://github.com/AhmedAlsandbad/sahra/releases'),
+                      mode: LaunchMode.externalApplication,
+                    );
                     if (!ok && context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تعذّر فتح صفحة الإصدارات' : 'Could not open the releases page')));
                     }

@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -26,7 +26,6 @@ jobs:
             Automatic build from ${{ github.sha }}.
             - Windows: run Sahra-Setup.exe (no admin needed).
             - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
-            - macOS: unzip Sahra-macOS.zip and move Sahra.app to Applications.
 
   windows:
     needs: prepare
@@ -93,7 +92,7 @@ jobs:
     needs: windows
     permissions:
       contents: write
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -131,6 +130,7 @@ jobs:
 
   release:
     needs: [windows, macos]
+    if: ${{ always() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -142,3 +142,8 @@ jobs:
           name: Sahra build ${{ github.run_number }}
           draft: false
           make_latest: true
+          body: |
+            Automatic build from ${{ github.sha }}.
+            - Windows: run Sahra-Setup.exe (no admin needed).
+            - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
+            ${{ needs.macos.result == 'success' && '- macOS: unzip Sahra-macOS.zip and move Sahra.app to Applications.' || '' }}
