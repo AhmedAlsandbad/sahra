@@ -217,7 +217,11 @@ Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
   final show = _app.catalog.item(MediaKind.series, sid) ??
       MediaItem(kind: MediaKind.series, id: sid, name: e.title, image: e.image);
   try {
-    final details = await _app.catalog.details('series:$sid', () => _app.api.seriesInfo(sid));
+    final details = await _app.catalog.details(
+      'series:$sid',
+      () => _app.api.seriesInfo(sid),
+      cacheUsable: (data) => parseEpisodes(data).any((episode) => episode.id == e.itemId),
+    );
     final eps = parseEpisodes(details);
     _app.progress.setSeriesTotal(sid, eps.length);
     var idx = eps.indexWhere((x) => x.id == e.itemId);
