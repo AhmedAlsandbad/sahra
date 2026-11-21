@@ -1,9 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sahra/ui/widgets/folder_tile.dart';
+import 'package:sahra/ui/widgets/cards.dart';
 import 'package:sahra/ui/screens/details_common.dart';
 
 void main() {
+  testWidgets('returning from details restores the opened card focus', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(builder: (context) {
+          return Center(
+            child: Hoverable(
+              radius: BorderRadius.circular(12),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(body: Text('Details')),
+                ),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('Open title'),
+              ),
+            ),
+          );
+        }),
+      ),
+    ));
+    final card = tester.widget<InkWell>(find.byType(InkWell)).focusNode!;
+    await tester.tap(find.text('Open title'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.text('Details'))).pop();
+    await tester.pumpAndSettle();
+    expect(card.hasPrimaryFocus, isTrue);
+  });
+
   testWidgets('folder drawer and long labels fit a narrow RTL screen', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
