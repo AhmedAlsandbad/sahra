@@ -57,8 +57,8 @@ class CatalogRepo {
 
   String _order(SortMode s, MediaKind kind) => switch (s) {
         SortMode.recent => kind == MediaKind.live ? 'num, name' : 'added DESC',
-        SortMode.name => 'COALESCE(title, name) COLLATE NOCASE',
-        SortMode.rating => 'CASE WHEN rating > 0 AND rating < 10 THEN rating ELSE 0 END DESC, added DESC',
+        SortMode.name => Db.nameSortExpr,
+        SortMode.rating => '${Db.ratingSortExpr} DESC, added DESC',
       };
 
   List<MediaItem> items(MediaKind kind,

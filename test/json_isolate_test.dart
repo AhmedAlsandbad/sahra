@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sahra/core/json_isolate.dart';
@@ -49,5 +50,21 @@ void main() {
   test('treats a single huge string as large', () {
     expect(isLargeJsonValue({'s': 'x' * kJsonIsolateThreshold}), isTrue);
     expect(isLargeJsonValue({'s': 'x'}), isFalse);
+  });
+
+  test('decodes bytes with BOM, surrounding whitespace and malformed UTF-8', () async {
+    Uint8List bytes(List<int> b) => Uint8List.fromList(b);
+    expect(decodeJsonBytes(bytes([])), isNull);
+    expect(decodeJsonBytes(bytes(utf8.encode(' \r\n\t '))), isNull);
+    expect(decodeJsonBytes(bytes([0xEF, 0xBB, 0xBF])), isNull);
+    expect(decodeJsonBytes(bytes([0xEF, 0xBB, 0xBF, ...utf8.encode(' {"a":"é"} \n')])), {'a': 'é'});
+    expect(decodeJsonBytes(bytes([...utf8.encode('["'), 0xFF, ...utf8.encode('"]')])), ['\uFFFD']);
+    expect(() => decodeJsonBytes(bytes(utf8.encode('{bad'))), throwsA(isA<FormatException>()));
+    expect(await decodeJsonBytesAsync(bytes(utf8.encode('[1, 2]'))), [1, 2]);
+
+    final value = bigValue();
+    final big = bytes([0xEF, 0xBB, 0xBF, ...utf8.encode('\n${jsonEncode(value)}\n')]);
+    expect(big.length, greaterThanOrEqualTo(kJsonIsolateThreshold));
+    expect(await decodeJsonBytesAsync(big), value);
   });
 }

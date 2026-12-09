@@ -23,6 +23,11 @@ class Db {
     d.execute('PRAGMA temp_store=MEMORY');
   }
 
+  /// Sort expressions shared with CatalogRepo's ORDER BY clauses. The
+  /// expression indexes below only help if these match exactly.
+  static const nameSortExpr = 'COALESCE(title, name) COLLATE NOCASE';
+  static const ratingSortExpr = 'CASE WHEN rating > 0 AND rating < 10 THEN rating ELSE 0 END';
+
   static const _schema = <String>[
     '''CREATE TABLE IF NOT EXISTS kv(
          k TEXT PRIMARY KEY,
@@ -113,6 +118,11 @@ class Db {
     for (final c in const ['title TEXT', 'dkey TEXT', 'q INTEGER', 'norm TEXT']) {
       if (!cols.contains(c.split(' ').first)) d.execute('ALTER TABLE items ADD COLUMN $c');
     }
+    // Expression indexes for the Name / Rating sorts. They live here, after
+    // the column migration, because `title` is a migrated column; IF NOT
+    // EXISTS makes this a one-time build for existing installs.
+    d.execute('CREATE INDEX IF NOT EXISTS items_name_sort ON items(kind, $nameSortExpr)');
+    d.execute('CREATE INDEX IF NOT EXISTS items_rating_sort ON items(kind, $ratingSortExpr DESC, added DESC)');
   }
 
   String? getKv(String k) {
