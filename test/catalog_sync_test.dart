@@ -22,8 +22,8 @@ void main() {
     final repo = CatalogRepo(db);
     expect(repo.liveCount(), 350);
     final first = repo.livePage(limit: 160);
-    final second = repo.livePage(limit: 160, offset: 160);
-    final third = repo.livePage(limit: 160, offset: 320);
+    final second = repo.livePage(limit: 160, after: first.last);
+    final third = repo.livePage(limit: 160, after: second.last);
     expect([first.length, second.length, third.length], [160, 160, 30]);
     expect({...first.map((e) => e.id), ...second.map((e) => e.id), ...third.map((e) => e.id)}.length, 350);
     expect(repo.liveCount(filter: 'القناه المصريه'), 1);

@@ -76,13 +76,29 @@ class CatalogRepo {
   }
 
   /// Bounded pages keep a very large live catalogue responsive.
-  List<MediaItem> livePage({String filter = '', int limit = 160, int offset = 0}) {
+  ///
+  /// Keyset paging on (num, name, id): pass the last item of the previous
+  /// page as [after] so later pages don't re-scan the skipped rows the way
+  /// OFFSET does. SQLite sorts NULL nums first, which the cursor mirrors.
+  List<MediaItem> livePage({String filter = '', int limit = 160, MediaItem? after}) {
     final q = normalizeForSearch(filter);
-    return db.raw.select(
-      "SELECT * FROM items WHERE kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0) "
-      'ORDER BY num, name, id LIMIT ? OFFSET ?',
-      [q, q, limit, offset],
-    ).map(MediaItem.fromRow).toList();
+    final where = StringBuffer("kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0)");
+    final args = <Object?>[q, q];
+    if (after != null) {
+      final n = after.channelNum;
+      if (n == null) {
+        where.write(' AND (num IS NOT NULL OR name > ? OR (name = ? AND id > ?))');
+        args.addAll([after.name, after.name, after.id]);
+      } else {
+        where.write(' AND (num > ? OR (num = ? AND (name > ? OR (name = ? AND id > ?))))');
+        args.addAll([n, n, after.name, after.name, after.id]);
+      }
+    }
+    args.add(limit);
+    return db.raw
+        .select('SELECT * FROM items WHERE $where ORDER BY num, name, id LIMIT ?', args)
+        .map(MediaItem.fromRow)
+        .toList();
   }
 
   int liveCount({String filter = ''}) {
@@ -92,6 +108,69 @@ class CatalogRepo {
       [q, q],
     );
     return r.first['n'] as int;
+  }
+
+  /// Ordered, de-duplicated ids of a Movies/Series folder, computed in SQL
+  /// so the UI thread never materializes the whole catalogue.
+  ///
+  /// Mirrors [dedupeItems] over [items]: rows are ordered by [sort], each
+  /// dedupe key keeps its highest-quality copy (ties: the earliest in sort
+  /// order) at the position of the key's first row. [filter] is applied to
+  /// the chosen copies, like filtering a deduped list in memory.
+  /// [hiddenCategoryIds] drops items of those categories (items without a
+  /// category are kept).
+  List<int> browseIds(
+    MediaKind kind, {
+    String? categoryId,
+    Iterable<String> hiddenCategoryIds = const [],
+    SortMode sort = SortMode.recent,
+    String filter = '',
+  }) {
+    final where = StringBuffer('kind = ?');
+    final args = <Object?>[kind.key];
+    if (categoryId != null) {
+      where.write(' AND category_id = ?');
+      args.add(categoryId);
+    }
+    final hidden = hiddenCategoryIds.toList();
+    if (hidden.isNotEmpty) {
+      where.write(' AND (category_id IS NULL OR category_id NOT IN (${List.filled(hidden.length, '?').join(',')}))');
+      args.addAll(hidden);
+    }
+    final q = normalizeForSearch(filter);
+    args
+      ..add(q)
+      ..add(q);
+    return db.raw
+        .select(
+          'WITH base AS ('
+          "SELECT id, COALESCE(dkey, 'id:' || id) AS k, COALESCE(q, 2) AS q, norm, "
+          'ROW_NUMBER() OVER (ORDER BY ${_order(sort, kind)}, rowid) AS pos '
+          'FROM items WHERE $where), '
+          'ranked AS ('
+          'SELECT id, norm, MIN(pos) OVER (PARTITION BY k) AS first_pos, '
+          'ROW_NUMBER() OVER (PARTITION BY k ORDER BY q DESC, pos) AS rn '
+          'FROM base) '
+          "SELECT id FROM ranked WHERE rn = 1 AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0) "
+          'ORDER BY first_pos',
+          args,
+        )
+        .map((r) => r['id'] as int)
+        .toList();
+  }
+
+  /// Loads [ids] in order with only the columns poster grids need (no plot,
+  /// genre, backdrop or EPG id). Reload the full row with [item] before
+  /// opening details.
+  List<MediaItem> gridItems(MediaKind kind, List<int> ids) {
+    if (ids.isEmpty) return const [];
+    final rows = db.raw.select(
+        'SELECT kind, id, name, icon, category_id, rating, added, ext, year, tmdb, title, dkey, q, norm, '
+        'NULL AS backdrop, NULL AS plot, NULL AS genre, NULL AS num '
+        'FROM items WHERE kind = ? AND id IN (${List.filled(ids.length, '?').join(',')})',
+        [kind.key, ...ids]);
+    final map = {for (final r in rows) r['id'] as int: MediaItem.fromRow(r)};
+    return [for (final id in ids) if (map[id] != null) map[id]!];
   }
 
   List<MediaItem> recent(MediaKind kind, {int limit = 30}) =>

@@ -46,6 +46,9 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _allHasMore = false;
   int _allTotal = 0;
   int _totalLive = 0;
+  // Filtered "All channels" counts, computed at most once per filter and
+  // only when the first page doesn't already tell us the total.
+  final Map<String, int> _countCache = {};
   Timer? _filterTimer;
 
   @override
@@ -61,13 +64,23 @@ class _LiveScreenState extends State<LiveScreen> {
   }
 
   void _loadAllPage({bool reset = false}) {
-    if (reset) {
-      _channels = <MediaItem>[];
-      _allTotal = app.catalog.liveCount(filter: _channelFilter);
-    }
-    final page = app.catalog.livePage(filter: _channelFilter, limit: _pageSize + 1, offset: _channels.length);
+    if (reset) _channels = <MediaItem>[];
+    final page = app.catalog.livePage(
+      filter: _channelFilter,
+      limit: _pageSize + 1,
+      after: _channels.isEmpty ? null : _channels.last,
+    );
     _channels.addAll(page.take(_pageSize));
     _allHasMore = page.length > _pageSize;
+    if (reset) {
+      if (!_allHasMore) {
+        _allTotal = _channels.length;
+      } else if (normalizeForSearch(_channelFilter).isEmpty) {
+        _allTotal = _totalLive;
+      } else {
+        _allTotal = _countCache[_channelFilter] ??= app.catalog.liveCount(filter: _channelFilter);
+      }
+    }
   }
 
   void _filterChannels(String value) {
@@ -93,6 +106,7 @@ class _LiveScreenState extends State<LiveScreen> {
         .toList();
     _counts = app.catalog.categoryCounts(MediaKind.live);
     _totalLive = app.catalog.liveCount();
+    _countCache.clear();
     _favs = app.catalog.favoriteIds(MediaKind.live);
     if (_sel != null && _sel != _favId && _sel != _recentId && _sel != _allId && !_cats.any((c) => c.id == _sel)) _sel = null;
     _sel ??= app.prefs.recentLive.isNotEmpty

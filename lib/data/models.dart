@@ -153,6 +153,9 @@ class MediaItem {
   final String? plot;
   final String? genre;
 
+  /// Provider channel number (live only); used as the live paging cursor.
+  final int? channelNum;
+
   MediaItem({
     required this.kind,
     required this.id,
@@ -167,6 +170,7 @@ class MediaItem {
     this.tmdb,
     this.plot,
     this.genre,
+    this.channelNum,
     String? pTitle,
     String? pKey,
     int? pQuality,
@@ -205,6 +209,7 @@ class MediaItem {
         tmdb: r['tmdb'] as String?,
         plot: r['plot'] as String?,
         genre: r['genre'] as String?,
+        channelNum: r['num'] as int?,
         pTitle: r['title'] as String?,
         pKey: r['dkey'] as String?,
         pQuality: r['q'] as int?,
