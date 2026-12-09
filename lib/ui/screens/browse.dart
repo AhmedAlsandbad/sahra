@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/layout.dart';
@@ -39,6 +41,14 @@ class _BrowseScreenState extends State<BrowseScreen> {
   final _scroll = SmoothScrollController();
   final _folderScroll = SmoothScrollController();
   final _itemFilterController = TextEditingController();
+  Timer? _filterTimer;
+  // Normalized category names, rebuilt with [_cats] so the folder filter
+  // doesn't re-normalize every name on every keystroke.
+  Map<String, String> _catNorm = const {};
+  // Memo of the last item-filter result, keyed by source list + query.
+  List<MediaItem>? _filterSrc;
+  String _filterKey = '';
+  List<MediaItem> _filtered = const [];
 
   void _reload() {
     final v = app.catalogTick.value * 1000 + app.layoutTick.value;
@@ -49,6 +59,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
         .categories(widget.kind)
         .where((c) => !hidden.contains('${widget.kind.key}:${c.id}'))
         .toList();
+    _catNorm = {for (final c in _cats) c.id: normalizeForSearch(c.name)};
     _counts = app.catalog.categoryCounts(widget.kind);
     if (_sel != _allId && _sel != _recentId && !_cats.any((c) => c.id == _sel)) _sel = _recentId;
     _load();
@@ -69,6 +80,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 
   void _select(String id) {
+    _filterTimer?.cancel();
     setState(() {
       _drawer = false;
       _sel = id;
@@ -79,8 +91,27 @@ class _BrowseScreenState extends State<BrowseScreen> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
+  void _filterItems(String value) {
+    _filterTimer?.cancel();
+    _filterTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      setState(() => _itemFilter = value);
+    });
+  }
+
+  List<MediaItem> _filteredItems(String f) {
+    if (f.isEmpty) return _items;
+    if (!identical(_filterSrc, _items) || _filterKey != f) {
+      _filterSrc = _items;
+      _filterKey = f;
+      _filtered = _items.where((m) => m.norm.contains(f)).toList();
+    }
+    return _filtered;
+  }
+
   @override
   void dispose() {
+    _filterTimer?.cancel();
     _scroll.dispose();
     _folderScroll.dispose();
     _itemFilterController.dispose();
@@ -120,7 +151,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
   Widget _folders(BuildContext context) {
     final s = S.of(context);
     final f = normalizeForSearch(_folderFilter);
-    final cats = f.isEmpty ? _cats : _cats.where((c) => normalizeForSearch(c.name).contains(f)).toList();
+    final cats = f.isEmpty ? _cats : _cats.where((c) => (_catNorm[c.id] ?? normalizeForSearch(c.name)).contains(f)).toList();
     final total = _counts.values.fold<int>(0, (a, b) => a + b);
 
     Widget tile(String id, String label, {IconData? icon, int? count}) => FolderTile(
@@ -178,7 +209,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_itemFilter);
-    final list = f.isEmpty ? _items : _items.where((m) => m.norm.contains(f)).toList();
+    final list = _filteredItems(f);
 
     return CustomScrollView(
       controller: _scroll,
@@ -197,7 +228,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
                     controller: _itemFilterController,
-                    onChanged: (v) => setState(() => _itemFilter = v),
+                    onChanged: _filterItems,
                     decoration: InputDecoration(
                       isDense: true,
                       hintText: s.ar ? 'دوّر في القسم ده…' : 'Search this folder…',
