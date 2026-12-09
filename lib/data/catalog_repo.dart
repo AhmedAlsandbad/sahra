@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/db.dart';
+import '../core/json_isolate.dart';
 import '../core/normalize.dart';
 import 'models.dart';
 
@@ -171,7 +172,8 @@ class CatalogRepo {
   }) async {
     final r = db.raw.select('SELECT json, fetched_at FROM details WHERE key = ?', [key]);
     final now = DateTime.now().millisecondsSinceEpoch;
-    final cached = r.isEmpty ? null : Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+    final cached =
+        r.isEmpty ? null : Map<String, dynamic>.from(await decodeJsonAsync(r.first['json'] as String) as Map);
     final canUseCache = cached != null && (cacheUsable == null || cacheUsable(cached));
     if (canUseCache && now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds) {
       return cached!;
@@ -181,10 +183,11 @@ class CatalogRepo {
       // A temporarily empty or malformed provider response must not replace
       // a previously usable episode list.
       if (canUseCache && cacheUsable != null && !cacheUsable(fresh)) return cached!;
+      final encoded = await encodeJsonAsync(fresh);
       db.raw.execute(
         'INSERT INTO details(key, json, fetched_at) VALUES(?, ?, ?) '
         'ON CONFLICT(key) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at',
-        [key, jsonEncode(fresh), now],
+        [key, encoded, now],
       );
       return fresh;
     } catch (e) {

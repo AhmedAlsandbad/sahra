@@ -4,6 +4,7 @@ import 'dart:io' show SocketException;
 
 import 'package:http/http.dart' as http;
 
+import '../core/json_isolate.dart';
 import 'models.dart';
 
 class EpgEntry {
@@ -62,7 +63,9 @@ class XtreamApi {
     }
     final body = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
     if (body.isEmpty) return null;
-    return jsonDecode(body);
+    // Large responses (series/VOD info, full catalog lists) decode off the
+    // UI isolate.
+    return decodeJsonAsync(body);
   }
 
   /// Validates credentials. Returns the `user_info` map.
@@ -99,7 +102,7 @@ class XtreamApi {
     final episodes = result['episodes'];
     if (episodes is String) {
       try {
-        result['episodes'] = jsonDecode(episodes);
+        result['episodes'] = await decodeJsonAsync(episodes);
       } on FormatException {
         throw XtreamException('Invalid episode data from provider');
       }
