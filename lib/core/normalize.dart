@@ -4,12 +4,13 @@
 final _diacritics = RegExp('[ؐ-ًؚ-ٰٟۖ-ۭـ]');
 final _nonWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
 final _spaces = RegExp(r'\s+');
+final _alefVariants = RegExp('[أإآٱ]');
 
 String normalizeForSearch(String input) {
   var s = input.toLowerCase();
   s = s.replaceAll(_diacritics, '');
   s = s
-      .replaceAll(RegExp('[أإآٱ]'), 'ا')
+      .replaceAll(_alefVariants, 'ا')
       .replaceAll('ة', 'ه')
       .replaceAll('ى', 'ي')
       .replaceAll('ؤ', 'و')
@@ -34,13 +35,14 @@ String? ftsQuery(String input) {
 final _prefix = RegExp(r'^\s*(\|?[A-Z0-9]{2,3}\|?\s*[-|:]\s+|\|[^|]{1,6}\|\s*)+');
 final _brackets = RegExp(r'[\[\(\{][^\]\)\}]*[\]\)\}]');
 final _year = RegExp(r'\b(19|20)\d{2}\b');
+final _trailingSep = RegExp(r'\s*[-|:]\s*$');
 
 /// Cleans provider noise ("AR | Title (2023) [4K]") for metadata lookups.
 String cleanTitle(String input) {
   var s = input.replaceFirst(_prefix, '');
   s = s.replaceAll(_brackets, ' ');
   s = s.replaceAll(_year, ' ');
-  s = s.replaceAll(RegExp(r'\s*[-|:]\s*$'), '');
+  s = s.replaceAll(_trailingSep, '');
   return s.replaceAll(_spaces, ' ').trim();
 }
 
@@ -57,10 +59,11 @@ final _catNoise = RegExp(
     caseSensitive: false);
 final _qualityTag = RegExp(r'\b(4K|UHD|FHD|HD|SD|HEVC|H265|1080P?|720P?|MULTI|VIP)\b', caseSensitive: false);
 final _sepEdge = RegExp(r'^[\s\|\-–:•]+|[\s\|\-–:•]+$');
+final _catBrackets = RegExp(r'[\[\]\{\}【】«»]');
 
 /// "VOD | AR | ACTION ⭐" -> "ACTION ⭐"
 String cleanCategory(String input) {
-  var s = input.replaceAll(RegExp(r'[\[\]\{\}【】«»]'), ' ');
+  var s = input.replaceAll(_catBrackets, ' ');
   s = s.replaceFirst(_catNoise, '');
   s = s.replaceAll(_sepEdge, '').replaceAll(_spaces, ' ').trim();
   return s.isEmpty ? input.trim() : s;
@@ -78,11 +81,12 @@ String dedupeKeyOf(String name, String? year) =>
     '${normalizeForSearch(displayTitle(name))}|${year ?? ''}';
 
 final _seTag = RegExp(r'S\d{1,2}\s*E\d{1,3}', caseSensitive: false);
+final _genericEpisode = RegExp(r'^(episode|ep)\s*\d+$', caseSensitive: false);
 
 /// Episode titles are often "Show Name - S01E03"; fall back to a clean label.
 String episodeTitle(String raw, int number, bool ar) {
   final t = raw.trim();
-  if (t.isEmpty || _seTag.hasMatch(t) || RegExp(r'^(episode|ep)\s*\d+$', caseSensitive: false).hasMatch(t)) {
+  if (t.isEmpty || _seTag.hasMatch(t) || _genericEpisode.hasMatch(t)) {
     return ar ? 'الحلقة $number' : 'Episode $number';
   }
   return t;

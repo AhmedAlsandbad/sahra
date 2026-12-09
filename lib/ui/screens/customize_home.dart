@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
@@ -19,13 +21,77 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
   late List<String> _rows = List.of(HomeRows.current(app));
   late Set<String> _hidden = app.prefs.hiddenSections;
   String _filter = '';
+  Timer? _filterTimer;
+  // Category lists are queried once (and again when the catalogue
+  // changes), not on every build / keystroke.
+  Map<MediaKind, List<Category>> _cats = const {};
+  Map<MediaKind, Map<String, Category>> _catById = const {};
+  List<(MediaKind, Category)> _entries = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCategories();
+    app.catalogTick.addListener(_onCatalogChanged);
+  }
+
+  @override
+  void dispose() {
+    app.catalogTick.removeListener(_onCatalogChanged);
+    _filterTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onCatalogChanged() {
+    if (mounted) setState(_loadCategories);
+  }
+
+  void _loadCategories() {
+    _cats = {
+      for (final kind in [MediaKind.series, MediaKind.movie, MediaKind.live]) kind: app.catalog.categories(kind),
+    };
+    _catById = {
+      for (final e in _cats.entries) e.key: {for (final c in e.value) c.id: c},
+    };
+    _applyFilter();
+  }
+
+  void _applyFilter() {
+    final f = _filter.toLowerCase();
+    _entries = [
+      for (final kind in [MediaKind.series, MediaKind.movie, MediaKind.live])
+        for (final c in _cats[kind] ?? const <Category>[])
+          if (f.isEmpty || c.name.toLowerCase().contains(f)) (kind, c),
+    ];
+  }
+
+  void _onFilter(String value) {
+    _filterTimer?.cancel();
+    _filterTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      setState(() {
+        _filter = value;
+        _applyFilter();
+      });
+    });
+  }
 
   void _save() => HomeRows.save(app, _rows);
+
+  /// Same text as [HomeRows.label], but resolves category rows from the
+  /// cached lists instead of querying the catalogue once per row.
+  String _label(S s, String id) {
+    final c = HomeRows.parseCat(id);
+    if (c == null) return HomeRows.label(app, s, id);
+    final cat = _catById[c.$1]?[c.$2];
+    final kindLabel = c.$1 == MediaKind.series ? s.series : s.movies;
+    return cat == null ? id : '${cat.title} · $kindLabel';
+  }
 
   List<String> _available() {
     final out = <String>[for (final b in HomeRows.builtIns) if (!_rows.contains(b)) b];
     for (final kind in [MediaKind.series, MediaKind.movie]) {
-      for (final c in app.catalog.categories(kind)) {
+      for (final c in _cats[kind] ?? const <Category>[]) {
         final id = 'cat:${kind.key}:${c.id}';
         if (_rows.contains(id) || _hidden.contains('${kind.key}:${c.id}')) continue;
         out.add(id);
@@ -85,7 +151,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 child: ListTile(
                   leading: const Icon(Icons.drag_indicator_rounded, color: kMuted),
-                  title: Text(HomeRows.label(app, s, id), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(_label(s, id), maxLines: 1, overflow: TextOverflow.ellipsis),
                   trailing: IconButton(
                     icon: const Icon(Icons.remove_circle_outline_rounded),
                     onPressed: () => setState(() {
@@ -109,7 +175,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
               for (final id in avail)
                 ListTile(
                   dense: true,
-                  title: Text(HomeRows.label(app, s, id), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(_label(s, id), maxLines: 1, overflow: TextOverflow.ellipsis),
                   trailing: Icon(Icons.add_circle_rounded, color: kAccent),
                   onTap: () => setState(() {
                     _rows.add(id);
@@ -124,12 +190,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
   }
 
   Widget _hiddenTab(S s) {
-    final f = _filter.toLowerCase();
-    final entries = <(MediaKind, Category)>[
-      for (final kind in [MediaKind.series, MediaKind.movie, MediaKind.live])
-        for (final c in app.catalog.categories(kind))
-          if (f.isEmpty || c.name.toLowerCase().contains(f)) (kind, c),
-    ];
+    final entries = _entries;
     String kindLabel(MediaKind k) => switch (k) {
           MediaKind.series => s.series,
           MediaKind.movie => s.movies,
@@ -139,7 +200,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
         child: TextField(
-          onChanged: (v) => setState(() => _filter = v),
+          onChanged: _onFilter,
           decoration: InputDecoration(
             hintText: s.filterCategories,
             prefixIcon: const Icon(Icons.search_rounded),

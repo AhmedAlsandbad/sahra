@@ -98,9 +98,10 @@ extension MediaKindX on MediaKind {
 class Category {
   final String id;
   final String name;
-  const Category(this.id, this.name);
+  Category(this.id, this.name);
 
-  String get title => cleanCategory(name);
+  /// Clean, user-facing name (computed once; [name] is final).
+  late final String title = cleanCategory(name);
 }
 
 /// Collapses FHD/4K/SD copies of the same title, keeping the best quality
