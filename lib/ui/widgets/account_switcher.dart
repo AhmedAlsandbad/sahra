@@ -133,7 +133,10 @@ class AccountList extends StatelessWidget {
       builder: (context, _) {
         final list = app.accounts.accounts;
         final activeId = app.activeAccount?.id;
-        return Column(
+        // Own Material so ListTile ink shows on coloured cards.
+        return Material(
+          type: MaterialType.transparency,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -205,6 +208,7 @@ class AccountList extends StatelessWidget {
               ),
             ),
           ],
+          ),
         );
       },
     );
