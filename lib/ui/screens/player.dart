@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../core/strings.dart';
 import '../../core/intro_timing.dart';
+import '../../core/live_reconnect.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/progress_repo.dart';
@@ -21,6 +22,7 @@ import '../../core/normalize.dart';
 import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock, askResume;
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart' show ProgressBar;
+import '../widgets/reconnect_chip.dart';
 import '../play_request.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -102,12 +104,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(player.stream.error.listen((err) {
       if (!mounted || err.isEmpty) return;
       if (current.isLive) {
-        _reconnectLive();
+        _liveFailure();
         return;
       }
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('${S.of(context).playbackError}: $err')),
-      );
+      _offerResumeAfterError(err);
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
@@ -127,16 +127,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _configured = _configure();
     _open(current);
     _poke();
+    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkLiveStall());
   }
 
   // ---------------------------------------------------------------- playback
 
   late final Future<void> _configured;
   Future<void> _openQueue = Future<void>.value();
-  int _reconnects = 0;
-  DateTime _lastReconnect = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _reconnecting = false;
-  bool _retryRequested = false;
+  // Live auto-reconnect (see LiveReconnectPolicy).
+  final LiveReconnectPolicy _live = LiveReconnectPolicy();
+  Timer? _reconnectTimer;
+  Timer? _watchdog;
+  bool _reopening = false;
+  bool _userPaused = false;
 
   /// libmpv tuning for IPTV: big read-ahead buffer, wait for a few seconds
   /// of data before starting, and transparent reconnects on network drops.
@@ -186,42 +189,76 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
-  /// Live channels: silently reopen the stream when it drops.
-  void _reconnectLive() {
-    if (_closing) return;
-    if (_reconnecting) {
-      _retryRequested = true;
-      return;
-    }
-    final now = DateTime.now();
-    if (now.difference(_lastReconnect) > Duration(minutes: 2)) _reconnects = 0;
-    if (_reconnects >= 6) return;
-    _reconnects++;
-    _lastReconnect = now;
-    _reconnecting = true;
-    _retryRequested = false;
-    final session = _session;
+  /// Live channels: a dropped, ended or stalled stream is reopened with
+  /// backoff for as long as the player is open (never while the user has
+  /// paused it).
+  void _liveFailure() {
+    if (_closing || !current.isLive || _userPaused) return;
+    final delay = _live.onFailure(DateTime.now());
+    if (delay == null) return;
     final request = current;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(delay, () => unawaited(_reopenLive(request)));
     if (mounted) setState(() {});
-    Future<void>.delayed(Duration(seconds: _reconnects.clamp(1, 5)), () async {
-      try {
-        if (!_closing && session == _session && identical(request, current)) {
-          await _open(request);
-        }
-      } catch (_) {
-        _retryRequested = true;
-      } finally {
-        _reconnecting = false;
-        final retry = _retryRequested && !_closing && identical(request, current);
-        _retryRequested = false;
-        if (mounted) setState(() {});
-        if (retry) _reconnectLive();
-      }
-    });
   }
 
-  Future<void> _open(PlayRequest r) async {
+  void _checkLiveStall() {
+    if (_closing || !current.isLive || _reopening) return;
+    if (_live.isStalled(DateTime.now(), wantsPlayback: !_userPaused)) _liveFailure();
+  }
+
+  Future<void> _reopenLive(PlayRequest request) async {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    if (_closing || _reopening || !identical(request, current)) return;
+    _reopening = true;
+    try {
+      await _open(request, reconnect: true);
+    } catch (_) {
+      // The stall watchdog / error stream schedules the next attempt.
+    } finally {
+      _reopening = false;
+    }
+    if (_closing || !identical(request, current)) return;
+    _live.onReopened(DateTime.now());
+    if (mounted) setState(() {});
+  }
+
+  /// "Retry now" on the reconnect overlay.
+  void _retryLiveNow() {
+    if (_closing || _reopening || !current.isLive) return;
+    unawaited(_reopenLive(current));
+  }
+
+  /// On-demand: a network error offers to reopen at the last position.
+  void _offerResumeAfterError(String err) {
+    final s = S.of(context);
+    final pos = player.state.position.inMilliseconds;
+    final resumeMs = pos > 0 ? pos : _lastPosMs;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('${s.playbackError}: $err'),
+        duration: const Duration(seconds: 12),
+        action: SnackBarAction(
+          label: s.ar ? 'كمّل من ${fmtClock(resumeMs)}' : 'Resume at ${fmtClock(resumeMs)}',
+          onPressed: () {
+            if (_closing || current.isLive) return;
+            setState(() => current = current.copyWith(startMs: resumeMs));
+            unawaited(_open(current));
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _open(PlayRequest r, {bool reconnect = false}) async {
     final session = ++_session;
+    if (!reconnect) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+      _userPaused = false;
+      _live.start(DateTime.now());
+    }
     _target = null;
     _scrobbling = false;
     _traktStopSent = false;
@@ -404,6 +441,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _onPosition(Duration d) {
     if (!mounted) return;
+    if (current.isLive) {
+      final wasRecovering = _live.recovering;
+      _live.onPosition(d, DateTime.now());
+      if (wasRecovering != _live.recovering) setState(() {});
+    }
     final pos = d.inMilliseconds;
     final prev = _lastPosMs;
     _lastPosMs = pos;
@@ -596,7 +638,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onCompleted() {
     if (!mounted || !_ready || _closing) return;
     if (current.isLive) {
-      _reconnectLive();
+      _liveFailure();
       return;
     }
     if (_ended) return;
@@ -621,7 +663,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _togglePlayback() {
-    if (!_ended) unawaited(player.playOrPause());
+    if (_ended) return;
+    // Remember user pauses so a paused live channel is never "reconnected".
+    _userPaused = player.state.playing;
+    if (!_userPaused) _live.resumed(DateTime.now());
+    unawaited(player.playOrPause());
   }
 
   void _replayEpisode() {
@@ -666,6 +712,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (_pip) _exitPip();
     _zapTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _watchdog?.cancel();
     _saveTimer?.cancel();
     _toastTimer?.cancel();
     _hideTimer?.cancel();
@@ -727,8 +775,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final idx = (r.channelIndex + delta) % n;
     final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
     _previousChannel = r;
-    _reconnects = 0;
-    _retryRequested = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _live.start(DateTime.now());
     setState(() => current = next);
     _flash(next.title);
     // Invalidate the old session immediately, then open only the last channel
@@ -1485,22 +1534,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                       ),
                     ),
-                  if (_reconnecting)
-                    Center(
-                      child: Card(
-                        color: kSurface.withValues(alpha: 0.85),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2.2, color: kAccent)),
-                            const SizedBox(width: 12),
-                            Text(s.ar ? 'بنعيد الاتصال…' : 'Reconnecting…',
-                                style: const TextStyle(color: Colors.white)),
-                          ]),
-                        ),
+                  if (current.isLive && _live.recovering)
+                    Align(
+                      alignment: const Alignment(0, -0.8),
+                      child: ReconnectChip(
+                        attempt: _live.attempts,
+                        ar: s.ar,
+                        onRetry: _live.showManualRetry ? _retryLiveNow : null,
                       ),
                     ),
                 ],

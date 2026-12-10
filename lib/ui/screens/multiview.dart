@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/live_reconnect.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -14,6 +15,7 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
+import '../widgets/reconnect_chip.dart';
 
 /// Watch up to 4 live channels at once. Only the focused tile plays sound.
 class MultiviewScreen extends StatefulWidget {
@@ -29,7 +31,18 @@ class _Slot {
   final Player player;
   final VideoController controller;
   MediaItem? channel;
+  // Auto-reconnect state for this tile.
+  final LiveReconnectPolicy policy = LiveReconnectPolicy();
+  final List<StreamSubscription<dynamic>> subs = [];
+  Timer? retry;
   _Slot(this.player, this.controller);
+
+  void cancel() {
+    retry?.cancel();
+    for (final s in subs) {
+      s.cancel();
+    }
+  }
 }
 
 class _MultiviewScreenState extends State<MultiviewScreen> {
@@ -38,10 +51,12 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   final List<_Slot> _slots = [];
   int _focus = 0;
   bool _fullscreen = false;
+  Timer? _watchdog;
 
   @override
   void initState() {
     super.initState();
+    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkStalls());
     for (final ch in widget.initial.take(_max)) {
       _addSlot(ch);
     }
@@ -53,6 +68,18 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     final p = Player(configuration: PlayerConfiguration(bufferSize: 24 * 1024 * 1024));
     final slot = _Slot(p, VideoController(p));
     _slots.add(slot);
+    slot.subs
+      ..add(p.stream.error.listen((e) {
+        if (e.isNotEmpty) _slotFailure(slot);
+      }))
+      ..add(p.stream.completed.listen((done) {
+        if (done) _slotFailure(slot);
+      }))
+      ..add(p.stream.position.listen((pos) {
+        final was = slot.policy.recovering;
+        slot.policy.onPosition(pos, DateTime.now());
+        if (was != slot.policy.recovering && mounted) setState(() {});
+      }));
     _configure(p);
     if (ch != null) _play(slot, ch);
     return slot;
@@ -79,9 +106,38 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
 
   void _play(_Slot slot, MediaItem ch) {
     slot.channel = ch;
+    slot.retry?.cancel();
+    slot.policy.start(DateTime.now());
     app.prefs.addRecentLive(ch.id);
     slot.player.open(Media(app.api.liveUrl(ch.id)));
     _applyAudio();
+  }
+
+  /// A tile's stream dropped, ended or stalled: reopen it with backoff.
+  void _slotFailure(_Slot slot) {
+    if (!mounted || slot.channel == null || !_slots.contains(slot)) return;
+    final delay = slot.policy.onFailure(DateTime.now());
+    if (delay == null) return;
+    slot.retry?.cancel();
+    slot.retry = Timer(delay, () => _reopen(slot));
+    setState(() {});
+  }
+
+  void _reopen(_Slot slot) {
+    slot.retry?.cancel();
+    final ch = slot.channel;
+    if (!mounted || ch == null || !_slots.contains(slot)) return;
+    slot.player.open(Media(app.api.liveUrl(ch.id)));
+    _applyAudio();
+    slot.policy.onReopened(DateTime.now());
+    setState(() {});
+  }
+
+  void _checkStalls() {
+    final now = DateTime.now();
+    for (final slot in List.of(_slots)) {
+      if (slot.channel != null && slot.policy.isStalled(now, wantsPlayback: true)) _slotFailure(slot);
+    }
   }
 
   void _applyAudio() {
@@ -92,6 +148,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
 
   void _remove(int i) {
     final s = _slots.removeAt(i);
+    s.cancel();
     s.player.dispose();
     if (_focus >= _slots.length) _focus = _slots.isEmpty ? 0 : _slots.length - 1;
     if (_slots.isEmpty) _addSlot(null);
@@ -135,7 +192,9 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         windowManager.setFullScreen(false);
       } catch (_) {}
     }
+    _watchdog?.cancel();
     for (final s in _slots) {
+      s.cancel();
       s.player.dispose();
     }
     super.dispose();
@@ -235,6 +294,15 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
             )
           else
             Video(controller: slot.controller, controls: NoVideoControls, fill: Colors.black),
+          if (slot.channel != null && slot.policy.recovering)
+            Align(
+              alignment: const Alignment(0, 0.7),
+              child: ReconnectChip(
+                attempt: slot.policy.attempts,
+                ar: s.ar,
+                onRetry: slot.policy.showManualRetry ? () => _reopen(slot) : null,
+              ),
+            ),
           if (slot.channel != null)
             Positioned(
               left: 8,
