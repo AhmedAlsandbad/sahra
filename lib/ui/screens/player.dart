@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:ui' show AppExitResponse, ImageFilter;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -12,6 +12,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/strings.dart';
 import '../../core/intro_timing.dart';
 import '../../core/live_reconnect.dart';
+import '../../core/smart_names.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/progress_repo.dart';
@@ -21,8 +22,10 @@ import '../../data/xtream_api.dart';
 import '../../core/normalize.dart';
 import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtClock, askResume;
 import '../widgets/cached_image.dart';
-import '../widgets/cards.dart' show ProgressBar;
+import '../widgets/cards.dart' show ProgressBar, showQualityMenu;
 import '../widgets/reconnect_chip.dart';
+import '../widgets/subtitle_search.dart';
+import '../widgets/rating_dialog.dart';
 import '../widgets/ui_kit.dart';
 import '../play_request.dart';
 
@@ -189,6 +192,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'sub-font-size': '46',
       'sub-border-size': '3',
       'sub-shadow-offset': '1',
+      // Optional box behind subtitles (Settings → Playback).
+      if (app.db.getKv('sub_back') == '1') ...{
+        'sub-border-style': 'opaque-box',
+        'sub-back-color': '0.0/0.0/0.0/0.62',
+        'sub-shadow-offset': '0',
+      },
     };
     try {
       if (_volume <= 100) await player.setVolume(_volume);
@@ -228,6 +237,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     if (_closing || _reopening || !identical(request, current)) return;
+    // Smart playlists: after 3 failed attempts on this quality, fall back to
+    // the next quality of the same channel that hasn't been tried yet.
+    final variants = _variants;
+    if (_live.attempts >= 3 && variants.length > 1) {
+      _triedVariants.add(request.id);
+      final nextId = nextUntried([for (final v in variants) v.id], _triedVariants);
+      if (nextId != null) {
+        final v = variants.firstWhere((m) => m.id == nextId);
+        request = request.copyWith(id: v.id, url: app.api.liveUrl(v.id));
+        setState(() => current = request);
+        _flash(qualityLabel(v.quality));
+      }
+    }
     _reopening = true;
     try {
       await _open(request, reconnect: true);
@@ -239,6 +261,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_closing || !identical(request, current)) return;
     _live.onReopened(DateTime.now());
     if (mounted) setState(() {});
+  }
+
+  /// Other qualities of the current live channel (best first), if grouped.
+  List<MediaItem> get _variants => current.isLive ? (liveVariants[current.id] ?? const []) : const [];
+  final Set<int> _triedVariants = {};
+
+  /// Manual quality pick from the player's quality chip.
+  void _pickVariant(MediaItem v) {
+    if (_closing || v.id == current.id) return;
+    _triedVariants.clear();
+    _reconnectTimer?.cancel();
+    setState(() => current = current.copyWith(id: v.id, url: app.api.liveUrl(v.id)));
+    unawaited(_open(current));
   }
 
   /// "Retry now" on the reconnect overlay.
@@ -266,6 +301,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     );
+  }
+
+  /// OpenSubtitles search for the current movie / episode; the picked
+  /// .srt is attached as an external subtitle track.
+  Future<void> _searchSubtitles() async {
+    final key = app.openSubtitlesKey;
+    final r = current;
+    if (key == null || r.isLive) return;
+    setState(() => _panel = false);
+    final file = await showModalBottomSheet<File>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SubtitleSearchPanel(
+        apiKey: key,
+        title: r.title,
+        year: r.year,
+        tmdbId: r.tmdb,
+        season: r.season,
+        episode: r.episode,
+      ),
+    );
+    if (file == null || !mounted || !identical(r, current)) return;
+    try {
+      await player.setSubtitleTrack(SubtitleTrack.uri(file.uri.toString(), title: 'OpenSubtitles'));
+      _flash(S.of(context).ar ? 'تمت إضافة الترجمة' : 'Subtitles added');
+    } catch (_) {}
   }
 
   Future<void> _open(PlayRequest r, {bool reconnect = false}) async {
@@ -674,9 +735,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _panel = false;
         _adjustIntro = false;
       });
+      // Finished the last available episode: offer to rate the show.
+      if (current.queue.isEmpty) unawaited(_askTraktRating(show: true));
     } else {
-      Navigator.of(context).maybePop();
+      unawaited(_askTraktRating(show: false).whenComplete(() {
+        if (mounted) Navigator.of(context).maybePop();
+      }));
     }
+  }
+
+  /// After finishing a movie (or a show's last episode), offer a 10-star
+  /// Trakt rating when Trakt is connected.
+  Future<void> _askTraktRating({required bool show}) async {
+    if (!app.trakt.connected || !mounted) return;
+    final r = current;
+    if (_fullscreen) await _toggleFullscreen(false);
+    if (!mounted) return;
+    final rating = await showRatingDialog(context, r.title);
+    if (rating == null) return;
+    unawaited(app.trakt.rate(show: show, tmdb: r.tmdb, title: r.title, year: r.year, rating: rating));
   }
 
   void _togglePlayback() {
@@ -792,6 +869,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final idx = (r.channelIndex + delta) % n;
     final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
     _previousChannel = r;
+    _triedVariants.clear();
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _live.start(DateTime.now());
@@ -1518,6 +1596,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         } : null,
                         subScale: _subScale,
                         onSubScale: _setSubScale,
+                        onSearchSubtitles: !current.isLive && app.openSubtitlesKey != null ? _searchSubtitles : null,
                         audioDelay: _audioDelay,
                         onAudioDelay: _setAudioDelay,
                         onVolume: (v) => _setVolume(v, flash: false),
@@ -1671,6 +1750,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: kText, fontSize: 19, fontWeight: FontWeight.w700)),
                   ),
+                  if (_variants.length > 1) ...[
+                    const SizedBox(width: 10),
+                    Builder(
+                      builder: (chipContext) => _QualityChip(
+                        label: qualityLabel((_variants.where((v) => v.id == r.id).firstOrNull ?? _variants.first).quality),
+                        onTap: () {
+                          final box = chipContext.findRenderObject() as RenderBox?;
+                          final at = box == null ? Offset.zero : box.localToGlobal(box.size.bottomLeft(Offset.zero));
+                          unawaited(showQualityMenu(chipContext, at, _variants).then((v) {
+                            if (v != null) _pickVariant(v);
+                          }));
+                        },
+                      ),
+                    ),
+                  ],
                 ]),
                 if ((r.isLive ? _epgLine(s) : r.subtitle) case final sub?)
                   Text(sub,
@@ -2188,6 +2282,7 @@ class _ControlsPanel extends StatelessWidget {
   final ValueChanged<double> onVolume;
   final ValueChanged<double> onBrightness;
   final VoidCallback onClose;
+  final VoidCallback? onSearchSubtitles;
   final double? speed;
   final ValueChanged<double> onSpeed;
   final VoidCallback onPictureSize;
@@ -2198,6 +2293,7 @@ class _ControlsPanel extends StatelessWidget {
   final ValueChanged<double> onAudioDelay;
 
   const _ControlsPanel({
+    this.onSearchSubtitles,
     required this.subScale,
     required this.onSubScale,
     required this.audioDelay,
@@ -2276,11 +2372,21 @@ class _ControlsPanel extends StatelessWidget {
                 option(_trackLabel(t.id, t.title, t.language, ar), current.audio.id == t.id,
                     () => player.setAudioTrack(t)),
             ],
-            if (subs.length > 1) ...[
+            if (subs.length > 1 || onSearchSubtitles != null) ...[
               label(ar ? 'الترجمة' : 'Subtitles'),
-              for (final t in subs)
-                option(_trackLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
-                    () => player.setSubtitleTrack(t)),
+              if (subs.length > 1)
+                for (final t in subs)
+                  option(_trackLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
+                      () => player.setSubtitleTrack(t)),
+              if (onSearchSubtitles != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: onSearchSubtitles,
+                    icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                    label: Text(ar ? 'دوّر على ترجمة أونلاين' : 'Search subtitles online'),
+                  ),
+                ),
             ],
             if (speed case final rate?)
               ListTile(
@@ -2378,6 +2484,33 @@ class _ControlsPanel extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Small "FHD ▾" chip in the player's top bar for channels with several
+/// qualities.
+class _QualityChip extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  const _QualityChip({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.14),
+      shape: StadiumBorder(side: BorderSide(color: Colors.white.withValues(alpha: 0.25))),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 12.5)),
+            const Icon(Icons.arrow_drop_down_rounded, color: kText, size: 18),
+          ]),
         ),
       ),
     );

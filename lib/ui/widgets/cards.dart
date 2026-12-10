@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
@@ -6,6 +8,7 @@ import 'smooth_scroll.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import 'cached_image.dart';
+import 'item_menu.dart';
 import 'ui_kit.dart';
 import '../../core/bidi.dart';
 
@@ -99,7 +102,10 @@ class PosterCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Hoverable(
+          child: GestureDetector(
+            onSecondaryTapUp: (d) => showItemMenu(context, d.globalPosition, item),
+            onLongPressStart: (d) => showItemMenu(context, d.globalPosition, item),
+            child: Hoverable(
             onTap: onTap,
             radius: radius,
             child: ClipRRect(
@@ -169,6 +175,7 @@ class PosterCard extends StatelessWidget {
               ),
             ),
           ),
+          ),
         ),
         SizedBox(height: 8),
         BidiText(item.title,
@@ -188,7 +195,20 @@ class ChannelCard extends StatelessWidget {
   final bool favorite;
   final VoidCallback? onFavorite;
   final VoidCallback? onGuide;
-  ChannelCard({super.key, required this.item, required this.onTap, this.favorite = false, this.onFavorite, this.onGuide});
+
+  /// The same channel in other qualities (best first, includes [item]).
+  final List<MediaItem> variants;
+  final ValueChanged<MediaItem>? onPlayVariant;
+  ChannelCard({
+    super.key,
+    required this.item,
+    required this.onTap,
+    this.favorite = false,
+    this.onFavorite,
+    this.onGuide,
+    this.variants = const [],
+    this.onPlayVariant,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -202,7 +222,18 @@ class ChannelCard extends StatelessWidget {
     final fraction = now == null
         ? null
         : t.difference(now.start).inSeconds / (now.end.difference(now.start).inSeconds).clamp(1, 1 << 30);
-    return Hoverable(
+    final qualities = variants.length > 1 ? {for (final v in variants) qualityLabel(v.quality)}.join(' · ') : null;
+    void pickQuality(Offset at) {
+      if (variants.length < 2 || onPlayVariant == null) return;
+      unawaited(showQualityMenu(context, at, variants).then((v) {
+        if (v != null) onPlayVariant!(v);
+      }));
+    }
+
+    return GestureDetector(
+      onSecondaryTapUp: (d) => pickQuality(d.globalPosition),
+      onLongPressStart: (d) => pickQuality(d.globalPosition),
+      child: Hoverable(
       onTap: onTap,
       radius: radius,
       child: Container(
@@ -280,11 +311,50 @@ class ChannelCard extends StatelessWidget {
                   ),
                 ),
               ),
+            if (qualities != null)
+              Positioned(
+                top: 10,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Tooltip(
+                    message: S.of(context).ar ? 'كليك يمين لاختيار الجودة' : 'Right-click to pick a quality',
+                    child: _Badge(text: qualities, color: kText),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
+      ),
     );
   }
+}
+
+/// Menu of a channel's quality variants (best first); returns the pick.
+Future<MediaItem?> showQualityMenu(BuildContext context, Offset at, List<MediaItem> variants) {
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+  return showMenu<MediaItem>(
+    context: context,
+    position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
+    items: [
+      PopupMenuItem<MediaItem>(
+        enabled: false,
+        child: Text(S.of(context).ar ? 'الجودة' : 'Quality', style: TypeScale.label.copyWith(color: kMuted)),
+      ),
+      for (final v in variants)
+        PopupMenuItem<MediaItem>(
+          value: v,
+          child: Row(children: [
+            SizedBox(
+              width: 44,
+              child: Text(qualityLabel(v.quality), style: TypeScale.label.copyWith(color: kAccent)),
+            ),
+            Flexible(child: Text(v.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          ]),
+        ),
+    ],
+  );
 }
 
 /// Landscape card used in the "Continue watching" row.

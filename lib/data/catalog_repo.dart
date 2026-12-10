@@ -5,7 +5,7 @@ import '../core/json_isolate.dart';
 import '../core/normalize.dart';
 import 'models.dart';
 
-enum SortMode { recent, name, rating }
+enum SortMode { recent, name, rating, year }
 
 class CatalogRepo {
   final Db db;
@@ -25,15 +25,66 @@ class CatalogRepo {
     return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
   }
 
-  List<Category> categories(MediaKind kind) => db.raw
-      .select(
-        'SELECT c.id, c.name FROM categories c '
-        'WHERE c.kind = ? AND EXISTS (SELECT 1 FROM items i WHERE i.kind = c.kind AND i.category_id = c.id) '
-        'ORDER BY c.sort',
-        [kind.key],
-      )
-      .map((r) => Category(r['id'] as String, r['name'] as String))
-      .toList();
+  /// Categories in the user's order (Manage content), then the provider's
+  /// order for the rest, with the user's renames applied.
+  List<Category> categories(MediaKind kind) {
+    final names = categoryNames(kind);
+    final list = db.raw
+        .select(
+          'SELECT c.id, c.name FROM categories c '
+          'WHERE c.kind = ? AND EXISTS (SELECT 1 FROM items i WHERE i.kind = c.kind AND i.category_id = c.id) '
+          'ORDER BY c.sort',
+          [kind.key],
+        )
+        .map((r) => Category(r['id'] as String, r['name'] as String, customName: names[r['id']]))
+        .toList();
+    final order = categoryOrder(kind);
+    if (order.isEmpty) return list;
+    final rank = {for (var i = 0; i < order.length; i++) order[i]: i};
+    final indexed = [for (var i = 0; i < list.length; i++) (i, list[i])];
+    indexed.sort((a, b) {
+      final ra = rank[a.$2.id] ?? (order.length + a.$1);
+      final rb = rank[b.$2.id] ?? (order.length + b.$1);
+      return ra.compareTo(rb);
+    });
+    return [for (final e in indexed) e.$2];
+  }
+
+  // ---------- manage content (per playlist) ----------
+
+  List<String> categoryOrder(MediaKind kind) {
+    final raw = db.getKv('cat_order:${kind.key}');
+    if (raw == null) return const [];
+    try {
+      return (jsonDecode(raw) as List).map((e) => '$e').toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void setCategoryOrder(MediaKind kind, List<String> ids) =>
+      db.setKv('cat_order:${kind.key}', ids.isEmpty ? null : jsonEncode(ids));
+
+  Map<String, String> categoryNames(MediaKind kind) {
+    final raw = db.getKv('cat_names:${kind.key}');
+    if (raw == null) return const {};
+    try {
+      return Map<String, String>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Renames a category for display; an empty name restores the original.
+  void renameCategory(MediaKind kind, String id, String? name) {
+    final names = Map<String, String>.of(categoryNames(kind));
+    if (name == null || name.trim().isEmpty) {
+      names.remove(id);
+    } else {
+      names[id] = name.trim();
+    }
+    db.setKv('cat_names:${kind.key}', names.isEmpty ? null : jsonEncode(names));
+  }
 
   Map<String, int> categoryCounts(MediaKind kind) => {
         for (final r in db.raw.select(
@@ -59,6 +110,8 @@ class CatalogRepo {
         SortMode.recent => kind == MediaKind.live ? 'num, name' : 'added DESC',
         SortMode.name => Db.nameSortExpr,
         SortMode.rating => '${Db.ratingSortExpr} DESC, added DESC',
+        // Newest release year first; titles without a year go last.
+        SortMode.year => "CAST(NULLIF(year, '') AS INTEGER) DESC, added DESC",
       };
 
   List<MediaItem> items(MediaKind kind,
@@ -184,6 +237,24 @@ class CatalogRepo {
     if (r.isNotEmpty) return MediaItem.fromRow(r.first);
     final m = recent(MediaKind.movie, limit: 1);
     return m.isEmpty ? null : m.first;
+  }
+
+  /// Finds a library title for an external reference (Trakt, TMDB): by
+  /// TMDB id first, then by cleaned title + year, best quality copy.
+  MediaItem? findByRef(MediaKind kind, {String? tmdb, required String title, String? year}) {
+    if (tmdb != null && tmdb.isNotEmpty) {
+      final r = db.raw.select('SELECT * FROM items WHERE kind = ? AND tmdb = ? ORDER BY q DESC LIMIT 1', [kind.key, tmdb]);
+      if (r.isNotEmpty) return MediaItem.fromRow(r.first);
+    }
+    final norm = normalizeForSearch(displayTitle(title));
+    if (norm.isEmpty) return null;
+    var r = db.raw.select('SELECT * FROM items WHERE kind = ? AND dkey = ? ORDER BY q DESC LIMIT 1',
+        [kind.key, '$norm|${year ?? ''}']);
+    if (r.isEmpty) {
+      r = db.raw.select('SELECT * FROM items WHERE kind = ? AND dkey LIKE ? ORDER BY q DESC LIMIT 1',
+          [kind.key, '${norm.replaceAll('%', '').replaceAll('_', '')}|%']);
+    }
+    return r.isEmpty ? null : MediaItem.fromRow(r.first);
   }
 
   MediaItem? item(MediaKind kind, int id) {

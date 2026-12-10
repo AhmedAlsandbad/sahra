@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/layout.dart';
 import '../../core/normalize.dart';
+import '../../core/smart_names.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
@@ -143,6 +144,23 @@ class _LiveScreenState extends State<LiveScreen> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
+  // Grouping is memoised per channel list and Smart names setting.
+  List<MediaItem>? _groupSrc;
+  int _groupLen = -1;
+  bool _groupSmart = true;
+  List<ChannelGroup> _groups = const [];
+
+  List<ChannelGroup> _groupsFor(List<MediaItem> raw) {
+    // "All channels" grows in place while paging, so compare lengths too.
+    if (!identical(raw, _groupSrc) || raw.length != _groupLen || _groupSmart != SmartNames.enabled) {
+      _groupSrc = raw;
+      _groupLen = raw.length;
+      _groupSmart = SmartNames.enabled;
+      _groups = groupChannels(raw);
+    }
+    return _groups;
+  }
+
   void _toggleFav(MediaItem m) {
     final on = app.catalog.toggleFavorite(MediaKind.live, m.id);
     setState(() {
@@ -252,7 +270,10 @@ class _LiveScreenState extends State<LiveScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_channelFilter);
-    final list = _sel == _allId || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
+    final raw = _sel == _allId || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
+    // Smart playlists: one card per channel, its SD/HD/FHD/4K copies grouped.
+    final groups = _groupsFor(raw);
+    final list = [for (final g in groups) g.primary];
 
     return CustomScrollView(
       controller: _scroll,
@@ -329,6 +350,8 @@ class _LiveScreenState extends State<LiveScreen> {
                 final m = list[i];
                 return ChannelCard(
                   item: m,
+                  variants: groups[i].variants,
+                  onPlayVariant: (v) => _play(v, list),
                   favorite: _favs.contains(m.id),
                   onTap: () => _play(m, list),
                   onFavorite: () => _toggleFav(m),

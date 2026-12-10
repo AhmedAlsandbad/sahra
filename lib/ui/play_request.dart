@@ -41,11 +41,11 @@ class PlayRequest {
   bool get isLive => kind == 'live';
   bool get isEpisode => kind == 'episode';
 
-  PlayRequest copyWith({int? startMs, List<PlayRequest>? queue}) => PlayRequest(
+  PlayRequest copyWith({int? startMs, List<PlayRequest>? queue, int? id, String? url, String? title}) => PlayRequest(
         kind: kind,
-        id: id,
-        url: url,
-        title: title,
+        id: id ?? this.id,
+        url: url ?? this.url,
+        title: title ?? this.title,
         subtitle: subtitle,
         image: image,
         ext: ext,

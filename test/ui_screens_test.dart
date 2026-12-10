@@ -32,6 +32,10 @@ import 'package:sahra/ui/screens/details_movie.dart';
 import 'package:sahra/ui/screens/details_series.dart';
 import 'package:sahra/ui/screens/guide.dart';
 import 'package:sahra/ui/screens/login.dart';
+import 'package:sahra/ui/screens/manage_content.dart';
+import 'package:sahra/data/opensubtitles.dart';
+import 'package:sahra/ui/widgets/subtitle_search.dart';
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:sahra/ui/widgets/account_switcher.dart';
 import 'package:sahra/ui/widgets/reconnect_chip.dart';
 
@@ -113,6 +117,7 @@ const _channels = [
   ('BBC World News', 'l3'),
   ('سكاي نيوز عربية', 'l3'),
   ('CNN International with a very long channel name', 'l3'),
+  ('AR | beIN SPORTS 1 HD', 'l2'), // same channel as #5 in another quality
 ];
 
 const _programmes = [
@@ -188,7 +193,7 @@ void _seed(Db db) {
     db.raw.execute('INSERT INTO favorites(kind, id, added_at) VALUES(?, ?, ?)', ['live', id, now]);
   }
   db.raw.execute('INSERT INTO favorites(kind, id, added_at) VALUES(?, ?, ?)', ['movie', 103, now]);
-  db.setKv('recent_live', jsonEncode(['904', '900', '909']));
+  db.setKv('recent_live', jsonEncode(['904', '900', '909', '912']));
   db.setKv('synced_at', '$now');
   db.setKv('exp_date', '${now ~/ 1000 + 86400 * 200}');
   void progress(String key, String kind, int itemId, String title, int pos, int dur,
@@ -443,6 +448,43 @@ final List<_Screen> _screens = [
     app: false,
   ),
   (name: '12-login', build: () => LoginScreen(), act: null, app: false),
+  (name: '13-manage-content', build: () => const ManageContentScreen(), act: null, app: false),
+  (
+    name: '14-quality-picker',
+    build: () => SahraApp(initialTab: 'live'),
+    act: (tester) async {
+      await tester.tap(find.text('beIN SPORTS 1').first, buttons: kSecondaryButton);
+      await tester.pump(const Duration(milliseconds: 400));
+    },
+    app: true,
+  ),
+  (
+    name: '15-subtitles',
+    build: () => Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Material(
+              color: kSurface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+              child: const Padding(
+                padding: EdgeInsets.only(top: 24),
+                child: SubtitleSearchPanel(
+                  apiKey: 'test',
+                  title: 'The Lord of the Rings',
+                  initialResults: [
+                    SubtitleResult(fileId: 1, language: 'ar', release: 'The.Lord.of.the.Rings.2003.Extended.1080p.BluRay', downloads: 15420),
+                    SubtitleResult(fileId: 2, language: 'ar', release: 'LOTR.RotK.WEB-DL.ar', downloads: 3210),
+                    SubtitleResult(fileId: 3, language: 'en', release: 'The.Return.of.the.King.2003.1080p.BluRay.x264', downloads: 98000, hearingImpaired: true),
+                    SubtitleResult(fileId: 4, language: 'en', release: 'LOTR.ROTK.Extended.Edition.720p', downloads: 41000),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+    act: null,
+    app: false,
+  ),
 ];
 
 late String _dataDir;
