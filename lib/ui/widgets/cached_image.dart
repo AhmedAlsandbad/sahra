@@ -134,25 +134,33 @@ class _Fallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A deliberate "no artwork" card: soft gradient, film glyph, title.
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [kSurface2, kSurface],
+          colors: [Color.lerp(kSurface2, Palette.current.glow, 0.45)!, kSurface],
         ),
       ),
       alignment: Alignment.center,
-      padding: EdgeInsets.all(10),
-      child: text == null
-          ? Icon(Icons.movie_outlined, color: kMuted)
-          : Text(
+      padding: const EdgeInsets.all(12),
+      child: LayoutBuilder(builder: (context, c) {
+        final small = c.maxHeight < 90;
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.movie_creation_outlined, color: kMuted.withValues(alpha: 0.7), size: small ? 18 : 28),
+          if (text != null && !small) ...[
+            const SizedBox(height: 10),
+            Text(
               text!,
               textAlign: TextAlign.center,
-              maxLines: 4,
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: kMuted, fontSize: 13, height: 1.3),
+              style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
             ),
+          ],
+        ]);
+      }),
     );
   }
 }

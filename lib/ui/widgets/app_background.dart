@@ -21,14 +21,14 @@ class AppBackground extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Color.lerp(p.bg, p.glow, 0.35)!, p.bg, p.bg],
-                stops: const [0, 0.45, 1],
+                stops: const [0, 0.32, 1],
               ),
             ),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: RadialGradient(
-                  center: const Alignment(0.75, -1.15),
-                  radius: 1.1,
+                  center: const Alignment(0.75, -1.35),
+                  radius: 0.85,
                   colors: [p.glow.withValues(alpha: 0.55), p.glow.withValues(alpha: 0)],
                 ),
               ),

@@ -377,6 +377,15 @@ MediaItem _item(MediaKind kind, int id) => AppState.instance.catalog.item(kind, 
 
 final List<_Screen> _screens = [
   (name: '01-home', build: () => SahraApp(), act: null, app: true),
+  (
+    name: '01b-home-rows',
+    build: () => SahraApp(),
+    act: (tester) async {
+      await tester.drag(find.byType(CustomScrollView).first, const Offset(0, -560));
+      await tester.pump(const Duration(milliseconds: 600));
+    },
+    app: true,
+  ),
   (name: '02-movies', build: () => SahraApp(initialTab: 'movies'), act: null, app: true),
   (name: '03-series', build: () => SahraApp(initialTab: 'series'), act: null, app: true),
   (name: '04-live', build: () => SahraApp(initialTab: 'live'), act: null, app: true),
