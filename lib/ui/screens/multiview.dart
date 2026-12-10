@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -279,27 +280,60 @@ class _ChannelPicker extends StatefulWidget {
 
 class _ChannelPickerState extends State<_ChannelPicker> {
   final app = AppState.instance;
+  Timer? _timer;
   String _q = '';
+  List<MediaItem> _list = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _list = _compute('');
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChannelPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.pool, widget.pool)) _list = _compute(_q);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _onQuery(String value) {
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      setState(() {
+        _q = value;
+        _list = _compute(value);
+      });
+    });
+  }
+
+  List<MediaItem> _compute(String q) {
+    if (q.trim().isEmpty) {
+      final recent = app.catalog.byIds(MediaKind.live, app.prefs.recentLive);
+      final favs = app.catalog.favorites().where((m) => m.kind == MediaKind.live);
+      final seen = <int>{};
+      return [
+        for (final m in [...favs, ...recent, ...widget.pool])
+          if (seen.add(m.id)) m,
+      ].take(200).toList();
+    }
+    final f = normalizeForSearch(q);
+    final local = widget.pool.where((m) => m.norm.contains(f));
+    final global = app.catalog.search(q, limit: 200).where((m) => m.kind == MediaKind.live);
+    final seen = <int>{};
+    return [for (final m in [...local, ...global]) if (seen.add(m.id)) m];
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final List<MediaItem> list;
-    if (_q.trim().isEmpty) {
-      final recent = app.catalog.byIds(MediaKind.live, app.prefs.recentLive);
-      final favs = app.catalog.favorites().where((m) => m.kind == MediaKind.live);
-      final seen = <int>{};
-      list = [
-        for (final m in [...favs, ...recent, ...widget.pool])
-          if (seen.add(m.id)) m,
-      ].take(200).toList();
-    } else {
-      final f = normalizeForSearch(_q);
-      final local = widget.pool.where((m) => m.norm.contains(f));
-      final global = app.catalog.search(_q, limit: 200).where((m) => m.kind == MediaKind.live);
-      final seen = <int>{};
-      list = [for (final m in [...local, ...global]) if (seen.add(m.id)) m];
-    }
+    final list = _list;
     return Dialog(
       backgroundColor: kSurface,
       child: SizedBox(
@@ -310,7 +344,7 @@ class _ChannelPickerState extends State<_ChannelPicker> {
             padding: const EdgeInsets.all(16),
             child: TextField(
               autofocus: true,
-              onChanged: (v) => setState(() => _q = v),
+              onChanged: _onQuery,
               decoration: InputDecoration(
                 hintText: s.ar ? 'دوّر على قناة…' : 'Search channels…',
                 prefixIcon: const Icon(Icons.search_rounded),
