@@ -52,7 +52,7 @@ class AccountAvatar extends StatelessWidget {
       child: Text(
         info.initials,
         textDirection: TextDirection.ltr,
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.38, height: 1),
+        style: TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: size * 0.38, height: 1),
       ),
     );
   }
@@ -115,7 +115,7 @@ class AccountList extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE5484D), foregroundColor: Colors.white),
+            style: FilledButton.styleFrom(backgroundColor: kLive, foregroundColor: kText),
             onPressed: () => Navigator.pop(d, true),
             child: Text(s.ar ? 'حذف' : 'Remove'),
           ),
@@ -145,7 +145,7 @@ class AccountList extends StatelessWidget {
               Padding(
                 padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
                 child: Text(s.ar ? 'قوائم التشغيل' : 'Playlists',
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
               ),
             for (final a in list)
               ListTile(

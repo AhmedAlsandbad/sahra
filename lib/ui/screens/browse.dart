@@ -209,7 +209,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(22, 18, 14, 4),
         child: Row(children: [
-          Text(_title(s), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
+          Text(_title(s), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         ]),
       ),
       Padding(

@@ -871,7 +871,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onPressed: f,
           iconSize: size,
           style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
-          icon: Icon(i, color: Colors.white),
+          icon: Icon(i, color: kText),
         );
     return Listener(
       onPointerSignal: (e) {
@@ -924,7 +924,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Text(current.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+                  style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 13)),
             ),
             Positioned(
               top: 4,
@@ -969,7 +969,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   builder: (_, snap) {
                     final rem = player.state.duration - (snap.data ?? Duration.zero);
                     return Text('-${fmtClock(rem.isNegative ? 0 : rem.inMilliseconds)}',
-                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700));
+                        style: const TextStyle(color: kText, fontSize: 12, fontWeight: FontWeight.w700));
                   },
                 ),
               ),
@@ -1451,7 +1451,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(_toast!,
-                            style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                            style: const TextStyle(color: kText, fontSize: 20, fontWeight: FontWeight.w700)),
                       ),
                     ),
                   // Skip intro / up next stay visible even when the chrome hides.
@@ -1521,7 +1521,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             Text(s.ar ? 'التتر خلص هنا؟' : 'Intro ends here?',
-                                style: const TextStyle(fontWeight: FontWeight.w800)),
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
                             const SizedBox(width: 10),
                             TextButton(onPressed: () => _nudgeIntro(-10), child: const Text('−10s')),
                             TextButton(onPressed: () => _nudgeIntro(-3), child: const Text('−3s')),
@@ -1569,7 +1569,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ? (s.ar ? 'خلصت آخر حلقة متاحة' : 'Last available episode finished')
                       : (s.ar ? 'الحلقة خلصت' : 'Episode finished'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+                  style: const TextStyle(color: kText, fontSize: 24, fontWeight: FontWeight.w700),
                 ),
                 if (next?.subtitle case final subtitle?)
                   Padding(
@@ -1607,7 +1607,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         tooltip: tip,
         style: IconButton.styleFrom(
           backgroundColor: Colors.white.withValues(alpha: 0.08),
-          foregroundColor: Colors.white,
+          foregroundColor: kText,
           disabledBackgroundColor: Colors.transparent,
           minimumSize: const Size(44, 44),
         ),
@@ -1618,7 +1618,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _poke();
               },
         iconSize: size,
-        icon: Icon(icon, color: color ?? Colors.white),
+        icon: Icon(icon, color: color ?? kText),
       );
 
   Widget _chromeLayer(BuildContext context, S s) {
@@ -1651,7 +1651,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Text(r.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(color: kText, fontSize: 19, fontWeight: FontWeight.w700)),
                   ),
                 ]),
                 if ((r.isLive ? _epgLine(s) : r.subtitle) case final sub?)
@@ -1689,7 +1689,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Icon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 58, color: Colors.white),
+                      size: 58, color: kText),
                 ),
               ),
             ),
@@ -1737,7 +1737,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   },
                   icon: const Icon(Icons.video_library_rounded),
                   label: Text(s.ar ? 'الحلقات' : 'Episodes'),
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  style: TextButton.styleFrom(foregroundColor: kText),
                 ),
               if (r.isLive && r.channels.length > 1) ...[
                 _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
@@ -1787,7 +1787,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return Row(children: [
           SizedBox(
             width: 70,
-            child: Text(_clock(shownPos), style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+            child: Text(_clock(shownPos), style: const TextStyle(color: kText, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
           Expanded(
             child: SliderTheme(
@@ -1819,7 +1819,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             width: 78,
             child: Text('-${_clock(remaining.isNegative ? Duration.zero : remaining)}',
                 textAlign: TextAlign.end,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                style: const TextStyle(color: kText, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
         ]);
       },
@@ -1857,12 +1857,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
-              child: Text(s.ar ? 'مباشر' : 'LIVE', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)),
+              child: Text(s.ar ? 'مباشر' : 'LIVE', style: const TextStyle(color: kText, fontSize: 11, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(width: 8),
             Expanded(child: Text(currentProgram?.title ?? current.title,
               maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
+              style: const TextStyle(color: kText, fontWeight: FontWeight.w700))),
           ]),
           if (nextProgram != null) ...[
             const SizedBox(height: 3),
@@ -1893,7 +1893,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
             child: Row(children: [
-              Text(s.ar ? 'القنوات' : 'Channels', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              Text(s.ar ? 'القنوات' : 'Channels', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
               const Spacer(),
               IconButton(onPressed: () => setState(() => _channelsOpen = false), icon: const Icon(Icons.close_rounded)),
             ]),
@@ -1924,7 +1924,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               overflow: TextOverflow.ellipsis,
                               textDirection: TextDirection.rtl,
                               textAlign: TextAlign.left,
-                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : Colors.white)),
+                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : kText)),
                         ),
                       ]),
                     ),
@@ -1956,7 +1956,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
             child: Row(children: [
-              Text(s.ar ? 'الحلقات' : 'Episodes', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+              Text(s.ar ? 'الحلقات' : 'Episodes', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
               const Spacer(),
               if (seasons.length > 1)
                 DropdownButton<int>(
@@ -2031,7 +2031,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontWeight: FontWeight.w700, color: isCur ? kAccent : Colors.white)),
+                                    fontWeight: FontWeight.w700, color: isCur ? kAccent : kText)),
                             if (!isCur && frac > 0 && !(p?.watched ?? false))
                               Text(s.resume, style: const TextStyle(color: kMuted, fontSize: 12)),
                             if (isCur)
@@ -2090,7 +2090,7 @@ class _UpNextCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(s.ar ? 'الحلقة الجاية خلال $secondsLeft ث' : 'Next episode in ${secondsLeft}s',
-                    style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
+                    style: TextStyle(color: kAccent, fontWeight: FontWeight.w700)),
                 Text(next.subtitle ?? next.title,
                     maxLines: 2, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 8),
@@ -2145,13 +2145,13 @@ class _OverlayButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: primary ? Colors.black : Colors.white),
+              Icon(icon, color: primary ? kInk : kText),
               SizedBox(width: 10),
               Text(label,
                   style: TextStyle(
-                    color: primary ? Colors.black : Colors.white,
+                    color: primary ? kInk : kText,
                     fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                   )),
             ],
           ),
@@ -2248,7 +2248,7 @@ class _ControlsPanel extends StatelessWidget {
           children: [
             Row(children: [
               Text(ar ? 'إعدادات التشغيل' : 'Playback settings',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               Spacer(),
               IconButton(onPressed: onClose, icon: Icon(Icons.close_rounded)),
             ]),
@@ -2351,7 +2351,7 @@ class _ControlsPanel extends StatelessWidget {
                   Expanded(
                     child: Center(
                       child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
-                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
                     ),
                   ),
                   IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),

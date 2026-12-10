@@ -84,7 +84,7 @@ class _FolderTileState extends State<FolderTile> {
                     style: TextStyle(
                       fontSize: 14,
                       color: a || _hover ? Colors.white : const Color(0xCCFFFFFF),
-                      fontWeight: a ? FontWeight.w800 : FontWeight.w600,
+                      fontWeight: a ? FontWeight.w700 : FontWeight.w600,
                     )),
               ),
               if (widget.count != null)
@@ -208,7 +208,7 @@ class FolderButton extends StatelessWidget {
               child: Text(label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(width: 6),
             const Icon(Icons.keyboard_arrow_down_rounded, size: 26, color: Colors.white70),

@@ -95,7 +95,7 @@ class _PersonScreenState extends State<PersonScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(info?.name ?? m.name,
-                        style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900)),
+                        style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700)),
                     if (m.character != null)
                       Text('${s.ar ? 'بدور' : 'as'} ${m.character}',
                           style: const TextStyle(color: kMuted, fontSize: 15)),
@@ -153,7 +153,7 @@ class _PersonScreenState extends State<PersonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             const SizedBox(height: 14),
             Wrap(
               spacing: 16,

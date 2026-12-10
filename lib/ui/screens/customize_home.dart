@@ -108,7 +108,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: kSurface,
-          title: Text(s.customizeHome, style: const TextStyle(fontWeight: FontWeight.w800)),
+          title: Text(s.customizeHome, style: const TextStyle(fontWeight: FontWeight.w700)),
           actions: [
             TextButton(
               onPressed: () => setState(() {
@@ -120,7 +120,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
           ],
           bottom: TabBar(
             indicatorColor: kAccent,
-            labelColor: Colors.white,
+            labelColor: kText,
             tabs: [Tab(text: s.homeRowsTab), Tab(text: s.hiddenTab)],
           ),
         ),
@@ -170,7 +170,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
-              Text(s.addRows, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              Text(s.addRows, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
               for (final id in avail)
                 ListTile(

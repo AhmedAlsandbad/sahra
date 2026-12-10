@@ -85,7 +85,7 @@ class SearchScreenState extends State<SearchScreen> {
           padding: EdgeInsets.fromLTRB(side, 24, side, 12),
           sliver: SliverToBoxAdapter(
             child: Text('$title  (${items.length})',
-                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
           ),
         ),
         SliverPadding(
@@ -116,7 +116,7 @@ class SearchScreenState extends State<SearchScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(s.ar ? 'ابحث في سهرة' : 'Search Sahra',
-                    style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.w900)),
+                    style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _ctrl,
@@ -155,8 +155,8 @@ class SearchScreenState extends State<SearchScreen> {
                       showCheckmark: false,
                       selectedColor: kAccent,
                       labelStyle: TextStyle(
-                        color: _type == k ? kOnAccent : Colors.white,
-                        fontWeight: _type == k ? FontWeight.w800 : FontWeight.w600,
+                        color: _type == k ? kOnAccent : kText,
+                        fontWeight: _type == k ? FontWeight.w700 : FontWeight.w600,
                       ),
                       onSelected: (_) => setState(() => _type = k),
                     ),

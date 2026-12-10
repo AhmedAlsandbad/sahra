@@ -234,7 +234,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
               : AppBar(
                   backgroundColor: kSurface,
                   title: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview',
-                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                   actions: [
                     if (n < _max)
                       TextButton.icon(
@@ -313,10 +313,10 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: Colors.white),
+                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kText),
                     const SizedBox(width: 6),
                     Text(slot.channel!.title,
-                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(color: kText, fontSize: 12.5, fontWeight: FontWeight.w700)),
                   ]),
                 ),
                 const Spacer(),
@@ -334,7 +334,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         onPressed: f,
         iconSize: 18,
         style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
-        icon: Icon(icon, color: Colors.white),
+        icon: Icon(icon, color: kText),
       );
 }
 

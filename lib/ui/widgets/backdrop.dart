@@ -60,47 +60,60 @@ class _ArtBackdropState extends State<ArtBackdrop> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (showBackdrop)
-            NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280)
-          else if (ambient != null)
-            // Apple TV style: wash the background in the poster's own colour.
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 500),
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: AlignmentDirectional.centerEnd.resolve(dir).add(const Alignment(-0.25, -0.2)),
-                  radius: 1.3,
-                  colors: [
-                    (_tint ?? Palette.current.glow).withValues(alpha: 0.95),
-                    Color.lerp(_tint ?? Palette.current.glow, bg, 0.6)!,
-                    bg,
-                  ],
-                  stops: const [0, 0.55, 1],
+          // Artwork and its side scrim fade out through alpha (not by painting
+          // the background colour), so the banner blends into whatever is
+          // behind it — no band when the page scrolls over the app backdrop.
+          ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black, Colors.black, Colors.transparent],
+              stops: [0, 0.55, 1],
+            ).createShader(rect),
+            child: Stack(fit: StackFit.expand, children: [
+              if (showBackdrop)
+                NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280)
+              else if (ambient != null)
+                // Apple TV style: wash the background in the poster's own colour.
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 500),
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: AlignmentDirectional.centerEnd.resolve(dir).add(const Alignment(-0.25, -0.2)),
+                      radius: 1.3,
+                      colors: [
+                        (_tint ?? Palette.current.glow).withValues(alpha: 0.95),
+                        Color.lerp(_tint ?? Palette.current.glow, bg, 0.6)!,
+                        bg,
+                      ],
+                      stops: const [0, 0.55, 1],
+                    ),
+                  ),
+                )
+              else
+                ColoredBox(color: kSurface),
+              // side fade behind the text
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart.resolve(dir),
+                    end: AlignmentDirectional.centerEnd.resolve(dir),
+                    colors: [bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.0)],
+                    stops: const [0, 0.68],
+                  ),
                 ),
               ),
-            )
-          else
-            ColoredBox(color: kSurface),
-
-          // bottom fade
+            ]),
+          ),
+          // top fade under the navigation bar
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [bg.withValues(alpha: 0.25), bg.withValues(alpha: 0.0), bg.withValues(alpha: 0.55), bg],
-                stops: const [0, 0.3, 0.74, 1],
-              ),
-            ),
-          ),
-          // side fade behind the text
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.centerStart.resolve(dir),
-                end: AlignmentDirectional.centerEnd.resolve(dir),
-                colors: [bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.0)],
-                stops: const [0, 0.68],
+                colors: [bg.withValues(alpha: 0.45), bg.withValues(alpha: 0.0)],
+                stops: const [0, 0.3],
               ),
             ),
           ),

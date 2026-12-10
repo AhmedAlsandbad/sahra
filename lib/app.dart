@@ -147,7 +147,7 @@ class _ShellState extends State<Shell> {
                             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                             child: Align(alignment: AlignmentDirectional.centerStart,
                               child: Text(s.ar ? 'استكشف سهرة' : 'Explore Sahra',
-                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800))),
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700))),
                           ),
                           for (final t in [_Tab.series, _Tab.movies, _Tab.settings])
                             ListTile(
@@ -236,7 +236,8 @@ class _TopNav extends StatelessWidget {
       height: kTopNavHeight,
       padding: const EdgeInsets.symmetric(horizontal: 28),
       decoration: BoxDecoration(
-        color: solid ? kBg.withValues(alpha: 0.96) : null,
+        // Fully opaque once scrolled, so nothing ghosts through the bar.
+        color: solid ? kBg : null,
         gradient: solid
             ? null
             : LinearGradient(
@@ -273,7 +274,7 @@ class _TopNav extends StatelessWidget {
                         ),
                 ),
                 const SizedBox(width: 10),
-                Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
+                Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: kText)),
               ]),
             ),
           ),
@@ -343,7 +344,7 @@ class _RoundAction extends StatelessWidget {
             color: active ? kAccent : Colors.white.withValues(alpha: 0.08),
             border: Border.all(color: active ? kAccent : Colors.white.withValues(alpha: 0.14)),
           ),
-          child: Icon(icon, size: 22, color: active ? kOnAccent : Colors.white),
+          child: Icon(icon, size: 22, color: active ? kOnAccent : kText),
         ),
       ),
     );
@@ -387,8 +388,8 @@ class _NavLinkState extends State<_NavLink> {
               style: TextStyle(
                 fontFamily: DefaultTextStyle.of(context).style.fontFamily,
                 fontSize: 16,
-                fontWeight: a ? FontWeight.w800 : FontWeight.w600,
-                color: lit ? Colors.white : const Color(0x99FFFFFF),
+                fontWeight: a ? FontWeight.w700 : FontWeight.w600,
+                color: lit ? kText : kMuted,
               ),
               child: Text(widget.text),
             ),

@@ -111,7 +111,7 @@ class DetailHeader extends StatelessWidget {
                   BidiText(plot!,
                       maxLines: compact ? 2 : 4,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),
+                      style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: kText.withValues(alpha: 0.9))),
                 ],
                 SizedBox(height: compact ? 12 : 20),
                 Wrap(spacing: 8, runSpacing: 8, children: actions),
@@ -134,7 +134,7 @@ class PlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FilledButton(
-      style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+      style: FilledButton.styleFrom(backgroundColor: kText, foregroundColor: kInk),
       onPressed: onPressed,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -142,7 +142,7 @@ class PlayButton extends StatelessWidget {
           Icon(Icons.play_arrow_rounded, size: 28),
           SizedBox(width: 6),
           Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
           if (progress != null && progress! > 0 && MediaQuery.sizeOf(context).width >= 600) ...[
             SizedBox(width: 12),
             SizedBox(
@@ -175,7 +175,7 @@ class SecondaryButton extends StatelessWidget {
     return FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: Color(0x59808080),
-        foregroundColor: Colors.white,
+        foregroundColor: kText,
       ),
       onPressed: onPressed,
       icon: Icon(icon),
@@ -406,7 +406,7 @@ class DetailScaffold extends StatelessWidget {
                         side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
                         fixedSize: const Size(46, 46),
                       ),
-                      icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                      icon: const Icon(Icons.arrow_back_rounded, color: kText),
                       onPressed: back,
                     ),
                   ),

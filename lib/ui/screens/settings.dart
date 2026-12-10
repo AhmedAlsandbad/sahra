@@ -50,7 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             SizedBox(height: 14),
             ...children,
           ],
@@ -75,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TopInset.of(context) + 16,
           MediaQuery.sizeOf(context).width < 600 ? 18 : 32, 48),
       children: [
-        Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+        Text(s.settings, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
         SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final (id, icon, label) in [
@@ -89,7 +89,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: Text(label), selected: _section == id,
               onSelected: (_) => setState(() => _section = id),
               selectedColor: kAccent, showCheckmark: false,
-              labelStyle: TextStyle(color: _section == id ? kOnAccent : Colors.white),
+              labelStyle: TextStyle(color: _section == id ? kOnAccent : kText),
             ),
         ]),
         SizedBox(height: 22),
@@ -130,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Padding(
                             padding: EdgeInsets.only(bottom: 8),
                             child: Text(st.error!,
-                                style: TextStyle(color: Color(0xFFFF7A7A), fontSize: 13)),
+                                style: TextStyle(color: kError, fontSize: 13)),
                           ),
                         SizedBox(height: 8),
                         Wrap(spacing: 12, runSpacing: 10, children: [
@@ -401,13 +401,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (_tmdbOk != null)
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       Icon(_tmdbOk! ? Icons.check_circle_rounded : Icons.error_rounded,
-                          size: 20, color: _tmdbOk! ? const Color(0xFF3DDC84) : const Color(0xFFFF5A5F)),
+                          size: 20, color: _tmdbOk! ? kSuccess : kError),
                       const SizedBox(width: 6),
                       Text(
                         _tmdbOk!
                             ? (s.ar ? 'متصل ✓ — المفتاح شغال' : 'Connected ✓ — key works')
                             : (_tmdbStatus ?? ''),
-                        style: TextStyle(color: _tmdbOk! ? const Color(0xFF3DDC84) : const Color(0xFFFF5A5F)),
+                        style: TextStyle(color: _tmdbOk! ? kSuccess : kError),
                       ),
                     ]),
                 ]),
@@ -481,7 +481,7 @@ class _TraktDialogState extends State<_TraktDialog> {
       backgroundColor: kSurface,
       title: Text(s.traktConnect),
       content: _error != null
-          ? Text(_error!, style: const TextStyle(color: Color(0xFFFF7A7A)))
+          ? Text(_error!, style: const TextStyle(color: kError))
           : Column(mainAxisSize: MainAxisSize.min, children: [
               const CircularProgressIndicator(),
               const SizedBox(height: 18),
@@ -555,7 +555,7 @@ class _ThemeSwatch extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Row(children: [
-              Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w800))),
+              Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700))),
               if (selected) Icon(Icons.check_circle_rounded, color: palette.accent, size: 18),
             ]),
           ],

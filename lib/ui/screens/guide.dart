@@ -111,7 +111,7 @@ class _GuideScreenState extends State<GuideScreen> {
         surfaceTintColor: Colors.transparent,
         title: Text('${s.ar ? 'دليل البرامج' : 'TV guide'} · ${widget.title}',
             maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w800)),
+            style: const TextStyle(fontWeight: FontWeight.w700)),
         actions: [
           if (_pageCount > 1) ...[
             IconButton(
@@ -179,7 +179,7 @@ class _GuideScreenState extends State<GuideScreen> {
                               height: compact ? 36 : 40,
                               padding: const EdgeInsets.all(4),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF0B0E14),
+                                color: kInk,
                                 borderRadius: BorderRadius.circular(Radii.s),
                                 border: Border.all(color: kStroke),
                               ),

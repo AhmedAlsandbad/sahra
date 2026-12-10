@@ -314,7 +314,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                                 backgroundColor: kSurface2,
                                 labelStyle: TextStyle(
                                   fontWeight: FontWeight.w600,
-                                  color: n == _season ? const Color(0xFF0B0E14) : kText,
+                                  color: n == _season ? kInk : kText,
                                 ),
                                 side: BorderSide(color: n == _season ? kText : kStroke),
                                 onSelected: (_) {
@@ -469,7 +469,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                         ColoredBox(
                           color: Color(0x66000000),
                           child: Center(
-                            child: Icon(Icons.play_circle_fill_rounded, size: 42, color: Colors.white),
+                            child: Icon(Icons.play_circle_fill_rounded, size: 42, color: kText),
                           ),
                         ),
                       if (frac > 0)
@@ -539,9 +539,9 @@ class _SeriesProgressSummary extends StatelessWidget {
         children: [
           Row(children: [
             Text(s.watchedOf(watched, total),
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                style: TextStyle(color: kText, fontWeight: FontWeight.w700)),
             Spacer(),
-            Text('${(frac * 100).round()}%', style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
+            Text('${(frac * 100).round()}%', style: TextStyle(color: kAccent, fontWeight: FontWeight.w700)),
           ]),
           SizedBox(height: 6),
           ClipRRect(
@@ -662,7 +662,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                           child: Text('${e.number}',
                               style: TextStyle(
                                 fontSize: 64,
-                                fontWeight: FontWeight.w900,
+                                fontWeight: FontWeight.w700,
                                 height: 1,
                                 color: Colors.white.withValues(alpha: 0.9),
                               )),
@@ -673,7 +673,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                       duration: const Duration(milliseconds: 150),
                       child: const ColoredBox(
                         color: Color(0x55000000),
-                        child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 54, color: Colors.white)),
+                        child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 54, color: kText)),
                       ),
                     ),
                     if (widget.still != null)
@@ -684,7 +684,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
                           child: Text('${e.number}',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
+                              style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 13)),
                         ),
                       ),
                     PositionedDirectional(
@@ -704,7 +704,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
-                          child: Text(s.minutes(mins), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
+                          child: Text(s.minutes(mins), style: const TextStyle(color: kText, fontSize: 11.5)),
                         ),
                       ),
                     if (frac > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
@@ -717,7 +717,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontWeight: FontWeight.w800, fontSize: 14.5, color: widget.isNext ? kAccent : Colors.white)),
+                    fontWeight: FontWeight.w700, fontSize: 14.5, color: widget.isNext ? kAccent : kText)),
             if (plot != null) ...[
               const SizedBox(height: 3),
               BidiText(plot,

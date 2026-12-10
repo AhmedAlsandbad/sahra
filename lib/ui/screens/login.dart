@@ -135,7 +135,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     SizedBox(height: 16),
                     Text(s.appName,
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 36, fontWeight: FontWeight.w900)),
+                        style: TextStyle(fontSize: 36, fontWeight: FontWeight.w700)),
                     SizedBox(height: 28),
                     Text(
                         widget.edit != null
@@ -143,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             : widget.addMode
                                 ? (s.ar ? 'إضافة قائمة جديدة' : 'Add a playlist')
                                 : s.loginTitle,
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                     SizedBox(height: 4),
                     Text(s.loginSubtitle, style: TextStyle(color: kMuted)),
                     SizedBox(height: 20),
@@ -198,7 +198,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     if (_error != null) ...[
                       SizedBox(height: 12),
-                      Text(_error!, style: TextStyle(color: Color(0xFFFF7A7A))),
+                      Text(_error!, style: TextStyle(color: kError)),
                     ],
                     SizedBox(height: 20),
                     FilledButton(
@@ -209,7 +209,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               height: 20,
                               child: CircularProgressIndicator(strokeWidth: 2.4))
                           : Text(widget.edit != null ? (s.ar ? 'حفظ' : 'Save') : s.connect,
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
                     SizedBox(height: 16),
                     if (!routed)

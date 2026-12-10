@@ -113,6 +113,13 @@ Color get kOnAccent => Palette.current.onAccent;
 /// Primary text (slightly warm white, softer than pure #FFF on dark).
 const kText = Color(0xFFF2F4F8);
 
+/// Semantic colours (used instead of ad-hoc hex values in widgets).
+const kLive = Color(0xFFE5484D); // LIVE badges, destructive actions
+const kError = Color(0xFFFF7A7A); // error text on dark
+const kSuccess = Color(0xFF3DDC84);
+const kInk = Color(0xFF0B0E14); // dark ink on light buttons / logo tiles
+const kScrim = Color(0xC70B0E14); // badges and chips over artwork
+
 /// Secondary text; ≥ 7:1 on every background layer.
 const kMuted = Color(0xFF9EA6B8);
 

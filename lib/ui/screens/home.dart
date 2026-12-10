@@ -482,7 +482,7 @@ class _HeroBannerState extends State<HeroBanner> {
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: kText,
-                        foregroundColor: const Color(0xFF0B0E14),
+                        foregroundColor: kInk,
                         minimumSize: const Size(132, 50),
                       ),
                       onPressed: _starting ? null : _playFeatured,

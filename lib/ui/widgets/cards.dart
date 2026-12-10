@@ -161,7 +161,7 @@ class PosterCard extends StatelessWidget {
                     PositionedDirectional(
                       bottom: 10,
                       end: 8,
-                      child: _Badge(text: badge!, color: Colors.white),
+                      child: _Badge(text: badge!, color: kText),
                     ),
                   if (progress != null && progress! > 0)
                     Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(progress!)),
@@ -339,9 +339,9 @@ class ContinueCard extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 20),
+                            const Icon(Icons.play_arrow_rounded, color: kText, size: 20),
                             const SizedBox(width: 4),
-                            Text(action, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                            Text(action, style: const TextStyle(color: kText, fontWeight: FontWeight.w700)),
                           ]),
                         ),
                       ),
@@ -406,7 +406,7 @@ class _Badge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: const Color(0xC70B0E14),
+        color: kScrim,
         borderRadius: BorderRadius.circular(Radii.s),
         border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
       ),
@@ -482,7 +482,7 @@ class _ShelfRowState extends State<ShelfRow> {
               highlightColor: Colors.transparent,
               focusColor: Colors.transparent,
               onTap: () => _page(dir),
-              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: Colors.white)),
+              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kText)),
             ),
           ),
         ),
@@ -553,7 +553,7 @@ class Top10Card extends StatelessWidget {
             style: TextStyle(
               fontSize: 170,
               height: 1,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w700,
               letterSpacing: -12,
               foreground: Paint()
                 ..style = PaintingStyle.stroke
@@ -621,7 +621,7 @@ class LiveNowCard extends StatelessWidget {
                 height: 72,
                 padding: const EdgeInsets.all(Space.s),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0B0E14),
+                  color: kInk,
                   borderRadius: BorderRadius.circular(Radii.m),
                   border: Border.all(color: kStroke),
                 ),
