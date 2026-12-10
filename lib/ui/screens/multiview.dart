@@ -12,6 +12,7 @@ import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/models.dart';
+import '../../platform/mac_bridge.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
@@ -57,6 +58,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   void initState() {
     super.initState();
     _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkStalls());
+    MacBridge.keepAwake(this, true); // macOS: no display sleep while watching
     for (final ch in widget.initial.take(_max)) {
       _addSlot(ch);
     }
@@ -193,6 +195,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       } catch (_) {}
     }
     _watchdog?.cancel();
+    MacBridge.keepAwake(this, false);
     for (final s in _slots) {
       s.cancel();
       s.player.dispose();

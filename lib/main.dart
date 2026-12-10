@@ -10,6 +10,7 @@ import 'dart:io' show Platform;
 
 import 'app.dart';
 import 'core/theme.dart';
+import 'platform/mac_bridge.dart';
 import 'state/app_state.dart';
 import 'state/window_state.dart';
 
@@ -55,6 +56,8 @@ Future<void> main() async {
         final app = AppState.instance;
         await WindowStateKeeper(app.accounts.global, paused: () => app.isPlaying).restore();
       } catch (_) {}
+      // macOS: dark title bar in the app's background colour (no grey strip).
+      await MacBridge.applyWindowChrome(kBg);
     }
     runApp(SahraApp());
   }, (error, stack) {

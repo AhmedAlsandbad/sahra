@@ -22,7 +22,7 @@ import 'prefs.dart';
 import 'secure_secrets.dart';
 
 /// App-level commands from the macOS menu bar (and other global sources).
-enum AppCommand { settings, search, playPause, nextChannel, previousChannel, fullscreen }
+enum AppCommand { settings, search, playPause, nextChannel, previousChannel, fullscreen, goHome, goSeries, goMovies, goLive }
 
 class SyncState {
   final bool running;

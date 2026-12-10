@@ -12,6 +12,7 @@ import 'core/layout.dart';
 import 'core/strings.dart';
 import 'core/theme.dart';
 import 'data/models.dart';
+import 'platform/mac_bridge.dart';
 import 'state/app_state.dart';
 import 'ui/screens/browse.dart';
 import 'ui/widgets/app_background.dart';
@@ -54,7 +55,14 @@ class SahraApp extends StatelessWidget {
     );
     if (kIsWeb || !Platform.isMacOS) return materialApp;
     // Rebuilt on language change so the menu titles follow the app language.
-    return ListenableBuilder(listenable: app, builder: (_, __) => MacMenuBar(child: materialApp));
+    return ListenableBuilder(
+      listenable: app,
+      builder: (_, __) {
+        // Title bar follows the theme colour (no-op when unchanged).
+        unawaited(MacBridge.applyWindowChrome(kBg));
+        return MacMenuBar(child: materialApp);
+      },
+    );
   }
 }
 
@@ -120,6 +128,19 @@ class MacMenuBar extends StatelessWidget {
             ),
           ]),
         ]),
+        PlatformMenu(label: ar ? 'انتقال' : 'Go', menus: [
+          for (final (i, cmd, en, arLabel) in [
+            (1, AppCommand.goHome, 'Home', 'الرئيسية'),
+            (2, AppCommand.goSeries, 'Series', 'المسلسلات'),
+            (3, AppCommand.goMovies, 'Movies', 'الأفلام'),
+            (4, AppCommand.goLive, 'Live TV', 'البث المباشر'),
+          ])
+            PlatformMenuItem(
+              label: ar ? arLabel : en,
+              shortcut: SingleActivator(_digitKeys[i - 1], meta: true),
+              onSelected: () => send(cmd),
+            ),
+        ]),
         PlatformMenu(label: ar ? 'عرض' : 'View', menus: [
           PlatformMenuItem(
             label: ar ? 'ملء الشاشة' : 'Toggle Full Screen',
@@ -142,6 +163,13 @@ class MacMenuBar extends StatelessWidget {
     );
   }
 }
+
+const _digitKeys = [
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+];
 
 enum _Tab { home, series, movies, live, search, settings }
 
@@ -172,10 +200,27 @@ class _ShellState extends State<Shell> {
         case AppCommand.fullscreen:
           // The player handles its own full screen while it is open.
           if (!AppState.instance.isPlaying) unawaited(_toggleWindowFullScreen());
+        case AppCommand.goHome:
+          _go(_Tab.home);
+        case AppCommand.goSeries:
+          _go(_Tab.series);
+        case AppCommand.goMovies:
+          _go(_Tab.movies);
+        case AppCommand.goLive:
+          _go(_Tab.live);
         default:
           break;
       }
     });
+  }
+
+  /// Go menu (⌘1–⌘4): back to the top level, then open the section.
+  /// Ignored while a video plays so a stray shortcut never closes it.
+  void _go(_Tab t) {
+    final app = AppState.instance;
+    if (app.isPlaying) return;
+    app.navigatorKey.currentState?.popUntil((r) => r.isFirst);
+    _select(t);
   }
 
   Future<void> _toggleWindowFullScreen() async {
@@ -242,6 +287,8 @@ class _ShellState extends State<Shell> {
         SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => _select(_Tab.search),
+        for (final (i, t) in [(0, _Tab.home), (1, _Tab.series), (2, _Tab.movies), (3, _Tab.live)])
+          SingleActivator(_digitKeys[i], control: true): () => _go(t),
       },
       child: Focus(
         autofocus: true,

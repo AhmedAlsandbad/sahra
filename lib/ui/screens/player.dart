@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../platform/mac_bridge.dart';
 import '../../core/strings.dart';
 import '../../core/intro_timing.dart';
 import '../../core/live_reconnect.dart';
@@ -46,6 +47,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _saveTimer;
   Timer? _zapTimer;
   late final AppLifecycleListener _lifecycle;
+  late final NowPlayingSession _nowPlaying;
 
   ScrobbleTarget? _target;
   bool _scrobbling = false;
@@ -113,6 +115,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     // Periodic checkpoint so at most a few seconds are ever lost.
     _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false));
+
+    // macOS: media keys / AirPods / Control Center + no display sleep.
+    _nowPlaying = NowPlayingSession(
+      playing: player.stream.playing,
+      duration: player.stream.duration,
+      position: player.stream.position,
+      item: () => NowPlayingItem(
+        title: current.title,
+        subtitle: current.subtitle,
+        artwork: current.image,
+        live: current.isLive,
+      ),
+      actions: NowPlayingActions(
+        toggle: () {
+          if (!_closing) _togglePlayback();
+        },
+        next: () {
+          if (_closing) return;
+          if (current.isLive) {
+            _zap(1);
+          } else {
+            _playNext();
+          }
+        },
+        previous: () {
+          if (_closing) return;
+          if (current.isLive) {
+            _zap(-1);
+          } else {
+            _seekBy(-10);
+          }
+        },
+        seekTo: (d) {
+          if (!_closing && !_ended) unawaited(_seekTo(d));
+        },
+      ),
+    );
 
     _subs.add(app.commands.stream.listen((c) {
       if (!mounted || _closing) return;
@@ -719,7 +758,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else if (_fullscreen && _desktop) {
       try {
         if (_fakeFullscreen) {
-          windowManager.setTitleBarStyle(TitleBarStyle.normal);
+          unawaited(MacBridge.restoreTitleBar());
         } else {
           windowManager.setFullScreen(false).then((_) {
             if (_wasMaximized) windowManager.maximize();
@@ -742,6 +781,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       s.cancel();
     }
     _lifecycle.dispose();
+    _nowPlaying.dispose();
     // Let any in-flight native open finish before disposing its video resources.
     unawaited(() async {
       await _configured;
@@ -875,7 +915,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         await windowManager.setAspectRatio(0);
       } catch (_) {}
       await windowManager.setAlwaysOnTop(false);
-      await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+      await MacBridge.restoreTitleBar();
       await windowManager.setMinimumSize(const Size(900, 600));
       final b = _savedBounds;
       if (b != null) await windowManager.setBounds(b);
@@ -1031,7 +1071,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else {
         if (_fakeFullscreen) {
           _fakeFullscreen = false;
-          await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+          await MacBridge.restoreTitleBar();
           if (!_wasMaximized) await windowManager.unmaximize();
         } else {
           await windowManager.setFullScreen(false);

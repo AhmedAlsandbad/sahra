@@ -79,6 +79,20 @@ jobs:
           exit $status
       - name: Verify app bundle (signature, entitlements, arm64 + x86_64)
         run: bash tool/verify_macos_app.sh "$(ls -d build/macos/Build/Products/Release/*.app | head -1)"
+      - name: Confirm the native bridge is in the app
+        run: grep -q SahraMacBridge macos/Runner/MainFlutterWindow.swift
+      # Lets a pull request be tried on a Mac before it is merged.
+      - name: Zip the app
+        run: |
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP" Sahra-macOS.zip
+      - name: Upload macOS preview
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: Sahra-macOS-preview
+          path: Sahra-macOS.zip
+          retention-days: 7
 
   screenshots:
     runs-on: ubuntu-latest

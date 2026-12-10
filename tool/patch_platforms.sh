@@ -40,6 +40,19 @@ if [[ "$(uname)" == "Darwin" ]]; then
   fi
 fi
 
+# ---------- macOS native bridge ----------
+# Now Playing + media keys, keep-awake during playback and the blended title
+# bar (Dart side: lib/platform/mac_bridge.dart). Our file is the generated
+# template plus the bridge, so stop if Flutter's template ever changes shape.
+MFW=macos/Runner/MainFlutterWindow.swift
+if [[ -f "$MFW" ]]; then
+  if ! grep -q 'RegisterGeneratedPlugins(registry: flutterViewController)' "$MFW"; then
+    echo "MainFlutterWindow.swift template changed; update tool/macos/MainFlutterWindow.swift" >&2
+    exit 1
+  fi
+  cp tool/macos/MainFlutterWindow.swift "$MFW"
+fi
+
 # ---------- icons ----------
 ICON_SET=macos/Runner/Assets.xcassets/AppIcon.appiconset
 if [[ -d "$ICON_SET" ]]; then
