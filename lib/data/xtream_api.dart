@@ -61,11 +61,10 @@ class XtreamApi {
     if (res.statusCode != 200) {
       throw XtreamException('HTTP ${res.statusCode}');
     }
-    final body = utf8.decode(res.bodyBytes, allowMalformed: true).trim();
-    if (body.isEmpty) return null;
-    // Large responses (series/VOD info, full catalog lists) decode off the
-    // UI isolate.
-    return decodeJsonAsync(body);
+    // Decode straight from the response bytes (no intermediate String and
+    // trimmed copy); large responses decode off the calling isolate.
+    // Empty / whitespace-only bodies yield null, as before.
+    return decodeJsonBytesAsync(res.bodyBytes);
   }
 
   /// Validates credentials. Returns the `user_info` map.

@@ -58,14 +58,19 @@ class CatalogSync {
   /// Returns the number of indexed items.
   Future<int> run() async {
     final api = _api ?? XtreamApi(account);
-    final results = await Future.wait([
+    // Category lists are small: fetch them together.
+    final categories = await Future.wait([
       api.list('get_live_categories'),
       api.list('get_vod_categories'),
       api.list('get_series_categories'),
-      api.list('get_live_streams'),
-      api.list('get_vod_streams'),
-      api.list('get_series'),
     ]);
+    // Stream lists can be tens of MB of JSON on large providers. Fetch them
+    // one at a time and reduce each to compact rows before the next
+    // download, so only one decoded list is alive at once (and the derived
+    // columns are computed before the write transaction starts).
+    final live = _liveRows(await api.list('get_live_streams'));
+    final movies = _movieRows(await api.list('get_vod_streams'));
+    final series = _seriesRows(await api.list('get_series'));
 
     final d = sqlite3.open(dbPath);
     Db.configure(d);
@@ -77,8 +82,8 @@ class CatalogSync {
         for (final row in d.select('SELECT kind, COUNT(*) AS n FROM items GROUP BY kind'))
           row['kind'] as String: row['n'] as int,
       };
-      for (final entry in [('live', 3), ('movie', 4), ('series', 5)]) {
-        if ((previous[entry.$1] ?? 0) > 0 && results[entry.$2].isEmpty) {
+      for (final entry in [('live', live), ('movie', movies), ('series', series)]) {
+        if ((previous[entry.$1] ?? 0) > 0 && entry.$2.providerEmpty) {
           throw XtreamException('Provider returned an empty section; the existing library was preserved');
         }
       }
@@ -109,97 +114,17 @@ class CatalogSync {
         }
       }
 
-      String? catOf(Map m) {
-        final c = toStr(m['category_id']);
-        if (c != null) return c;
-        final ids = m['category_ids'];
-        if (ids is List && ids.isNotEmpty) return toStr(ids.first);
-        return null;
-      }
+      cats('live', categories[0]);
+      cats('movie', categories[1]);
+      cats('series', categories[2]);
 
-      void add(String kind, int id, String name, List<Object?> rest) {
-        final norm = normalizeForSearch(name);
-        final year = rest[5] as String?;
-        item.execute([
-          kind, id, name, ...rest,
-          displayTitle(name), dedupeKeyOf(name, year), qualityOf(name), norm,
-        ]);
-        idx.execute([norm, kind, id]);
-        count++;
-      }
-
-      cats('live', results[0]);
-      cats('movie', results[1]);
-      cats('series', results[2]);
-
-      for (final s in results[3]) {
-        if (s is! Map) continue;
-        final id = toInt(s['stream_id']);
-        final name = toStr(s['name']);
-        if (id == null || name == null) continue;
-        add('live', id, name, [
-          toStr(s['stream_icon']),
-          catOf(s),
-          0.0,
-          toInt(s['added']) ?? 0,
-          null,
-          null,
-          null,
-          null,
-          null,
-          null,
-          toInt(s['num']),
-          toStr(s['epg_channel_id']),
-        ]);
-      }
-
-      for (final s in results[4]) {
-        if (s is! Map) continue;
-        final id = toInt(s['stream_id']);
-        final name = toStr(s['name']);
-        if (id == null || name == null) continue;
-        var rating = toDouble(s['rating']);
-        if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
-        add('movie', id, name, [
-          toStr(s['stream_icon']) ?? toStr(s['cover']) ?? toStr(s['cover_big']) ?? toStr(s['movie_image']),
-          catOf(s),
-          rating,
-          toInt(s['added']) ?? 0,
-          toStr(s['container_extension']),
-          extractYear(toStr(s['year'])) ?? extractYear(toStr(s['releaseDate'])) ?? extractYear(name),
-          null,
-          toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
-          null,
-          null,
-          toInt(s['num']),
-          null,
-        ]);
-      }
-
-      for (final s in results[5]) {
-        if (s is! Map) continue;
-        final id = toInt(s['series_id']);
-        final name = toStr(s['name']);
-        if (id == null || name == null) continue;
-        var rating = toDouble(s['rating']);
-        if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
-        add('series', id, name, [
-          toStr(s['cover']) ?? toStr(s['stream_icon']) ?? toStr(s['cover_big']),
-          catOf(s),
-          rating,
-          toInt(s['last_modified']) ?? 0,
-          null,
-          extractYear(toStr(s['year'])) ??
-              extractYear(toStr(s['releaseDate'])) ??
-              extractYear(toStr(s['release_date'])) ??
-              extractYear(name),
-          firstStr(s['backdrop_path']),
-          toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
-          toStr(s['plot']),
-          toStr(s['genre']),
-          toInt(s['num']),
-          null,
-        ]);
+      for (final section in [live, movies, series]) {
+        for (final row in section.rows) {
+          item.execute(row);
+          // row: kind, id, ..., norm (last column).
+          idx.execute([row.last, row[0], row[1]]);
+          count++;
+        }
       }
 
       cat.dispose();
@@ -228,4 +153,113 @@ class CatalogSync {
     }
     return count;
   }
+
+  static String? _catOf(Map m) {
+    final c = toStr(m['category_id']);
+    if (c != null) return c;
+    final ids = m['category_ids'];
+    if (ids is List && ids.isNotEmpty) return toStr(ids.first);
+    return null;
+  }
+
+  /// One `items` row: kind, id, name, [rest] (icon, category_id, rating,
+  /// added, ext, year, backdrop, tmdb, plot, genre, num, epg), then the
+  /// derived title, dedupe key, quality and search form.
+  static List<Object?> _row(String kind, int id, String name, List<Object?> rest) {
+    final year = rest[5] as String?;
+    return [
+      kind, id, name, ...rest,
+      displayTitle(name), dedupeKeyOf(name, year), qualityOf(name), normalizeForSearch(name),
+    ];
+  }
+
+  static _Section _liveRows(List<dynamic> list) {
+    final rows = <List<Object?>>[];
+    for (final s in list) {
+      if (s is! Map) continue;
+      final id = toInt(s['stream_id']);
+      final name = toStr(s['name']);
+      if (id == null || name == null) continue;
+      rows.add(_row('live', id, name, [
+        toStr(s['stream_icon']),
+        _catOf(s),
+        0.0,
+        toInt(s['added']) ?? 0,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        toInt(s['num']),
+        toStr(s['epg_channel_id']),
+      ]));
+    }
+    return _Section(list.isEmpty, rows);
+  }
+
+  static _Section _movieRows(List<dynamic> list) {
+    final rows = <List<Object?>>[];
+    for (final s in list) {
+      if (s is! Map) continue;
+      final id = toInt(s['stream_id']);
+      final name = toStr(s['name']);
+      if (id == null || name == null) continue;
+      var rating = toDouble(s['rating']);
+      if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
+      rows.add(_row('movie', id, name, [
+        toStr(s['stream_icon']) ?? toStr(s['cover']) ?? toStr(s['cover_big']) ?? toStr(s['movie_image']),
+        _catOf(s),
+        rating,
+        toInt(s['added']) ?? 0,
+        toStr(s['container_extension']),
+        extractYear(toStr(s['year'])) ?? extractYear(toStr(s['releaseDate'])) ?? extractYear(name),
+        null,
+        toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
+        null,
+        null,
+        toInt(s['num']),
+        null,
+      ]));
+    }
+    return _Section(list.isEmpty, rows);
+  }
+
+  static _Section _seriesRows(List<dynamic> list) {
+    final rows = <List<Object?>>[];
+    for (final s in list) {
+      if (s is! Map) continue;
+      final id = toInt(s['series_id']);
+      final name = toStr(s['name']);
+      if (id == null || name == null) continue;
+      var rating = toDouble(s['rating']);
+      if (rating == 0) rating = toDouble(s['rating_5based']) * 2;
+      rows.add(_row('series', id, name, [
+        toStr(s['cover']) ?? toStr(s['stream_icon']) ?? toStr(s['cover_big']),
+        _catOf(s),
+        rating,
+        toInt(s['last_modified']) ?? 0,
+        null,
+        extractYear(toStr(s['year'])) ??
+            extractYear(toStr(s['releaseDate'])) ??
+            extractYear(toStr(s['release_date'])) ??
+            extractYear(name),
+        firstStr(s['backdrop_path']),
+        toStr(s['tmdb']) ?? toStr(s['tmdb_id']),
+        toStr(s['plot']),
+        toStr(s['genre']),
+        toInt(s['num']),
+        null,
+      ]));
+    }
+    return _Section(list.isEmpty, rows);
+  }
+}
+
+/// A stream list reduced to `items` rows. [providerEmpty] reports whether
+/// the provider's list itself was empty (before skipping malformed entries).
+class _Section {
+  final bool providerEmpty;
+  final List<List<Object?>> rows;
+  const _Section(this.providerEmpty, this.rows);
 }
