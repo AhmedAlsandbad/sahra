@@ -29,7 +29,9 @@ jobs:
             echo "::error title=analyze errors::$msg"
           fi
           exit $status
-      - run: flutter test test/intro_timing_test.dart test/provider_response_test.dart test/series_episodes_test.dart test/trakt_watched_test.dart test/responsive_navigation_test.dart test/catalog_sync_test.dart test/epg_repo_test.dart test/catalog_paging_test.dart test/json_isolate_test.dart test/db_schema_test.dart test/normalize_test.dart
+      # Runs every *_test.dart under test/ (new test files are picked up
+      # automatically). Screenshot tests run in their own job.
+      - run: flutter test --exclude-tags screenshots
       - name: Build Windows
         shell: bash
         run: |
@@ -49,3 +51,27 @@ jobs:
           name: Sahra-Windows-preview
           path: build/windows/x64/runner/Release/
           retention-days: 3
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform files
+        run: |
+          flutter create --platforms=macos --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - name: Build macOS
+        run: |
+          set +e
+          flutter build macos --release 2>&1 | tee build.txt
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=build errors::$msg"
+          fi
+          exit $status

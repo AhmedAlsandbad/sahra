@@ -1,0 +1,3 @@
+tags:
+  # Widget-test screenshot suite; runs in its own CI job (see pr-check.yml).
+  screenshots:
