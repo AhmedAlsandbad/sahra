@@ -17,6 +17,8 @@ jobs:
         run: |
           flutter create --platforms=windows --org app.sahra --project-name sahra .
           bash tool/patch_platforms.sh
+          # flutter create adds a counter-app sample test; it isn't ours.
+          rm -f test/widget_test.dart
       - run: flutter pub get
       - name: Analyze
         shell: bash
