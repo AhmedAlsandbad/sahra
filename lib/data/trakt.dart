@@ -277,6 +277,87 @@ class TraktService {
     if (now > exp - 86400) await _refresh();
   }
 
+  // ---------- watchlist & ratings ----------
+
+  /// Fetches the user's Trakt watchlist (movies + shows), newest first, and
+  /// caches it for the home row. Returns false on any failure.
+  Future<bool> refreshWatchlist() async {
+    if (!connected) return false;
+    try {
+      await _ensureFresh();
+      final res = await Future.wait([
+        _getReq('/sync/watchlist/movies', auth: true),
+        _getReq('/sync/watchlist/shows', auth: true),
+      ]);
+      if (res.any((r) => r.statusCode != 200)) return false;
+      final list = [
+        ...parseWatchlist(res[0].body, 'movie'),
+        ...parseWatchlist(res[1].body, 'show'),
+      ]..sort((a, b) => '${b['listed_at']}'.compareTo('${a['listed_at']}'));
+      db.setKv('trakt_watchlist', jsonEncode(list));
+      db.setKv('trakt_watchlist_at', '${DateTime.now().millisecondsSinceEpoch}');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Entries of a `/sync/watchlist/{movies|shows}` response as
+  /// `{type, title, year, tmdb, listed_at}` maps.
+  static List<Map<String, dynamic>> parseWatchlist(String body, String type) {
+    final out = <Map<String, dynamic>>[];
+    final json = jsonDecode(body);
+    if (json is! List) return out;
+    for (final e in json) {
+      if (e is! Map) continue;
+      final o = e[type];
+      if (o is! Map) continue;
+      final ids = o['ids'];
+      out.add({
+        'type': type,
+        'title': '${o['title'] ?? ''}',
+        'year': o['year'] == null ? null : '${o['year']}',
+        'tmdb': ids is Map && ids['tmdb'] != null ? '${ids['tmdb']}' : null,
+        'listed_at': '${e['listed_at'] ?? ''}',
+      });
+    }
+    return out;
+  }
+
+  List<Map<String, dynamic>> cachedWatchlist() {
+    final raw = db.getKv('trakt_watchlist');
+    if (raw == null) return const [];
+    try {
+      return (jsonDecode(raw) as List).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  bool get watchlistStale {
+    final at = int.tryParse(db.getKv('trakt_watchlist_at') ?? '') ?? 0;
+    return DateTime.now().millisecondsSinceEpoch - at > const Duration(minutes: 30).inMilliseconds;
+  }
+
+  /// Rates a movie or show on Trakt (1–10).
+  Future<bool> rate({required bool show, String? tmdb, required String title, String? year, required int rating}) async {
+    if (!connected || rating < 1 || rating > 10) return false;
+    try {
+      await _ensureFresh();
+      final type = show ? 'show' : 'movie';
+      final ids = await _resolve(type, 'rate:$type:$title:${year ?? ''}', tmdb, title, year);
+      if (ids == null) return false;
+      final r = await _post('/sync/ratings', {
+        show ? 'shows' : 'movies': [
+          {...ids, 'rating': rating}
+        ],
+      }, auth: true);
+      return r.statusCode == 201 || r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ---------- id resolution ----------
 
   Future<Map<String, dynamic>?> _searchIds(String type, String title, String? year) async {

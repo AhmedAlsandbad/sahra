@@ -4,11 +4,11 @@ import 'app_state.dart';
 
 /// Home rows the user can show / hide / reorder.
 class HomeRows {
-  static const builtIns = ['continue', 'live_now', 'watching', 'mylist', 'top10', 'new_series', 'new_movies', 'top_rated'];
+  static const builtIns = ['continue', 'live_now', 'recent_channels', 'trakt_watchlist', 'watching', 'mylist', 'top10', 'new_series', 'new_movies', 'top_rated'];
 
   static List<String> defaults(AppState app) {
     final hidden = app.prefs.hiddenSections;
-    final out = ['continue', 'live_now', 'watching', 'mylist', 'top10', 'new_series', 'new_movies'];
+    final out = ['continue', 'live_now', 'watching', 'mylist', 'trakt_watchlist', 'top10', 'new_series', 'new_movies'];
     for (final kind in [MediaKind.series, MediaKind.movie]) {
       var n = 0;
       for (final c in app.catalog.categories(kind)) {
@@ -42,6 +42,10 @@ class HomeRows {
         return s.recentSeries;
       case 'new_movies':
         return s.recentMovies;
+      case 'recent_channels':
+        return s.ar ? 'قنوات شاهدتها مؤخراً' : 'Recently watched channels';
+      case 'trakt_watchlist':
+        return s.ar ? 'قائمة المشاهدة على Trakt' : 'Trakt watchlist';
       case 'live_now':
         return s.ar ? 'مباشر الآن' : 'Live now';
       case 'top_rated':

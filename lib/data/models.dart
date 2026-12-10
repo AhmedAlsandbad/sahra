@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/normalize.dart';
+import '../core/smart_names.dart';
 
 // ---------- defensive parsing (Xtream panels mix strings / numbers) ----------
 
@@ -98,10 +99,58 @@ extension MediaKindX on MediaKind {
 class Category {
   final String id;
   final String name;
-  Category(this.id, this.name);
 
-  /// Clean, user-facing name (computed once; [name] is final).
-  late final String title = cleanCategory(name);
+  /// Name the user gave this category in "Manage content" (shown as is).
+  final String? customName;
+  Category(this.id, this.name, {this.customName});
+
+  late final String _clean = cleanCategoryName(name);
+
+  /// User-facing name: the user's rename, else the smart (cleaned) name, or
+  /// the provider's raw name when Smart names is off.
+  String get title => customName ?? (SmartNames.enabled ? _clean : name.trim());
+}
+
+/// A live channel offered in several qualities, best first.
+class ChannelGroup {
+  final List<MediaItem> variants;
+  ChannelGroup(this.variants);
+  MediaItem get primary => variants.first;
+  bool get hasVariants => variants.length > 1;
+}
+
+/// Channel id → its quality variants (best first). Filled by
+/// [groupChannels]; the player uses it for the quality picker and to fall
+/// back to another quality when a stream keeps failing.
+final Map<int, List<MediaItem>> liveVariants = {};
+
+/// Groups live channels whose names only differ by quality tags
+/// ("beIN SPORTS 1 4K" / "beIN SPORTS 1 HD"), keeping first-seen order.
+/// With Smart names off every channel stays on its own.
+List<ChannelGroup> groupChannels(Iterable<MediaItem> items) {
+  final groups = <String, List<(int, MediaItem)>>{};
+  var i = 0;
+  for (final m in items) {
+    var key = SmartNames.enabled ? channelGroupKey(m.name) : '';
+    if (key.isEmpty) key = 'id:${m.id}';
+    (groups[key] ??= []).add((i++, m));
+  }
+  final out = <ChannelGroup>[];
+  for (final list in groups.values) {
+    // Best quality first; ties keep their original order (stable).
+    list.sort((a, b) {
+      final q = b.$2.quality.compareTo(a.$2.quality);
+      return q != 0 ? q : a.$1.compareTo(b.$1);
+    });
+    final variants = [for (final e in list) e.$2];
+    if (variants.length > 1) {
+      for (final v in variants) {
+        liveVariants[v.id] = variants;
+      }
+    }
+    out.add(ChannelGroup(variants));
+  }
+  return out;
 }
 
 /// Collapses FHD/4K/SD copies of the same title, keeping the best quality
@@ -188,7 +237,12 @@ class MediaItem {
   final String? _pNorm;
 
   /// Clean, user-facing title (computed once).
-  late final String title = _pTitle ?? displayTitle(name);
+  late final String _vodTitle = _pTitle ?? displayTitle(name);
+  late final String _channelTitle = cleanChannelName(name);
+
+  /// Clean, user-facing title. Live channel names follow the Smart names
+  /// setting (raw provider name when it's off); VOD titles are always clean.
+  String get title => kind == MediaKind.live ? (SmartNames.enabled ? _channelTitle : name.trim()) : _vodTitle;
   late final String dedupeKey = _pKey ?? dedupeKeyOf(name, year);
   late final int quality = _pQuality ?? qualityOf(name);
   late final String norm = _pNorm ?? normalizeForSearch(name);

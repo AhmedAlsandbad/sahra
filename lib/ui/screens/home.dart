@@ -35,7 +35,10 @@ class HomeScreen extends StatelessWidget {
           valueListenable: app.layoutTick,
           builder: (context, _, __) => ValueListenableBuilder<int>(
             valueListenable: app.progressTick,
-            builder: (context, _, __) => _HomeBody(),
+            builder: (context, _, __) => ValueListenableBuilder<int>(
+              valueListenable: app.traktTick,
+              builder: (context, _, __) => const _HomeBody(),
+            ),
           ),
         );
       },
@@ -52,6 +55,19 @@ class _HomeBody extends StatefulWidget {
 
 class _HomeBodyState extends State<_HomeBody> {
   final _sc = SmoothScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep the Trakt watchlist row fresh (at most every 30 minutes).
+    final trakt = AppState.instance.trakt;
+    if (trakt.connected && trakt.watchlistStale) {
+      trakt.refreshWatchlist().then((ok) {
+        if (ok) AppState.instance.traktTick.value++;
+      });
+    }
+  }
+
   @override
   void dispose() {
     _sc.dispose();
@@ -70,9 +86,11 @@ class _HomeBodyState extends State<_HomeBody> {
   List<(MediaItem, SeriesProgress)> _watching = const [];
   List<MediaItem> _favs = const [];
   List<MediaItem> _live = const [];
+  List<MediaItem> _recentChannels = const [];
+  List<MediaItem> _watchlist = const [];
 
   void _prepareProgress() {
-    final v = app.progressTick.value * 1000 + app.catalogTick.value;
+    final v = app.progressTick.value * 1000000 + app.catalogTick.value * 1000 + app.traktTick.value;
     if (_pv == v) return;
     _pv = v;
     _cont = app.progress.continueWatching(limit: 20);
@@ -90,6 +108,16 @@ class _HomeBodyState extends State<_HomeBody> {
       ])
         if (seen.add(m.id)) m,
     ].take(16).toList();
+    _recentChannels = app.catalog.byIds(MediaKind.live, app.prefs.recentLive).take(16).toList();
+    // Trakt watchlist entries that exist in this playlist's library.
+    final seenWl = <String>{};
+    _watchlist = [
+      for (final e in app.trakt.cachedWatchlist())
+        if (app.catalog.findByRef(e['type'] == 'show' ? MediaKind.series : MediaKind.movie,
+                tmdb: e['tmdb'] as String?, title: '${e['title']}', year: e['year'] as String?)
+            case final m?)
+          if (seenWl.add('${m.kind.key}:${m.id}')) m,
+    ].take(30).toList();
   }
 
   /// Catalog-derived rows only change after a sync or a layout edit, so they
@@ -179,6 +207,17 @@ class _HomeBodyState extends State<_HomeBody> {
             itemWidth: 300,
             builder: (c, i) => LiveNowCard(item: live[i], onTap: () => playLive(c, live[i], list: live)),
           );
+        case 'recent_channels':
+          final recent = _recentChannels;
+          return ShelfRow(
+            title: HomeRows.label(app, s, id),
+            count: recent.length,
+            height: 132,
+            itemWidth: 300,
+            builder: (c, i) => LiveNowCard(item: recent[i], onTap: () => playLive(c, recent[i], list: recent)),
+          );
+        case 'trakt_watchlist':
+          return _posterRow(HomeRows.label(app, s, id), _watchlist);
         case 'mylist':
           final favs = _favs;
           return _posterRow(s.favorites, favs);

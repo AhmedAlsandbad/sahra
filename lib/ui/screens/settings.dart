@@ -8,6 +8,8 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import 'customize_home.dart';
+import 'manage_content.dart';
+import '../../core/smart_names.dart';
 import '../widgets/account_switcher.dart';
 import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
@@ -25,6 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final app = AppState.instance;
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
+  late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
   String _section = 'account';
   bool _tmdbTesting = false;
   bool _traktSyncing = false;
@@ -36,6 +39,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _sc.dispose();
     _traktId.dispose();
     _tmdbKey.dispose();
+    _osKey.dispose();
     super.dispose();
   }
 
@@ -242,6 +246,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onChanged: (v) => setState(() => app.db.setKv('sub_lang', v)),
                   ),
                 ]),
+                const SizedBox(height: 8),
+                Text(s.ar ? 'حجم الترجمة' : 'Subtitle size'),
+                Slider(
+                  value: (double.tryParse(app.db.getKv('sub_scale') ?? '') ?? 1.0).clamp(0.6, 2.0),
+                  min: 0.6,
+                  max: 2.0,
+                  divisions: 14,
+                  label: '${((double.tryParse(app.db.getKv('sub_scale') ?? '') ?? 1.0) * 100).round()}%',
+                  onChanged: (v) => setState(() => app.db.setKv('sub_scale', v.toStringAsFixed(2))),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: app.db.getKv('sub_back') == '1',
+                  title: Text(s.ar ? 'خلفية ورا الترجمة' : 'Subtitle background box'),
+                  subtitle: Text(s.ar ? 'أسهل في القراءة فوق المشاهد الفاتحة.' : 'Easier to read over bright scenes.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.db.setKv('sub_back', v ? '1' : null)),
+                ),
+              ]),
+
+              // ---------------- smart names + manage content
+              if (_section == 'appearance') _card(s.ar ? 'المحتوى' : 'Content', [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: SmartNames.enabled,
+                  title: Text(s.ar ? 'أسماء ذكية' : 'Smart names'),
+                  subtitle: Text(
+                      s.ar
+                          ? 'ينضّف أسماء القنوات والأقسام (AR | ، [4K] ، FHD ، ◉) ويجمع نسخ الجودة المختلفة لنفس القناة في كارت واحد.'
+                          : 'Cleans channel and category names (AR |, [4K], FHD, ◉) and groups the SD/HD/FHD/4K copies of a channel into one.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.setSmartNames(v)),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ManageContentScreen()),
+                  ),
+                  icon: const Icon(Icons.reorder_rounded),
+                  label: Text(s.ar ? 'ترتيب وإخفاء وتسمية الأقسام' : 'Manage content (order, hide, rename)'),
+                ),
               ]),
 
               // ---------------- home layout
@@ -354,6 +399,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
 
               // ---------------- tmdb
+              if (_section == 'services') _card(s.ar ? 'ترجمات أونلاين (OpenSubtitles)' : 'Online subtitles (OpenSubtitles)', [
+                Text(
+                    s.ar
+                        ? 'حط مفتاح API مجاني من opensubtitles.com عشان تدوّر على ترجمات عربي وإنجليزي من جوه المشغّل.'
+                        : 'Add a free API key from opensubtitles.com to search Arabic and English subtitles from the player.',
+                    style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _osKey,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(labelText: 'API key', prefixIcon: const Icon(Icons.key_rounded)),
+                  onChanged: (v) => app.openSubtitlesKey = v,
+                ),
+              ]),
+
               if (_section == 'services') _card('TMDB', [
                 Text(
                   s.ar

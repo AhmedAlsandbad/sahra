@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/db.dart';
 import '../core/normalize.dart' show extractYear;
+import '../core/smart_names.dart';
 import '../core/theme.dart';
 import '../data/accounts.dart';
 import '../data/catalog_repo.dart';
@@ -104,6 +105,7 @@ class AppState extends ChangeNotifier {
     await DiskCachedImage.init(p.join(dir, 'images'));
 
     locale = Locale(accounts.global.getKv('locale') ?? 'ar');
+    SmartNames.enabled = accounts.global.getKv('smart_names') != '0';
     Palette.current = Palette.byId(accounts.global.getKv('theme'));
     final id = accounts.activeId ?? (accounts.accounts.isEmpty ? null : accounts.accounts.first.id);
     if (id == null || !await _activate(id)) _bind(accounts.global);
@@ -332,6 +334,23 @@ class AppState extends ChangeNotifier {
     ));
     return true;
   }
+
+  /// Smart names (clean channel/category names, group qualities).
+  void setSmartNames(bool on) {
+    SmartNames.enabled = on;
+    accounts.global.setKv('smart_names', on ? '1' : '0');
+    catalogTick.value++;
+    layoutTick.value++;
+    notifyListeners();
+  }
+
+  /// OpenSubtitles API key (app-wide; empty hides online subtitle search).
+  String? get openSubtitlesKey {
+    final k = accounts.global.getKv('opensubtitles_key');
+    return (k == null || k.trim().isEmpty) ? null : k.trim();
+  }
+
+  set openSubtitlesKey(String? v) => accounts.global.setKv('opensubtitles_key', (v ?? '').trim().isEmpty ? null : v!.trim());
 
   void setLocale(String code) {
     locale = Locale(code);

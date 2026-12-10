@@ -343,6 +343,7 @@ class _SortMenu extends StatelessWidget {
           SortMode.recent => s.sortRecent,
           SortMode.name => s.sortName,
           SortMode.rating => s.sortRating,
+          SortMode.year => s.ar ? 'سنة الإنتاج' : 'Release year',
         };
     return PopupMenuButton<SortMode>(
       initialValue: value,
@@ -350,7 +351,7 @@ class _SortMenu extends StatelessWidget {
       color: kSurface2,
       itemBuilder: (_) => [
         for (final m in SortMode.values)
-          if (!(live && m == SortMode.rating)) PopupMenuItem(value: m, child: Text(label(m))),
+          if (!(live && (m == SortMode.rating || m == SortMode.year))) PopupMenuItem(value: m, child: Text(label(m))),
       ],
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
