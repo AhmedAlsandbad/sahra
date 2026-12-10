@@ -21,6 +21,9 @@ import '../ui/widgets/cached_image.dart';
 import 'prefs.dart';
 import 'secure_secrets.dart';
 
+/// App-level commands from the macOS menu bar (and other global sources).
+enum AppCommand { settings, search, playPause, nextChannel, previousChannel, fullscreen }
+
 class SyncState {
   final bool running;
   final String? error;
@@ -66,6 +69,11 @@ class AppState extends ChangeNotifier {
   Timer? _catalogRefreshTimer;
   int _activePlayers = 0;
   Future<void>? _catalogSyncDone;
+
+  /// Menu-bar commands; screens that can handle one listen here.
+  final commands = StreamController<AppCommand>.broadcast();
+
+  bool get isPlaying => _activePlayers > 0;
 
   void playbackStarted() => _activePlayers++;
   void playbackFinished() {

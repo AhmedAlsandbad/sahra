@@ -120,6 +120,10 @@ jobs:
         run: |
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
           ditto -c -k --sequesterRsrc --keepParent "$APP" Sahra-macOS.zip
+      - name: Verify the zipped app (signature survives packaging)
+        run: |
+          mkdir -p /tmp/unzip && ditto -x -k Sahra-macOS.zip /tmp/unzip
+          bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip/*.app | head -1)"
       - name: Upload macOS file to draft release
         uses: softprops/action-gh-release@v2
         with:

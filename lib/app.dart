@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'core/layout.dart';
 import 'core/strings.dart';
@@ -26,7 +31,7 @@ class SahraApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppState.instance;
-    return ListenableBuilder(
+    final materialApp = ListenableBuilder(
       listenable: app,
       builder: (context, _) => MaterialApp(
         title: 'Sahra',
@@ -47,6 +52,94 @@ class SahraApp extends StatelessWidget {
         ),
       ),
     );
+    if (kIsWeb || !Platform.isMacOS) return materialApp;
+    // Rebuilt on language change so the menu titles follow the app language.
+    return ListenableBuilder(listenable: app, builder: (_, __) => MacMenuBar(child: materialApp));
+  }
+}
+
+/// Native macOS menu bar: app menu (About, Settings ⌘,, Hide, Quit ⌘Q),
+/// Playback, View (Full Screen ⌃⌘F) and Window menus.
+class MacMenuBar extends StatelessWidget {
+  final Widget child;
+  const MacMenuBar({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final ar = app.locale.languageCode == 'ar';
+    void send(AppCommand c) => app.commands.add(c);
+    PlatformMenuItem provided(PlatformProvidedMenuItemType t) => PlatformProvidedMenuItem(type: t);
+    bool has(PlatformProvidedMenuItemType t) => PlatformProvidedMenuItem.hasMenu(t);
+    return PlatformMenuBar(
+      menus: [
+        PlatformMenu(label: 'Sahra', menus: [
+          PlatformMenuItemGroup(members: [
+            if (has(PlatformProvidedMenuItemType.about)) provided(PlatformProvidedMenuItemType.about),
+          ]),
+          PlatformMenuItemGroup(members: [
+            PlatformMenuItem(
+              label: ar ? 'الإعدادات…' : 'Settings…',
+              shortcut: const SingleActivator(LogicalKeyboardKey.comma, meta: true),
+              onSelected: () => send(AppCommand.settings),
+            ),
+          ]),
+          PlatformMenuItemGroup(members: [
+            for (final t in [
+              PlatformProvidedMenuItemType.hide,
+              PlatformProvidedMenuItemType.hideOtherApplications,
+              PlatformProvidedMenuItemType.showAllApplications,
+            ])
+              if (has(t)) provided(t),
+          ]),
+          PlatformMenuItemGroup(members: [
+            if (has(PlatformProvidedMenuItemType.quit)) provided(PlatformProvidedMenuItemType.quit),
+          ]),
+        ]),
+        PlatformMenu(label: ar ? 'تشغيل' : 'Playback', menus: [
+          PlatformMenuItemGroup(members: [
+            // Space is handled by the player itself: a Space key equivalent
+            // here would swallow spaces typed into search fields.
+            PlatformMenuItem(label: ar ? 'تشغيل / إيقاف مؤقت (مسافة)' : 'Play / Pause (Space)', onSelected: () => send(AppCommand.playPause)),
+            PlatformMenuItem(
+              label: ar ? 'القناة التالية' : 'Next Channel',
+              shortcut: const SingleActivator(LogicalKeyboardKey.arrowDown, meta: true),
+              onSelected: () => send(AppCommand.nextChannel),
+            ),
+            PlatformMenuItem(
+              label: ar ? 'القناة السابقة' : 'Previous Channel',
+              shortcut: const SingleActivator(LogicalKeyboardKey.arrowUp, meta: true),
+              onSelected: () => send(AppCommand.previousChannel),
+            ),
+          ]),
+          PlatformMenuItemGroup(members: [
+            PlatformMenuItem(
+              label: ar ? 'بحث' : 'Search',
+              shortcut: const SingleActivator(LogicalKeyboardKey.keyK, meta: true),
+              onSelected: () => send(AppCommand.search),
+            ),
+          ]),
+        ]),
+        PlatformMenu(label: ar ? 'عرض' : 'View', menus: [
+          PlatformMenuItem(
+            label: ar ? 'ملء الشاشة' : 'Toggle Full Screen',
+            shortcut: const SingleActivator(LogicalKeyboardKey.keyF, meta: true, control: true),
+            onSelected: () => send(AppCommand.fullscreen),
+          ),
+        ]),
+        PlatformMenu(label: ar ? 'نافذة' : 'Window', menus: [
+          PlatformMenuItemGroup(members: [
+            for (final t in [PlatformProvidedMenuItemType.minimizeWindow, PlatformProvidedMenuItemType.zoomWindow])
+              if (has(t)) provided(t),
+          ]),
+          PlatformMenuItemGroup(members: [
+            if (has(PlatformProvidedMenuItemType.arrangeWindowsInFront))
+              provided(PlatformProvidedMenuItemType.arrangeWindowsInFront),
+          ]),
+        ]),
+      ],
+      child: child,
+    );
   }
 }
 
@@ -64,6 +157,38 @@ class _ShellState extends State<Shell> {
   late _Tab _tab = _Tab.values.firstWhere((t) => t.name == widget.initialTab, orElse: () => _Tab.home);
   late final Set<_Tab> _visited = {_tab};
   bool _scrolled = false;
+  StreamSubscription<AppCommand>? _commands;
+
+  @override
+  void initState() {
+    super.initState();
+    _commands = AppState.instance.commands.stream.listen((c) {
+      if (!mounted) return;
+      switch (c) {
+        case AppCommand.settings:
+          _select(_Tab.settings);
+        case AppCommand.search:
+          _select(_Tab.search);
+        case AppCommand.fullscreen:
+          // The player handles its own full screen while it is open.
+          if (!AppState.instance.isPlaying) unawaited(_toggleWindowFullScreen());
+        default:
+          break;
+      }
+    });
+  }
+
+  Future<void> _toggleWindowFullScreen() async {
+    try {
+      await windowManager.setFullScreen(!await windowManager.isFullScreen());
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _commands?.cancel();
+    super.dispose();
+  }
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {
     _Tab.home: const HomeScreen(),

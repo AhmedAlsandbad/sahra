@@ -13,6 +13,10 @@ class SecureSecretStore implements SecretStore {
 
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    // macOS: use the classic login keychain. The data-protection keychain
+    // (plugin default) needs a keychain-access-groups entitlement, which an
+    // ad-hoc signed build can't carry, and fails with -34018.
+    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
   );
 
   @override

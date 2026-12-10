@@ -77,6 +77,8 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
+      - name: Verify app bundle (signature, entitlements, arm64 + x86_64)
+        run: bash tool/verify_macos_app.sh "$(ls -d build/macos/Build/Products/Release/*.app | head -1)"
 
   screenshots:
     runs-on: ubuntu-latest

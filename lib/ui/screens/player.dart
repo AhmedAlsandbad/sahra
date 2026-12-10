@@ -114,6 +114,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Periodic checkpoint so at most a few seconds are ever lost.
     _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false));
 
+    _subs.add(app.commands.stream.listen((c) {
+      if (!mounted || _closing) return;
+      switch (c) {
+        case AppCommand.playPause:
+          _togglePlayback();
+        case AppCommand.nextChannel:
+          if (current.isLive) _zap(1);
+        case AppCommand.previousChannel:
+          if (current.isLive) _zap(-1);
+        case AppCommand.fullscreen:
+          unawaited(_toggleFullscreen());
+        default:
+          break;
+      }
+    }));
+
     _lifecycle = AppLifecycleListener(
       onInactive: _save,
       onHide: _save,
@@ -1064,6 +1080,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Map<ShortcutActivator, VoidCallback> get _keys => {
         const SingleActivator(LogicalKeyboardKey.space): _togglePlayback,
         const SingleActivator(LogicalKeyboardKey.mediaPlayPause): _togglePlayback,
+        const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () => current.isLive ? _zap(1) : _playNext(),
+        const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () => current.isLive ? _zap(-1) : _seekBy(-10),
         const SingleActivator(LogicalKeyboardKey.keyK): _togglePlayback,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => current.isLive ? _zap(-1) : _seekBy(-10),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => current.isLive ? _zap(1) : _seekBy(10),

@@ -11,6 +11,7 @@ import 'dart:io' show Platform;
 import 'app.dart';
 import 'core/theme.dart';
 import 'state/app_state.dart';
+import 'state/window_state.dart';
 
 Future<void> main() async {
   runZonedGuarded(() async {
@@ -37,7 +38,6 @@ Future<void> main() async {
         await windowManager.ensureInitialized();
         await windowManager.setMinimumSize(const Size(900, 600));
         await windowManager.setTitle('Sahra');
-        await windowManager.maximize();
       } catch (_) {}
       try {
         await localNotifier.setup(appName: 'Sahra', shortcutPolicy: ShortcutPolicy.requireCreate);
@@ -48,6 +48,13 @@ Future<void> main() async {
     } catch (e) {
       runApp(_StartupError('$e'));
       return;
+    }
+    if (Platform.isWindows || Platform.isMacOS) {
+      // Reopen at the last size and position (first launch: maximised).
+      try {
+        final app = AppState.instance;
+        await WindowStateKeeper(app.accounts.global, paused: () => app.isPlaying).restore();
+      } catch (_) {}
     }
     runApp(SahraApp());
   }, (error, stack) {
