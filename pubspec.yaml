@@ -60,3 +60,8 @@ flutter:
           weight: 800
         - asset: assets/fonts/Cairo-900.ttf
           weight: 900
+    # Symbols missing from Cairo (★ ⌘ ✓ ▶ arrows); subset of DejaVu Sans,
+    # see assets/fonts/SahraSymbols-LICENSE.txt.
+    - family: SahraSymbols
+      fonts:
+        - asset: assets/fonts/SahraSymbols.ttf

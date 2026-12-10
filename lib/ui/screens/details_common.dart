@@ -13,6 +13,7 @@ import 'person.dart';
 import '../widgets/backdrop.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
+import '../../core/bidi.dart';
 
 /// Netflix-style detail header: HD backdrop, title logo, meta, actions.
 class DetailHeader extends StatelessWidget {
@@ -87,7 +88,7 @@ class DetailHeader extends StatelessWidget {
                         alignment: AlignmentDirectional.centerStart.resolve(dir)),
                   )
                 else
-                  Text(title,
+                  BidiText(title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -103,7 +104,7 @@ class DetailHeader extends StatelessWidget {
                       style: TextStyle(color: const Color(0xD9FFFFFF), fontSize: compact ? 13 : 14.5)),
                 if (plot != null) ...[
                   SizedBox(height: 12),
-                  Text(plot!,
+                  BidiText(plot!,
                       maxLines: compact ? 2 : 4,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),

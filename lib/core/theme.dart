@@ -110,6 +110,9 @@ const kMuted = Color(0xFF9AA0B4);
 /// Bundled UI font (see pubspec.yaml `fonts:`).
 const kFontFamily = 'Cairo';
 
+/// Fallback for symbols the UI font lacks (★ ⌘ ✓ ▶ arrows).
+const kFontFallback = ['SahraSymbols'];
+
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: kAccent,
@@ -124,6 +127,7 @@ ThemeData buildTheme() {
   final base = ThemeData(
     useMaterial3: true,
     fontFamily: kFontFamily,
+    fontFamilyFallback: kFontFallback,
     brightness: Brightness.dark,
     colorScheme: scheme,
     scaffoldBackgroundColor: kBg,

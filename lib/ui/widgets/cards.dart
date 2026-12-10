@@ -6,6 +6,7 @@ import 'smooth_scroll.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import 'cached_image.dart';
+import '../../core/bidi.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
 class Hoverable extends StatefulWidget {
@@ -167,7 +168,7 @@ class PosterCard extends StatelessWidget {
           ),
         ),
         SizedBox(height: 8),
-        Text(item.title,
+        BidiText(item.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
@@ -211,7 +212,7 @@ class ChannelCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Tooltip(
                     message: item.title,
-                    child: Text(item.title,
+                    child: BidiText(item.title,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
@@ -322,7 +323,7 @@ class ContinueCard extends StatelessWidget {
             ),
           ),
           SizedBox(height: 8),
-          Text(entry.title,
+          BidiText(entry.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),

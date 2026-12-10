@@ -7,6 +7,7 @@ import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
+import '../../core/bidi.dart';
 
 /// TiviMate-style TV guide: channels down the side, programmes on a timeline.
 class GuideScreen extends StatefulWidget {
@@ -165,7 +166,7 @@ class _GuideScreenState extends State<GuideScreen> {
                             SizedBox(width: compact ? 32 : 54, height: 40, child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 60)),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(ch.title,
+                              child: BidiText(ch.title,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
@@ -296,7 +297,7 @@ class _ProgramRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(p.title,
+                      BidiText(p.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),

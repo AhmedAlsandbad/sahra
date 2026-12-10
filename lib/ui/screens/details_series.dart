@@ -14,6 +14,7 @@ import '../widgets/cards.dart';
 import '../widgets/dominant_color.dart';
 import 'details_common.dart';
 import '../widgets/smooth_scroll.dart';
+import '../../core/bidi.dart';
 
 class SeriesDetailsScreen extends StatefulWidget {
   final MediaItem item;
@@ -343,12 +344,10 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(side, 8, side, 10),
                   sliver: SliverGrid.builder(
-                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 330,
-                      mainAxisSpacing: 22,
-                      crossAxisSpacing: 18,
-                      childAspectRatio: 1.12,
-                    ),
+                    // Height follows the 16:9 still plus room for the title
+                    // and two plot lines, so tiles never overflow at narrow
+                    // widths (a fixed aspect ratio did on phones).
+                    gridDelegate: const _EpisodeGridDelegate(),
                     itemCount: eps.length,
                     itemBuilder: (context, i) {
                       final e = eps[i];
@@ -708,14 +707,14 @@ class _EpisodeTileState extends State<_EpisodeTile> {
               ),
             ),
             const SizedBox(height: 10),
-            Text(widget.still == null ? title : '${e.number}. $title',
+            BidiText(widget.still == null ? title : '${e.number}. $title',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontWeight: FontWeight.w800, fontSize: 14.5, color: widget.isNext ? kAccent : Colors.white)),
             if (plot != null) ...[
               const SizedBox(height: 3),
-              Text(plot,
+              BidiText(plot,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
@@ -725,4 +724,32 @@ class _EpisodeTileState extends State<_EpisodeTile> {
       ),
     );
   }
+}
+
+class _EpisodeGridDelegate extends SliverGridDelegate {
+  const _EpisodeGridDelegate();
+
+  static const _maxExtent = 330.0;
+  static const _mainSpacing = 22.0;
+  static const _crossSpacing = 18.0;
+  static const _textBlock = 86.0;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final width = constraints.crossAxisExtent;
+    final columns = ((width + _crossSpacing) / (_maxExtent + _crossSpacing)).ceil().clamp(1, 12);
+    final tileWidth = (width - _crossSpacing * (columns - 1)) / columns;
+    final tileHeight = tileWidth * 9 / 16 + _textBlock;
+    return SliverGridRegularTileLayout(
+      crossAxisCount: columns,
+      mainAxisStride: tileHeight + _mainSpacing,
+      crossAxisStride: tileWidth + _crossSpacing,
+      childMainAxisExtent: tileHeight,
+      childCrossAxisExtent: tileWidth,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_EpisodeGridDelegate oldDelegate) => false;
 }

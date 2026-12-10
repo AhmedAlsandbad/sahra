@@ -18,6 +18,7 @@ import 'customize_home.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/smooth_scroll.dart';
+import '../../core/bidi.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -452,7 +453,7 @@ class _HeroBannerState extends State<HeroBanner> {
                         alignment: AlignmentDirectional.centerStart.resolve(Directionality.of(context))),
                   )
                 else
-                  Text(it.title,
+                  BidiText(it.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -473,7 +474,7 @@ class _HeroBannerState extends State<HeroBanner> {
                 ),
                 if (plot != null) ...[
                   SizedBox(height: 10),
-                  Text(plot,
+                  BidiText(plot,
                       maxLines: compact ? 2 : 3,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),

@@ -326,6 +326,7 @@ Future<void> _loadFonts() async {
     cairo.addFont(rootBundle.load('assets/fonts/Cairo-$w.ttf'));
   }
   await cairo.load();
+  await (FontLoader('SahraSymbols')..addFont(rootBundle.load('assets/fonts/SahraSymbols.ttf'))).load();
   final icons = FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
   await icons.load();
 }
