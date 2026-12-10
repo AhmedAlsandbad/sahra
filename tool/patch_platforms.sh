@@ -47,10 +47,10 @@ fi
 MFW=macos/Runner/MainFlutterWindow.swift
 if [[ -f "$MFW" ]]; then
   if ! grep -q 'RegisterGeneratedPlugins(registry: flutterViewController)' "$MFW"; then
-    echo "MainFlutterWindow.swift template changed; update tool/macos/MainFlutterWindow.swift" >&2
+    echo "MainFlutterWindow.swift template changed; update tool/mac_native/MainFlutterWindow.swift" >&2
     exit 1
   fi
-  cp tool/macos/MainFlutterWindow.swift "$MFW"
+  cp tool/mac_native/MainFlutterWindow.swift "$MFW"
 fi
 
 # ---------- icons ----------

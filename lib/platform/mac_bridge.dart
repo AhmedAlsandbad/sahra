@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart' show Color;
 import 'package:window_manager/window_manager.dart';
 
 /// Native macOS pieces that no Flutter plugin covers, implemented in
-/// `tool/macos/MainFlutterWindow.swift` (copied in by tool/patch_platforms.sh):
+/// `tool/mac_native/MainFlutterWindow.swift` (copied in by tool/patch_platforms.sh):
 ///
 /// * Now Playing: the keyboard media keys (F7 / F8 / F9), AirPods taps,
 ///   Control Center and the Touch Bar control the player, and show the title
