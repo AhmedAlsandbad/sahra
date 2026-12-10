@@ -77,6 +77,22 @@ class ProgressRepo {
 
   void remove(String key) => db.raw.execute('DELETE FROM progress WHERE key = ?', [key]);
 
+  /// The title played most recently (a movie, or the series of an episode),
+  /// to seed "Picked for you".
+  (MediaKind, int)? lastTitle() {
+    final r = db.raw.select(
+      'SELECT kind, item_id, series_id FROM progress WHERE position_ms >= ? OR watched = 1 '
+      'ORDER BY updated_at DESC LIMIT 1',
+      [minResumeMs],
+    );
+    if (r.isEmpty) return null;
+    final row = r.first;
+    final series = row['series_id'] as int?;
+    if (series != null) return (MediaKind.series, series);
+    if (row['kind'] == 'movie') return (MediaKind.movie, row['item_id'] as int);
+    return null;
+  }
+
   /// Unfinished items, newest first, one row per series.
   List<ProgressEntry> continueWatching({int limit = 20}) {
     final rows = db.raw.select(

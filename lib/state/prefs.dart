@@ -42,6 +42,41 @@ class Prefs {
   List<String>? get homeRows => db.getKv('home_rows') == null ? null : _list('home_rows');
   set homeRows(List<String>? v) => v == null ? db.setKv('home_rows', null) : _setList('home_rows', v);
 
+  /// Built-in home rows the user has already been offered. Rows added in a
+  /// later version are slotted into a customised home once (see HomeRows).
+  List<String>? get knownHomeRows => db.getKv('home_rows_known') == null ? null : _list('home_rows_known');
+  set knownHomeRows(List<String>? v) => v == null ? db.setKv('home_rows_known', null) : _setList('home_rows_known', v);
+
+  // ---- saved multiview setups (UHF-style), newest first
+  static const maxSavedMultiviews = 8;
+
+  List<SavedMultiview> get savedMultiviews {
+    final raw = db.getKv('saved_multiviews');
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final m in (jsonDecode(raw) as List).whereType<Map>())
+          if (SavedMultiview.fromJson(Map<String, dynamic>.from(m)) case final v?) v,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  set savedMultiviews(List<SavedMultiview> v) =>
+      db.setKv('saved_multiviews', jsonEncode([for (final m in v.take(maxSavedMultiviews)) m.toJson()]));
+
+  /// Saves [ids] under [name]; the same set of channels replaces its old entry.
+  void saveMultiview(String name, List<int> ids) {
+    if (ids.isEmpty) return;
+    final key = SavedMultiview.keyOf(ids);
+    final list = savedMultiviews.where((m) => m.key != key).toList()
+      ..insert(0, SavedMultiview(name.trim().isEmpty ? key : name.trim(), ids));
+    savedMultiviews = list;
+  }
+
+  void removeMultiview(String key) => savedMultiviews = savedMultiviews.where((m) => m.key != key).toList();
+
   // ---- match reminders
   List<Map<String, dynamic>> get reminders {
     final raw = db.getKv('reminders');
@@ -68,5 +103,28 @@ class Prefs {
     final cutoff = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;
     list.removeWhere((r) => ((r['start'] as num?) ?? 0) < cutoff);
     reminders = list;
+  }
+}
+
+/// A multiview layout the user saved: up to four live channel ids, in order.
+class SavedMultiview {
+  final String name;
+  final List<int> ids;
+  const SavedMultiview(this.name, this.ids);
+
+  /// Identity of the layout (its channels in order), independent of the name.
+  String get key => keyOf(ids);
+  static String keyOf(List<int> ids) => ids.join(',');
+
+  Map<String, dynamic> toJson() => {'name': name, 'ids': ids};
+
+  static SavedMultiview? fromJson(Map<String, dynamic> j) {
+    final ids = <int>[];
+    for (final e in (j['ids'] as List?) ?? const []) {
+      final v = e is int ? e : int.tryParse('$e');
+      if (v != null) ids.add(v);
+    }
+    if (ids.isEmpty) return null;
+    return SavedMultiview('${j['name'] ?? ''}', ids.take(4).toList());
   }
 }

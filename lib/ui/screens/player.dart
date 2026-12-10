@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io' show File, Platform;
 import 'dart:ui' show AppExitResponse, ImageFilter;
 
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart'
+    show PointerPanZoomEndEvent, PointerPanZoomStartEvent, PointerPanZoomUpdateEvent, PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -85,6 +86,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _panel = false;
   late double _brightness = double.tryParse(app.db.getKv('player_brightness') ?? '') ?? 0;
   late double _volume = double.tryParse(app.db.getKv('player_volume') ?? '') ?? 100;
+  double _unmuteVolume = 100;
+
+  // Two-finger trackpad swipe: seeks on-demand video, zaps live channels.
+  static const _swipeSeekStep = 120.0; // px of swipe per 10 s
+  static const _swipeZap = 160.0;
+  Offset _swipe = Offset.zero;
+  Duration? _swipeBase;
+  int _swipeSteps = 0;
   String? _toast;
   Timer? _toastTimer;
 
@@ -1220,7 +1229,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         },
         const SingleActivator(LogicalKeyboardKey.keyB): () => _setBrightness(_brightness + 5),
         const SingleActivator(LogicalKeyboardKey.keyB, shift: true): () => _setBrightness(_brightness - 5),
-        const SingleActivator(LogicalKeyboardKey.keyM): () => _setVolume(_volume > 0 ? 0 : 100),
+        const SingleActivator(LogicalKeyboardKey.keyM): _toggleMute,
         const SingleActivator(LogicalKeyboardKey.keyN): () => _playNext(),
         const SingleActivator(LogicalKeyboardKey.keyP): () => _togglePip(),
         const SingleActivator(LogicalKeyboardKey.keyZ): () => _cycleFit(),
@@ -1260,6 +1269,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       setState(() {});
     }
+  }
+
+  /// Mute, and unmute back to the level that was playing before.
+  void _toggleMute() {
+    if (_volume > 0) {
+      _unmuteVolume = _volume;
+      unawaited(_setVolume(0));
+    } else {
+      unawaited(_setVolume(_unmuteVolume > 0 ? _unmuteVolume : 100));
+    }
+  }
+
+  void _onSwipeStart(PointerPanZoomStartEvent e) {
+    _swipe = Offset.zero;
+    _swipeSteps = 0;
+    _swipeBase = current.isLive || _ended ? null : player.state.position;
+  }
+
+  void _onSwipeUpdate(PointerPanZoomUpdateEvent e) {
+    if (_anyPanel || (e.scale - 1).abs() > 0.02) return; // pinch, or a panel is open
+    _swipe = e.pan;
+    final base = _swipeBase;
+    if (base == null || _swipe.dy.abs() > _swipe.dx.abs()) return;
+    final steps = (_swipe.dx / _swipeSeekStep).truncate();
+    if (steps == _swipeSteps) return;
+    _swipeSteps = steps;
+    final d = player.state.duration;
+    var target = base + Duration(seconds: steps * 10);
+    if (target < Duration.zero) target = Duration.zero;
+    if (d > Duration.zero && target > d) target = d;
+    _poke();
+    _flash('${steps > 0 ? '+' : ''}${steps * 10}s');
+    unawaited(_seekTo(target));
+  }
+
+  void _onSwipeEnd(PointerPanZoomEndEvent e) {
+    final swipe = _swipe;
+    _swipe = Offset.zero;
+    _swipeBase = null;
+    if (!current.isLive || _anyPanel) return;
+    if (swipe.dx.abs() >= _swipeZap && swipe.dx.abs() > swipe.dy.abs()) _zap(swipe.dx > 0 ? 1 : -1);
   }
 
   Future<void> _setVolume(double v, {bool flash = true}) async {
@@ -1549,11 +1599,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   _pipOverlay()
                 else ...[
                   // One click toggles controls; double click toggles fullscreen.
-                  GestureDetector(
+                  Listener(
+                    onPointerPanZoomStart: _onSwipeStart,
+                    onPointerPanZoomUpdate: _onSwipeUpdate,
+                    onPointerPanZoomEnd: _onSwipeEnd,
+                    child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _onSurfaceTap,
                     onDoubleTap: _desktop ? () => _toggleFullscreen() : null,
                     child: const SizedBox.expand(),
+                  ),
                   ),
                   // Buffering spinner
                   StreamBuilder<bool>(
@@ -1905,7 +1960,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               if (r.isLive && _previousChannel != null)
                 _btn(Icons.history_rounded, _recallChannel, tip: s.ar ? 'القناة اللي فاتت' : 'Last channel'),
               _btn(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                  () => _setVolume(_volume > 0 ? 0 : 100),
+                  _toggleMute,
                   tip: _volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')),
               _btn(Icons.tune_rounded, () => setState(() {
                     _panel = !_panel;

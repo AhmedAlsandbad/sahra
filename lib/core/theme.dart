@@ -97,7 +97,19 @@ class Palette {
     accent: Color(0xFFE7EDF7), onAccent: Color(0xFF101C2C), glow: Color(0xFF273C58),
   );
 
-  static const all = [sahra, red, royal, oled, midnight, streaming, studio];
+  /// macOS dark-mode greys with the system blue accent (Apple TV feel).
+  static const graphite = Palette(
+    id: 'graphite',
+    bg: Color(0xFF111113),
+    surface: Color(0xFF1C1C1E),
+    surface2: Color(0xFF2C2C2E),
+    stroke: Color(0xFF3A3A3C),
+    accent: Color(0xFF0A84FF),
+    onAccent: Colors.white,
+    glow: Color(0xFF0B2A4F),
+  );
+
+  static const all = [sahra, graphite, red, royal, oled, midnight, streaming, studio];
 
   static Palette byId(String? id) => all.firstWhere((p) => p.id == id, orElse: () => sahra);
 

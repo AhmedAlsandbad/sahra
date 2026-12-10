@@ -311,6 +311,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _ThemeSwatch(
                       palette: pal,
                       label: switch (pal.id) {
+                        'graphite' => s.ar ? 'جرافيت ماك' : 'Mac Graphite',
                         'red' => s.ar ? 'الأهلي' : 'Al Ahly',
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',

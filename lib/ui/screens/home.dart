@@ -12,10 +12,12 @@ import '../../data/progress_repo.dart';
 import '../../data/tmdb.dart';
 import '../../state/app_state.dart';
 import '../../state/home_rows.dart';
+import '../../state/prefs.dart';
 import '../launcher.dart';
 import '../widgets/backdrop.dart';
 import '../widgets/ui_kit.dart';
 import 'customize_home.dart';
+import 'multiview.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/smooth_scroll.dart';
@@ -89,6 +91,74 @@ class _HomeBodyState extends State<_HomeBody> {
   List<MediaItem> _recentChannels = const [];
   List<MediaItem> _watchlist = const [];
 
+  // "Picked for you": TMDB recommendations for the title played last,
+  // limited to what this playlist actually has.
+  (MediaKind, int)? _becauseSeed;
+  String? _becauseTitle;
+  List<MediaItem> _because = const [];
+
+  // Saved multiview layouts with their channels resolved.
+  List<(SavedMultiview, List<MediaItem>)> _multiviews = const [];
+
+  void _loadBecause() {
+    if (!_rows.contains('because') || !app.tmdb.enabled) return;
+    final seed = app.progress.lastTitle();
+    if (seed == null || seed == _becauseSeed) return;
+    _becauseSeed = seed;
+    final item = app.catalog.item(seed.$1, seed.$2);
+    if (item == null) return;
+    unawaited(() async {
+      final info = await app.tmdb.fetch(
+        type: seed.$1 == MediaKind.series ? 'tv' : 'movie',
+        // Own cache key: a miss here must not hide TMDB art on the details page.
+        cacheKey: 'pick:${seed.$1.key}:${item.id}',
+        tmdbId: item.tmdb,
+        title: item.title,
+        year: item.year,
+        language: app.locale.languageCode,
+      );
+      if (!mounted || info == null || _becauseSeed != seed) return;
+      final picks = app.tmdb.inLibrary(info.related, seed.$1).where((m) => m.id != item.id).toList();
+      setState(() {
+        _because = picks;
+        _becauseTitle = item.title;
+      });
+    }());
+  }
+
+  void _openMultiview(BuildContext context, List<MediaItem> channels) {
+    final seen = <int>{};
+    final pool = [
+      for (final m in [
+        ...channels,
+        ...app.catalog.favorites().where((m) => m.kind == MediaKind.live),
+        ...app.catalog.byIds(MediaKind.live, app.prefs.recentLive),
+      ])
+        if (seen.add(m.id)) m,
+    ];
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => MultiviewScreen(initial: channels, pool: pool),
+    ));
+  }
+
+  Future<void> _removeMultiview(BuildContext context, SavedMultiview saved) async {
+    final s = S.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.ar ? 'تشيل "${saved.name}"؟' : 'Remove "${saved.name}"?'),
+        content: Text(s.ar ? 'القنوات نفسها مش هتتمسح.' : 'The channels themselves stay.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(s.ar ? 'شيل' : 'Remove')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    app.prefs.removeMultiview(saved.key);
+    app.layoutTick.value++;
+  }
+
   void _prepareProgress() {
     final v = app.progressTick.value * 1000000 + app.catalogTick.value * 1000 + app.traktTick.value;
     if (_pv == v) return;
@@ -137,6 +207,10 @@ class _HomeBodyState extends State<_HomeBody> {
     _featured = featured;
 
     _rows = HomeRows.current(app);
+    _multiviews = [
+      for (final m in app.prefs.savedMultiviews)
+        if (app.catalog.byIds(MediaKind.live, m.ids) case final channels when channels.isNotEmpty) (m, channels),
+    ];
     for (final id in _rows) {
       switch (id) {
         case 'top10':
@@ -163,6 +237,7 @@ class _HomeBodyState extends State<_HomeBody> {
     final s = S.of(context);
     _prepare();
     _prepareProgress();
+    _loadBecause();
     final inset = TopInset.of(context);
     final resumeSeries = _rows.contains('continue')
         ? {for (final entry in _cont) entry.seriesId}
@@ -218,6 +293,29 @@ class _HomeBodyState extends State<_HomeBody> {
           );
         case 'trakt_watchlist':
           return _posterRow(HomeRows.label(app, s, id), _watchlist);
+        case 'because':
+          final t = _becauseTitle;
+          return _posterRow(
+              t == null ? HomeRows.label(app, s, id) : (s.ar ? 'علشان اتفرجت على $t' : 'Because you watched $t'),
+              _because);
+        case 'multiviews':
+          final views = _multiviews;
+          return ShelfRow(
+            title: HomeRows.label(app, s, id),
+            count: views.length,
+            height: 196,
+            itemWidth: 280,
+            builder: (c, i) {
+              final (saved, channels) = views[i];
+              return _MultiviewTile(
+                key: ValueKey(saved.key),
+                saved: saved,
+                channels: channels,
+                onTap: () => _openMultiview(c, channels),
+                onRemove: () => _removeMultiview(c, saved),
+              );
+            },
+          );
         case 'mylist':
           final favs = _favs;
           return _posterRow(s.favorites, favs);
@@ -282,6 +380,69 @@ class _HomeBodyState extends State<_HomeBody> {
         count: items.length,
         builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
       );
+}
+
+/// A saved multiview: the channel logos in their 2x2 layout and its name.
+/// Right-click or long-press removes it.
+class _MultiviewTile extends StatelessWidget {
+  final SavedMultiview saved;
+  final List<MediaItem> channels;
+  final VoidCallback onTap;
+  final VoidCallback onRemove;
+  const _MultiviewTile({
+    super.key,
+    required this.saved,
+    required this.channels,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(Radii.m);
+    return GestureDetector(
+      onSecondaryTap: onRemove,
+      onLongPress: onRemove,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(
+          child: Hoverable(
+            radius: radius,
+            onTap: onTap,
+            child: ClipRRect(
+              borderRadius: radius,
+              child: ColoredBox(
+                color: kSurface2,
+                child: GridView.count(
+                  crossAxisCount: 2,
+                  childAspectRatio: 16 / 9,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(6),
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                  children: [
+                    for (var i = 0; i < 4; i++)
+                      DecoratedBox(
+                        decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(6)),
+                        child: i < channels.length
+                            ? Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: NetImage(channels[i].image,
+                                    fit: BoxFit.contain, decodeWidth: 96, fallbackText: channels[i].title),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(saved.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
 }
 
 /// Full-bleed billboard that slowly cross-fades between a few featured

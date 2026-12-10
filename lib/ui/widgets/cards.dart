@@ -23,6 +23,13 @@ class Hoverable extends StatefulWidget {
   State<Hoverable> createState() => _HoverableState();
 }
 
+const _sheen = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  stops: [0, 0.45],
+  colors: [Color(0x24FFFFFF), Color(0x00FFFFFF)],
+);
+
 class _HoverableState extends State<Hoverable> {
   final _focus = FocusNode();
   bool _hover = false;
@@ -74,6 +81,8 @@ class _HoverableState extends State<Hoverable> {
               // clear accent ring.
               decoration: BoxDecoration(
                 borderRadius: widget.radius,
+                // Apple TV-style sheen across the top-left of a lifted card.
+                gradient: _hover || _focused ? _sheen : null,
                 border: _focused
                     ? Border.all(color: kAccent, width: 2.5)
                     : Border.all(color: Colors.white.withValues(alpha: _hover ? 0.22 : 0.06)),

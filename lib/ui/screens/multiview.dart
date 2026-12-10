@@ -158,6 +158,37 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     setState(() {});
   }
 
+  /// Saves this layout so it can be reopened from Home (UHF-style).
+  Future<void> _save() async {
+    final s = S.of(context);
+    final channels = [for (final x in _slots) if (x.channel case final c?) c];
+    if (channels.isEmpty) return;
+    final ctrl = TextEditingController(text: channels.map((c) => c.title).take(2).join(' + '));
+    final name = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.ar ? 'احفظ المشاهدة المتعددة' : 'Save this multiview'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(labelText: s.ar ? 'الاسم' : 'Name'),
+          onSubmitted: (v) => Navigator.pop(c, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(s.ar ? 'احفظ' : 'Save')),
+        ],
+      ),
+    );
+    // Not disposed here: the dialog's field still uses it while closing.
+    if (name == null || !mounted) return;
+    app.prefs.saveMultiview(name, [for (final c in channels) c.id]);
+    app.layoutTick.value++;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(s.ar ? 'اتحفظت، هتلاقيها في الرئيسية.' : 'Saved. You can reopen it from Home.'),
+    ));
+  }
+
   Future<void> _pick(int? index) async {
     final ch = await showDialog<MediaItem>(
       context: context,
@@ -244,6 +275,12 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                         onPressed: () => _pick(null),
                         icon: const Icon(Icons.add_rounded),
                         label: Text(s.ar ? 'ضيف قناة' : 'Add channel'),
+                      ),
+                    if (_slots.any((x) => x.channel != null))
+                      TextButton.icon(
+                        onPressed: _save,
+                        icon: const Icon(Icons.bookmark_add_outlined),
+                        label: Text(s.ar ? 'احفظ' : 'Save'),
                       ),
                     IconButton(
                       tooltip: 'F',
