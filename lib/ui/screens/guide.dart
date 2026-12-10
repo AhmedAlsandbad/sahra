@@ -105,8 +105,10 @@ class _GuideScreenState extends State<GuideScreen> {
     final leftWidth = compact ? 120.0 : _leftW;
 
     return Scaffold(
+      backgroundColor: kBg,
       appBar: AppBar(
-        backgroundColor: kSurface,
+        backgroundColor: kBg,
+        surfaceTintColor: Colors.transparent,
         title: Text('${s.ar ? 'دليل البرامج' : 'TV guide'} · ${widget.title}',
             maxLines: 1, overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -163,7 +165,26 @@ class _GuideScreenState extends State<GuideScreen> {
                             border: Border(bottom: BorderSide(color: kStroke), right: BorderSide(color: kStroke)),
                           ),
                           child: Row(children: [
-                            SizedBox(width: compact ? 32 : 54, height: 40, child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 60)),
+                            if (!compact && ch.channelNum != null) ...[
+                              SizedBox(
+                                width: 28,
+                                child: Text('${ch.channelNum}',
+                                    textAlign: TextAlign.center,
+                                    style: TypeScale.caption.copyWith(color: kMuted)),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Container(
+                              width: compact ? 36 : 50,
+                              height: compact ? 36 : 40,
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0B0E14),
+                                borderRadius: BorderRadius.circular(Radii.s),
+                                border: Border.all(color: kStroke),
+                              ),
+                              child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 60, fallbackText: null),
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: BidiText(ch.title,
@@ -196,9 +217,17 @@ class _GuideScreenState extends State<GuideScreen> {
                               left: _x(t),
                               top: 0,
                               bottom: 0,
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 6, top: 10),
-                                child: Text(_hm(t), style: const TextStyle(color: kMuted, fontSize: 12)),
+                              child: Container(
+                                padding: const EdgeInsets.only(left: 8, top: 10),
+                                decoration: BoxDecoration(
+                                  border: Border(left: BorderSide(color: kStroke.withValues(alpha: t.minute == 0 ? 1 : 0.5))),
+                                ),
+                                child: Text(_hm(t),
+                                    style: TextStyle(
+                                      color: t.minute == 0 ? kText : kMuted,
+                                      fontSize: 12.5,
+                                      fontWeight: t.minute == 0 ? FontWeight.w600 : FontWeight.w400,
+                                    )),
                               ),
                             ),
                         ]),
@@ -220,12 +249,34 @@ class _GuideScreenState extends State<GuideScreen> {
                         ),
                       ),
                     ]),
-                    // now line
+                    // now line, with the time in a pill on the ruler
                     Positioned(
-                      left: _x(now),
-                      top: 0,
+                      left: _x(now) - 1,
+                      top: _headH - 8,
                       bottom: 0,
-                      child: IgnorePointer(child: Container(width: 2, color: kAccent)),
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 2,
+                          decoration: BoxDecoration(
+                            color: kAccent,
+                            boxShadow: [BoxShadow(color: kAccent.withValues(alpha: 0.5), blurRadius: 8)],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: _x(now) - 26,
+                      top: _headH - 22,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 52,
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          decoration: BoxDecoration(color: kAccent, borderRadius: BorderRadius.circular(6)),
+                          child: Text(_hm(now),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: kOnAccent, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
                     ),
                   ]),
                 ),
@@ -285,30 +336,66 @@ class _ProgramRow extends StatelessWidget {
               child: InkWell(
                 onTap: onTap,
                 borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: p.isLiveAt(now) ? kAccent.withValues(alpha: 0.22) : kSurface2,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: p.isLiveAt(now) ? kAccent.withValues(alpha: 0.6) : kStroke),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      BidiText(p.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                      Text('${_hm(p.start)} – ${_hm(p.end)}',
-                          maxLines: 1, style: const TextStyle(fontSize: 11, color: kMuted)),
-                    ],
-                  ),
-                ),
+                child: _ProgramCell(program: p, now: now, hm: _hm),
               ),
             ),
           ),
+      ]),
+    );
+  }
+}
+
+/// One programme block: past ones are dimmed, the current one is tinted
+/// with the accent and filled up to "now", future ones are neutral.
+class _ProgramCell extends StatelessWidget {
+  final EpgProgram program;
+  final DateTime now;
+  final String Function(DateTime) hm;
+  const _ProgramCell({required this.program, required this.now, required this.hm});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = program;
+    final live = p.isLiveAt(now);
+    final past = !live && p.end.isBefore(now);
+    final total = p.end.difference(p.start).inSeconds;
+    final done = live && total > 0 ? now.difference(p.start).inSeconds / total : 0.0;
+    final radius = BorderRadius.circular(Radii.s);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 1.5),
+      decoration: BoxDecoration(
+        color: live ? kAccent.withValues(alpha: 0.10) : (past ? kSurface.withValues(alpha: 0.6) : kSurface2),
+        borderRadius: radius,
+        border: Border.all(color: live ? kAccent.withValues(alpha: 0.55) : kStroke.withValues(alpha: past ? 0.5 : 1)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(children: [
+        if (live)
+          FractionallySizedBox(
+            widthFactor: done.clamp(0.0, 1.0),
+            heightFactor: 1,
+            child: ColoredBox(color: kAccent.withValues(alpha: 0.12)),
+          ),
+        if (live) Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 3, color: kAccent)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
+          child: Opacity(
+            opacity: past ? 0.5 : 1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                BidiText(p.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: live ? FontWeight.w700 : FontWeight.w600, color: kText)),
+                const SizedBox(height: 2),
+                Text('${hm(p.start)} – ${hm(p.end)}',
+                    maxLines: 1, style: TextStyle(fontSize: 11.5, color: live ? kAccent : kMuted)),
+              ],
+            ),
+          ),
+        ),
       ]),
     );
   }

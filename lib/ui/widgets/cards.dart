@@ -6,6 +6,7 @@ import 'smooth_scroll.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import 'cached_image.dart';
+import 'ui_kit.dart';
 import '../../core/bidi.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
@@ -55,22 +56,24 @@ class _HoverableState extends State<Hoverable> {
           widget.onTap();
         },
         child: AnimatedScale(
-          scale: _hover && !MediaQuery.disableAnimationsOf(context) ? 1.04 : 1,
-          duration: Duration(milliseconds: 160),
-          curve: Curves.easeOut,
+          scale: (_hover || _focused) && !MediaQuery.disableAnimationsOf(context) ? 1.05 : 1,
+          duration: Motion.fast,
+          curve: Motion.standard,
           child: AnimatedContainer(
-            duration: Duration(milliseconds: 160),
+            duration: Motion.fast,
             decoration: BoxDecoration(
               borderRadius: widget.radius,
-              boxShadow: _hover
-                  ? [BoxShadow(color: kAccent.withValues(alpha: 0.25), blurRadius: 12)]
-                  : [],
+              boxShadow: _hover || _focused ? Elevation.glow(kAccent) : const [],
             ),
             child: DecoratedBox(
               position: DecorationPosition.foreground,
+              // Hairline keeps posters crisp on dark; keyboard focus gets a
+              // clear accent ring.
               decoration: BoxDecoration(
                 borderRadius: widget.radius,
-                border: _focused ? Border.all(color: kAccent, width: 3) : null,
+                border: _focused
+                    ? Border.all(color: kAccent, width: 2.5)
+                    : Border.all(color: Colors.white.withValues(alpha: _hover ? 0.22 : 0.06)),
               ),
               child: widget.child,
             ),
@@ -123,7 +126,7 @@ class PosterCard extends StatelessWidget {
                     PositionedDirectional(
                       top: 8,
                       start: 8,
-                      child: _Badge(text: '★ ${item.rating.toStringAsFixed(1)}'),
+                      child: _Badge(text: item.rating.toStringAsFixed(1), icon: Icons.star_rounded),
                     ),
                   if (item.kind == MediaKind.movie)
                     PositionedDirectional(
@@ -190,10 +193,20 @@ class ChannelCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(14);
+    // What's on now (cached EPG only; never fetches).
+    final t = DateTime.now();
+    final now = AppState.instance.epg
+        .forChannel(item.id, t, t.add(const Duration(minutes: 1)))
+        .where((p) => p.isLiveAt(t))
+        .firstOrNull;
+    final fraction = now == null
+        ? null
+        : t.difference(now.start).inSeconds / (now.end.difference(now.start).inSeconds).clamp(1, 1 << 30);
     return Hoverable(
       onTap: onTap,
       radius: radius,
       child: Container(
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: kSurface2,
           borderRadius: radius,
@@ -213,11 +226,19 @@ class ChannelCard extends StatelessWidget {
                   Tooltip(
                     message: item.title,
                     child: BidiText(item.title,
-                      maxLines: 3,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                   ),
+                  if (now != null) ...[
+                    const SizedBox(height: 2),
+                    BidiText(now.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 11.5, color: kMuted)),
+                  ],
                 ],
               ),
             ),
@@ -243,6 +264,20 @@ class ChannelCard extends StatelessWidget {
                   onPressed: onFavorite,
                   icon: Icon(favorite ? Icons.star_rounded : Icons.star_outline_rounded,
                       color: favorite ? kAccent : const Color(0x80FFFFFF)),
+                ),
+              ),
+            if (fraction != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SizedBox(
+                  height: 3,
+                  child: FractionallySizedBox(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: fraction.clamp(0.0, 1.0),
+                    child: ColoredBox(color: kAccent),
+                  ),
                 ),
               ),
           ],
@@ -363,18 +398,22 @@ class ProgressBar extends StatelessWidget {
 class _Badge extends StatelessWidget {
   final String text;
   final Color? color;
-  const _Badge({required this.text, this.color});
+  final IconData? icon;
+  const _Badge({required this.text, this.color, this.icon});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Color(0xB3000000),
-        borderRadius: BorderRadius.circular(8),
+        color: const Color(0xC70B0E14),
+        borderRadius: BorderRadius.circular(Radii.s),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
       ),
-      child: Text(text,
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color ?? kAccent)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) ...[Icon(icon, size: 13, color: kAccent), const SizedBox(width: 2)],
+        Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color ?? kText)),
+      ]),
     );
   }
 }
@@ -461,10 +500,9 @@ class _ShelfRowState extends State<ShelfRow> {
         children: [
           Padding(
             padding: EdgeInsets.symmetric(horizontal: sidePadding),
-            child: Text(widget.title,
-                style: TextStyle(fontSize: compact ? 17 : 19, fontWeight: FontWeight.w800)),
+            child: SectionHeader(title: widget.title, compact: compact),
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: Space.m),
           MouseRegion(
             onEnter: (_) => _hover.value = true,
             onExit: (_) => _hover.value = false,
@@ -539,6 +577,98 @@ class Top10Card extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "Live now" tile: channel logo, name, the current programme and how far
+/// into it we are.
+class LiveNowCard extends StatelessWidget {
+  final MediaItem item;
+  final VoidCallback onTap;
+  const LiveNowCard({super.key, required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final now = DateTime.now();
+    final programmes = AppState.instance.epg.forChannel(item.id, now, now.add(const Duration(minutes: 1)));
+    final current = programmes.where((p) => p.isLiveAt(now)).firstOrNull;
+    final fraction = current == null
+        ? null
+        : now.difference(current.start).inSeconds / current.end.difference(current.start).inSeconds.clamp(1, 1 << 30);
+    final radius = BorderRadius.circular(Radii.l);
+    return Hoverable(
+      onTap: onTap,
+      radius: radius,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: [kSurface2, kSurface],
+          ),
+          border: Border.all(color: kStroke),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(children: [
+          Padding(
+            padding: const EdgeInsets.all(Space.m),
+            child: Row(children: [
+              Container(
+                width: 72,
+                height: 72,
+                padding: const EdgeInsets.all(Space.s),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0B0E14),
+                  borderRadius: BorderRadius.circular(Radii.m),
+                  border: Border.all(color: kStroke),
+                ),
+                child: NetImage(item.image, fit: BoxFit.contain, decodeWidth: 72, fallbackText: item.title),
+              ),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(children: [
+                      LiveBadge(label: s.ar ? 'مباشر' : 'LIVE'),
+                      const SizedBox(width: Space.s),
+                      Expanded(
+                        child: BidiText(item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TypeScale.label.copyWith(color: kText)),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    BidiText(current?.title ?? (s.ar ? 'مفيش دليل برامج' : 'No guide data'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TypeScale.caption.copyWith(color: current == null ? kMuted : kText.withValues(alpha: 0.8), fontSize: 12.5)),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+          if (fraction != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SizedBox(
+                height: 3,
+                child: FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: fraction.clamp(0.0, 1.0),
+                  child: ColoredBox(color: kAccent),
+                ),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 }

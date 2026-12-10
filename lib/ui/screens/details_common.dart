@@ -13,6 +13,7 @@ import 'person.dart';
 import '../widgets/backdrop.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
+import '../widgets/ui_kit.dart';
 import '../../core/bidi.dart';
 
 /// Netflix-style detail header: HD backdrop, title logo, meta, actions.
@@ -91,17 +92,20 @@ class DetailHeader extends StatelessWidget {
                   BidiText(title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: compact ? 27 : 40,
-                          fontWeight: FontWeight.w900,
-                          height: 1.1,
-                          shadows: [Shadow(blurRadius: 18, color: Colors.black54)])),
+                      style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
+                          color: kText, shadows: const [Shadow(blurRadius: 24, color: Colors.black54)])),
                 SizedBox(height: 12),
                 if (meta.isNotEmpty)
-                  Text(meta.join('  •  '),
-                      maxLines: compact ? 2 : 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: const Color(0xD9FFFFFF), fontSize: compact ? 13 : 14.5)),
+                  MetaLine(
+                    fontSize: compact ? 13 : 14.5,
+                    items: [
+                      for (final m in meta)
+                        if (m.startsWith('★ ') && double.tryParse(m.substring(2)) != null)
+                          MetaItem.rating(double.parse(m.substring(2)))
+                        else
+                          MetaItem.text(m),
+                    ],
+                  ),
                 if (plot != null) ...[
                   SizedBox(height: 12),
                   BidiText(plot!,
@@ -188,7 +192,7 @@ class SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 28,
             MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 14),
-        child: Text(text, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        child: SectionHeader(title: text),
       );
 }
 
@@ -202,15 +206,39 @@ class CastSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = S.of(context);
     if (cast.isEmpty) {
-      if (fallback == null) return SizedBox.shrink();
-      return Padding(
-        padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 20,
-            MediaQuery.sizeOf(context).width < 600 ? 18 : 40, 0),
-        child: Text.rich(TextSpan(children: [
-          TextSpan(text: '${s.cast}: ', style: TextStyle(color: kMuted)),
-          TextSpan(text: fallback),
-        ])),
-      );
+      // Provider cast is a plain "A, B, C" string: show it as avatar chips.
+      final names = (fallback ?? '')
+          .split(RegExp(r'[,،]'))
+          .map((n) => n.trim())
+          .where((n) => n.isNotEmpty)
+          .take(20)
+          .toList();
+      if (names.isEmpty) return SizedBox.shrink();
+      final side = MediaQuery.sizeOf(context).width < 600 ? 18.0 : 40.0;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionTitle(s.cast),
+        SizedBox(
+          height: 124,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: side),
+            itemCount: names.length,
+            separatorBuilder: (_, __) => const SizedBox(width: Space.l),
+            itemBuilder: (context, i) => SizedBox(
+              width: 84,
+              child: Column(children: [
+                _InitialAvatar(name: names[i], size: 72),
+                const SizedBox(height: Space.s),
+                BidiText(names[i],
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TypeScale.caption.copyWith(color: kText, fontSize: 12.5)),
+              ]),
+            ),
+          ),
+        ),
+      ]);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -388,6 +416,40 @@ class DetailScaffold extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Circular avatar with a person's initial on a colour derived from the name.
+class _InitialAvatar extends StatelessWidget {
+  final String name;
+  final double size;
+  const _InitialAvatar({required this.name, required this.size});
+
+  static const _colors = [
+    Color(0xFF3B4A6B), Color(0xFF5B3B6B), Color(0xFF2F5D5A), Color(0xFF6B4A2F),
+    Color(0xFF3F5F7F), Color(0xFF6B2F3F), Color(0xFF4A5B2F), Color(0xFF2F4A6B),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    var h = 0;
+    for (final c in name.codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    final c = _colors[h % _colors.length];
+    final letter = name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase();
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color.lerp(c, Colors.white, 0.12)!, c]),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      child: Text(letter, style: TextStyle(fontSize: size * 0.4, fontWeight: FontWeight.w700, color: kText)),
     );
   }
 }

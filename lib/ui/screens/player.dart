@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, ImageFilter;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
@@ -23,6 +23,7 @@ import '../launcher.dart' show liveRequest, episodeRequestAt, showTmdbFrom, fmtC
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart' show ProgressBar;
 import '../widgets/reconnect_chip.dart';
+import '../widgets/ui_kit.dart';
 import '../play_request.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -1644,10 +1645,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(r.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+                Row(children: [
+                  if (r.isLive) ...[LiveBadge(label: s.ar ? 'مباشر' : 'LIVE'), const SizedBox(width: 10)],
+                  Flexible(
+                    child: Text(r.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                  ),
+                ]),
                 if ((r.isLive ? _epgLine(s) : r.subtitle) case final sub?)
                   Text(sub,
                       maxLines: 1,
@@ -1667,9 +1673,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
           StreamBuilder<bool>(
             stream: player.stream.playing,
             initialData: player.state.playing,
-            builder: (_, snap) => Material(
-              color: const Color(0x55000000),
-              shape: const CircleBorder(),
+            // Frosted round play / pause (blur limited to this small circle).
+            builder: (_, snap) => ClipOval(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                child: Material(
+              color: const Color(0x40FFFFFF),
+              shape: const CircleBorder(side: BorderSide(color: Color(0x33FFFFFF))),
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () {
@@ -1681,6 +1691,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   child: Icon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       size: 58, color: Colors.white),
                 ),
+              ),
+            ),
               ),
             ),
           ),

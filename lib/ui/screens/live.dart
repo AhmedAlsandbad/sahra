@@ -12,6 +12,7 @@ import '../launcher.dart';
 import '../widgets/cards.dart';
 import '../widgets/folder_tile.dart';
 import '../widgets/smooth_scroll.dart';
+import '../widgets/ui_kit.dart';
 import 'guide.dart';
 import 'multiview.dart';
 
@@ -305,13 +306,13 @@ class _LiveScreenState extends State<LiveScreen> {
         if (list.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(
-              child: Text(
-                _sel == _favId ? s.favHint : s.noResults,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kMuted),
-              ),
-            ),
+            child: _sel == _favId
+                ? EmptyState(
+                    icon: Icons.star_outline_rounded,
+                    title: s.ar ? 'مفيش قنوات مفضلة لسه' : 'No favourite channels yet',
+                    message: s.favHint,
+                  )
+                : EmptyState(icon: Icons.search_off_rounded, title: s.noResults),
           )
         else
           SliverPadding(

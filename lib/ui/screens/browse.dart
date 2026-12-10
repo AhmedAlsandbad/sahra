@@ -13,6 +13,7 @@ import '../launcher.dart';
 import '../widgets/cards.dart';
 import '../widgets/folder_tile.dart';
 import '../widgets/smooth_scroll.dart';
+import '../widgets/ui_kit.dart';
 
 /// Movies / Series browser, IPTVnator style: a searchable folder sidebar
 /// with counts, and a poster grid for the selected folder.
@@ -295,7 +296,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
         if (list.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(child: Text(s.noResults, style: const TextStyle(color: kMuted))),
+            child: EmptyState(
+              icon: Icons.search_off_rounded,
+              title: s.noResults,
+              message: s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.',
+            ),
           )
         else
           SliverPadding(

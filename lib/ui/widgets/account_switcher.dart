@@ -46,7 +46,8 @@ class AccountAvatar extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [c, Color.lerp(c, Colors.black, 0.35)!],
         ),
-        border: Border.all(color: active ? Colors.white : Colors.white.withValues(alpha: 0.18), width: active ? 2 : 1),
+        border: Border.all(color: active ? kAccent : Colors.white.withValues(alpha: 0.18), width: active ? 2 : 1),
+        boxShadow: active ? [BoxShadow(color: kAccent.withValues(alpha: 0.35), blurRadius: 12)] : null,
       ),
       child: Text(
         info.initials,
@@ -159,7 +160,16 @@ class AccountList extends StatelessWidget {
                     style: const TextStyle(color: kMuted, fontSize: 12.5)),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (a.id == activeId)
-                    Icon(Icons.check_circle_rounded, color: kAccent)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: kAccent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: kAccent.withValues(alpha: 0.5)),
+                      ),
+                      child: Text(s.ar ? 'نشطة' : 'Active',
+                          style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w600)),
+                    )
                   else if (manage)
                     TextButton(
                       onPressed: () => app.switchAccount(a.id),

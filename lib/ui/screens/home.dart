@@ -14,6 +14,7 @@ import '../../state/app_state.dart';
 import '../../state/home_rows.dart';
 import '../launcher.dart';
 import '../widgets/backdrop.dart';
+import '../widgets/ui_kit.dart';
 import 'customize_home.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
@@ -68,6 +69,7 @@ class _HomeBodyState extends State<_HomeBody> {
   List<ProgressEntry> _cont = const [];
   List<(MediaItem, SeriesProgress)> _watching = const [];
   List<MediaItem> _favs = const [];
+  List<MediaItem> _live = const [];
 
   void _prepareProgress() {
     final v = app.progressTick.value * 1000 + app.catalogTick.value;
@@ -79,6 +81,15 @@ class _HomeBodyState extends State<_HomeBody> {
         if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
     ];
     _favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
+    // Favourite channels first, then recently watched ones.
+    final seen = <int>{};
+    _live = [
+      for (final m in [
+        ...app.catalog.favorites().where((m) => m.kind == MediaKind.live),
+        ...app.catalog.byIds(MediaKind.live, app.prefs.recentLive),
+      ])
+        if (seen.add(m.id)) m,
+    ].take(16).toList();
   }
 
   /// Catalog-derived rows only change after a sync or a layout edit, so they
@@ -159,6 +170,15 @@ class _HomeBodyState extends State<_HomeBody> {
               );
             },
           );
+        case 'live_now':
+          final live = _live;
+          return ShelfRow(
+            title: HomeRows.label(app, s, id),
+            count: live.length,
+            height: 132,
+            itemWidth: 300,
+            builder: (c, i) => LiveNowCard(item: live[i], onTap: () => playLive(c, live[i], list: live)),
+          );
         case 'mylist':
           final favs = _favs;
           return _posterRow(s.favorites, favs);
@@ -182,10 +202,8 @@ class _HomeBodyState extends State<_HomeBody> {
       cacheExtent: 600,
       slivers: [
         if (_featured.isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.only(top: inset),
-            sliver: SliverToBoxAdapter(child: HeroCarousel(items: _featured)),
-          )
+          // Full-bleed billboard under the transparent top bar.
+          SliverToBoxAdapter(child: HeroCarousel(items: _featured, topInset: inset))
         else
           SliverToBoxAdapter(child: SizedBox(height: inset)),
         const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -227,18 +245,19 @@ class _HomeBodyState extends State<_HomeBody> {
       );
 }
 
-/// Shahid / Apple TV style slider: big rounded cards with the neighbours
-/// peeking in from the sides; auto-advances and pauses on hover.
+/// Full-bleed billboard that slowly cross-fades between a few featured
+/// titles (pauses on hover, static when the platform asks for reduced
+/// motion).
 class HeroCarousel extends StatefulWidget {
   final List<MediaItem> items;
-  const HeroCarousel({super.key, required this.items});
+  final double topInset;
+  const HeroCarousel({super.key, required this.items, this.topInset = 0});
 
   @override
   State<HeroCarousel> createState() => _HeroCarouselState();
 }
 
 class _HeroCarouselState extends State<HeroCarousel> {
-  final _ctrl = PageController(viewportFraction: 0.88);
   int _index = 0;
   bool _paused = false;
   Timer? _timer;
@@ -246,88 +265,71 @@ class _HeroCarouselState extends State<HeroCarousel> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!mounted || _paused || widget.items.length < 2 || !_ctrl.hasClients) return;
+    _timer = Timer.periodic(const Duration(seconds: 9), (_) {
+      if (!mounted || _paused || widget.items.length < 2) return;
       if (!TickerMode.getNotifier(context).value) return;
-      final next = (_index + 1) % widget.items.length;
-      _ctrl.animateToPage(next, duration: const Duration(milliseconds: 650), curve: Curves.easeInOutCubic);
+      if (MediaQuery.disableAnimationsOf(context)) return;
+      setState(() => _index = (_index + 1) % widget.items.length);
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _ctrl.dispose();
     super.dispose();
   }
-
-  void _go(int i) => _ctrl.animateToPage(i, duration: const Duration(milliseconds: 450), curve: Curves.easeOutCubic);
 
   @override
   Widget build(BuildContext context) {
     final items = widget.items;
+    if (_index >= items.length) _index = 0;
     final size = MediaQuery.sizeOf(context);
     final compact = size.width < 600;
     final h = compact
-        ? (size.height * 0.55).clamp(300.0, 440.0)
-        : (size.height * 0.56).clamp(340.0, 600.0);
+        ? (size.height * 0.64).clamp(420.0, 560.0)
+        : (size.height * 0.74).clamp(460.0, 760.0);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final item = items[_index];
     return MouseRegion(
       onEnter: (_) => _paused = true,
       onExit: (_) => _paused = false,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Column(children: [
-          SizedBox(
-            height: h,
-            child: Stack(children: [
-              PageView.builder(
-                controller: _ctrl,
-                itemCount: items.length,
-                onPageChanged: (i) => setState(() => _index = i),
-                itemBuilder: (c, i) => AnimatedBuilder(
-                  animation: _ctrl,
-                  builder: (c, child) {
-                    var page = _index.toDouble();
-                    if (_ctrl.hasClients && _ctrl.position.haveDimensions) page = _ctrl.page ?? page;
-                    final t = compact ? 1.0 : (1 - (page - i).abs() * 0.08).clamp(0.9, 1.0);
-                    return Transform.scale(scale: t, child: child);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(22),
-                      child: RepaintBoundary(
-                        child: HeroBanner(
-                          key: ValueKey('${items[i].kind.key}:${items[i].id}'),
-                          item: items[i],
-                          height: h,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (items.length > 1 && !compact) ...[
-                Positioned(left: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_left_rounded, () => _go((_index - 1 + items.length) % items.length)))),
-                Positioned(right: 4, top: 0, bottom: 0, child: Center(child: _arrow(Icons.chevron_right_rounded, () => _go((_index + 1) % items.length)))),
-              ],
-            ]),
+      child: SizedBox(
+        height: h,
+        child: Stack(fit: StackFit.expand, children: [
+          AnimatedSwitcher(
+            duration: reduce ? Duration.zero : Motion.crossfade,
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            layoutBuilder: (current, previous) =>
+                Stack(fit: StackFit.expand, children: [...previous, if (current != null) current]),
+            child: RepaintBoundary(
+              key: ValueKey('${item.kind.key}:${item.id}'),
+              child: HeroBanner(item: item, height: h, topInset: widget.topInset),
+            ),
           ),
           if (items.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            PositionedDirectional(
+              end: Space.gutter(size.width),
+              bottom: compact ? Space.xl : Space.xxxl,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
                 for (var i = 0; i < items.length; i++)
-                  GestureDetector(
-                    onTap: () => _go(i),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 250),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: i == _index ? 24 : 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: i == _index ? kAccent : const Color(0x55FFFFFF),
-                        borderRadius: BorderRadius.circular(4),
+                  Semantics(
+                    button: true,
+                    label: '${i + 1} / ${items.length}',
+                    child: GestureDetector(
+                      onTap: () => setState(() => _index = i),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 10),
+                        child: AnimatedContainer(
+                          duration: Motion.medium,
+                          curve: Motion.standard,
+                          width: i == _index ? 26 : 8,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: i == _index ? kText : kText.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -337,23 +339,14 @@ class _HeroCarouselState extends State<HeroCarousel> {
       ),
     );
   }
-
-  Widget _arrow(IconData icon, VoidCallback onTap) => Material(
-        color: const Color(0x66000000),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Padding(padding: const EdgeInsets.all(6), child: Icon(icon, color: Colors.white, size: 30)),
-        ),
-      );
 }
 
 /// Netflix-style billboard with HD backdrop + title logo (via TMDB if set).
 class HeroBanner extends StatefulWidget {
   final MediaItem item;
   final double? height;
-  HeroBanner({super.key, required this.item, this.height});
+  final double topInset;
+  HeroBanner({super.key, required this.item, this.height, this.topInset = 0});
 
   @override
   State<HeroBanner> createState() => _HeroBannerState();
@@ -431,6 +424,11 @@ class _HeroBannerState extends State<HeroBanner> {
     final h = widget.height ?? (size.height * 0.62).clamp(380.0, 640.0);
     final plot = _tmdb?.overview ?? it.plot;
     final compact = size.width < 600;
+    final gutter = Space.gutter(size.width);
+    final genres = (_tmdb?.genres ?? const <String>[]).isNotEmpty
+        ? _tmdb!.genres.take(3).join(' · ')
+        : (it.genre?.split(RegExp(r'[,/،]')).map((g) => g.trim()).where((g) => g.isNotEmpty).take(3).join(' · '));
+    final quality = it.kind == MediaKind.movie ? qualityLabel(it.quality) : null;
 
     return SizedBox(
       height: h,
@@ -439,13 +437,16 @@ class _HeroBannerState extends State<HeroBanner> {
         children: [
           ArtBackdrop(hd: _tmdb?.backdrop, fallback: it.backdrop, poster: _tmdb?.poster ?? it.image),
           PositionedDirectional(
-            start: compact ? 20 : 40,
-            bottom: compact ? 24 : 44,
-            width: compact ? size.width * 0.72 : min(560.0, size.width * 0.55),
+            start: gutter,
+            bottom: compact ? 56 : 88,
+            width: compact ? size.width - gutter * 2 : min(600.0, size.width * 0.5),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                Text(it.kind == MediaKind.series ? s.series : s.movies,
+                    style: TypeScale.label.copyWith(color: kAccent, letterSpacing: 0.6)),
+                const SizedBox(height: Space.s),
                 if (_tmdb?.logo != null)
                   ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: compact ? 78 : 130, maxWidth: compact ? size.width * 0.7 : 420),
@@ -456,56 +457,44 @@ class _HeroBannerState extends State<HeroBanner> {
                   BidiText(it.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: compact ? 26 : 42, fontWeight: FontWeight.w900, height: 1.1,
-                          shadows: [Shadow(blurRadius: 18, color: Colors.black54)])),
-                SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  children: [
-                    if (it.hasRating)
-                      Text('★ ${it.rating.toStringAsFixed(1)}',
-                          style: TextStyle(color: kAccent, fontWeight: FontWeight.w800)),
-                    if (it.year != null) Text(it.year!, style: TextStyle(color: Colors.white70)),
-                    if ((_tmdb?.genres ?? []).isNotEmpty)
-                      Text(_tmdb!.genres.take(3).join(' • '),
-                          style: TextStyle(color: Colors.white70)),
-                  ],
-                ),
+                      style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
+                          color: kText, shadows: const [Shadow(blurRadius: 24, color: Colors.black54)])),
+                const SizedBox(height: Space.m),
+                MetaLine(items: [
+                  if (it.hasRating) MetaItem.rating(it.rating),
+                  if (it.year != null) MetaItem.text(it.year!),
+                  if (quality != null) MetaItem.badge(quality),
+                  if (genres != null && genres.isNotEmpty) MetaItem.text(genres),
+                ]),
                 if (plot != null) ...[
-                  SizedBox(height: 10),
+                  const SizedBox(height: Space.m),
                   BidiText(plot,
                       maxLines: compact ? 2 : 3,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: const Color(0xE6FFFFFF))),
+                      style: TypeScale.body.copyWith(color: kText.withValues(alpha: 0.86), fontSize: compact ? 13.5 : 15.5)),
                 ],
-                SizedBox(height: compact ? 12 : 20),
+                SizedBox(height: compact ? Space.l : Space.xl),
                 Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
+                  spacing: Space.m,
+                  runSpacing: Space.s,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
+                        backgroundColor: kText,
+                        foregroundColor: const Color(0xFF0B0E14),
+                        minimumSize: const Size(132, 50),
                       ),
                       onPressed: _starting ? null : _playFeatured,
                       icon: _starting
                           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.play_arrow_rounded, size: 28),
-                      label: Text(s.play,
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                      label: Text(s.play, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Color(0x66808080),
-                        foregroundColor: Colors.white,
-                      ),
+                    GlassButton(
+                      icon: Icons.info_outline_rounded,
+                      label: s.moreInfo,
                       onPressed: () => openItem(context, it),
-                      icon: Icon(Icons.info_outline_rounded),
-                      label: Text(s.moreInfo,
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
                   ],
                 ),
@@ -527,31 +516,34 @@ class _FirstSync extends StatelessWidget {
     final app = AppState.instance;
     return ValueListenableBuilder<SyncState>(
       valueListenable: app.sync,
-      builder: (context, st, _) => Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (st.running) ...[
-                SizedBox(
-                    width: 42, height: 42, child: CircularProgressIndicator(color: kAccent)),
-                SizedBox(height: 20),
-                Text(s.firstSync,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 16, color: kMuted)),
-              ] else ...[
-                Icon(Icons.cloud_off_rounded, size: 48, color: kMuted),
-                SizedBox(height: 14),
-                Text(st.error ?? s.emptyLibrary,
-                    textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
-                SizedBox(height: 16),
-                FilledButton(onPressed: app.refreshCatalog, child: Text(s.retry)),
-              ],
-            ],
+      builder: (context, st, _) {
+        if (st.running) {
+          return EmptyState(
+            icon: Icons.cloud_download_rounded,
+            title: s.ar ? 'بنجهّز مكتبتك' : 'Getting your library ready',
+            message: s.firstSync,
+            action: SizedBox(
+              width: 220,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(minHeight: 4, color: kAccent, backgroundColor: kSurface2),
+              ),
+            ),
+          );
+        }
+        return EmptyState(
+          icon: st.error != null ? Icons.wifi_off_rounded : Icons.video_library_outlined,
+          title: st.error != null
+              ? (s.ar ? 'مقدرناش نوصل للسيرفر' : "Couldn't reach your provider")
+              : (s.ar ? 'المكتبة فاضية' : 'Your library is empty'),
+          message: st.error ?? s.emptyLibrary,
+          action: FilledButton.icon(
+            onPressed: app.refreshCatalog,
+            icon: const Icon(Icons.refresh_rounded),
+            label: Text(s.retry),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

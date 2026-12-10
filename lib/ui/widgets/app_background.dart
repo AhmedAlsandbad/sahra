@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
-import '../../state/app_state.dart';
-import 'cached_image.dart';
 
 /// Uses library artwork beneath a dark theme tint, keeping content legible.
 class AppBackground extends StatelessWidget {
@@ -12,27 +10,29 @@ class AppBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.current;
-    final app = AppState.instance;
+    // A calm, static backdrop: blue-tinted near-black with a soft glow at the
+    // top. (Artwork behind every screen made text and grids noisy.)
     return Stack(children: [
       Positioned.fill(
         child: RepaintBoundary(
-          child: ValueListenableBuilder<int>(
-            valueListenable: app.catalogTick,
-            builder: (context, _, __) {
-              final featured = app.catalog.featured();
-              final art = featured?.backdrop ?? featured?.image;
-              return Stack(fit: StackFit.expand, children: [
-                if (art != null) NetImage(art, decodeWidth: 1280),
-                ColoredBox(color: p.bg.withValues(alpha: art == null ? 1 : (p.id == 'oled' ? 0.92 : 0.80))),
-                DecoratedBox(decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(0.7, -1.1),
-                    radius: 1.25,
-                    colors: [p.glow.withValues(alpha: 0.65), p.bg.withValues(alpha: 0)],
-                  ),
-                )),
-              ]);
-            },
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color.lerp(p.bg, p.glow, 0.35)!, p.bg, p.bg],
+                stops: const [0, 0.45, 1],
+              ),
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0.75, -1.15),
+                  radius: 1.1,
+                  colors: [p.glow.withValues(alpha: 0.55), p.glow.withValues(alpha: 0)],
+                ),
+              ),
+            ),
           ),
         ),
       ),

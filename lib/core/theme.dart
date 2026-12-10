@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'tokens.dart';
+
+export 'tokens.dart';
+
 class Palette {
   final String id;
   final Color bg;
@@ -21,16 +25,17 @@ class Palette {
     required this.glow,
   });
 
-  /// Night navy + amber (default).
+  /// Night navy + amber (default): blue-tinted near-black layers, one
+  /// warm accent used sparingly.
   static const sahra = Palette(
     id: 'sahra',
-    bg: Color(0xFF0A0B10),
-    surface: Color(0xFF13151D),
-    surface2: Color(0xFF1C1F2A),
-    stroke: Color(0xFF262A38),
+    bg: Color(0xFF090C13),
+    surface: Color(0xFF10151F),
+    surface2: Color(0xFF171E2B),
+    stroke: Color(0xFF232C3D),
     accent: Color(0xFFF5B942),
-    onAccent: Colors.black,
-    glow: Color(0xFF2A2140),
+    onAccent: Color(0xFF1A1305),
+    glow: Color(0xFF1B2A4D),
   );
 
   /// Black + red (Al Ahly inspired colours, no club marks).
@@ -105,10 +110,14 @@ Color get kSurface2 => Palette.current.surface2;
 Color get kStroke => Palette.current.stroke;
 Color get kAccent => Palette.current.accent;
 Color get kOnAccent => Palette.current.onAccent;
-const kMuted = Color(0xFF9AA0B4);
+/// Primary text (slightly warm white, softer than pure #FFF on dark).
+const kText = Color(0xFFF2F4F8);
+
+/// Secondary text; ≥ 7:1 on every background layer.
+const kMuted = Color(0xFF9EA6B8);
 
 /// Bundled UI font (see pubspec.yaml `fonts:`).
-const kFontFamily = 'Cairo';
+const kFontFamily = 'Plex';
 
 /// Fallback for symbols the UI font lacks (★ ⌘ ✓ ▶ arrows).
 const kFontFallback = ['SahraSymbols'];
@@ -120,47 +129,140 @@ ThemeData buildTheme() {
   ).copyWith(
     primary: kAccent,
     onPrimary: kOnAccent,
+    secondary: kAccent,
     surface: kSurface,
-    onSurface: Colors.white,
+    onSurface: kText,
+    surfaceContainerHighest: kSurface2,
+    outline: kStroke,
+    outlineVariant: kStroke,
   );
+  final radiusM = BorderRadius.circular(Radii.m);
 
   final base = ThemeData(
     useMaterial3: true,
+    brightness: Brightness.dark,
     fontFamily: kFontFamily,
     fontFamilyFallback: kFontFallback,
-    brightness: Brightness.dark,
     colorScheme: scheme,
     scaffoldBackgroundColor: kBg,
     canvasColor: kBg,
     dividerColor: kStroke,
     splashFactory: InkSparkle.splashFactory,
+    visualDensity: VisualDensity.standard,
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {
+      TargetPlatform.android: FadeSlidePageTransitionsBuilder(),
+      TargetPlatform.iOS: FadeSlidePageTransitionsBuilder(),
+      TargetPlatform.macOS: FadeSlidePageTransitionsBuilder(),
+      TargetPlatform.windows: FadeSlidePageTransitionsBuilder(),
+      TargetPlatform.linux: FadeSlidePageTransitionsBuilder(),
+    }),
+    focusColor: kAccent.withValues(alpha: 0.18),
+    hoverColor: Colors.white.withValues(alpha: 0.04),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: kSurface2,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: kAccent, width: 1.4),
-      ),
+      hintStyle: const TextStyle(color: kMuted),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: 14),
+      border: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kStroke)),
+      enabledBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kStroke)),
+      focusedBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kAccent, width: 1.4)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: 14),
+        textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600, fontSize: 15),
+        shape: RoundedRectangleBorder(borderRadius: radiusM),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        minimumSize: const Size(0, 44),
+        foregroundColor: kText,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600),
         side: BorderSide(color: kStroke),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: radiusM),
       ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: kAccent,
+        textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: radiusM),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: kSurface2,
+      side: BorderSide(color: kStroke),
+      shape: const StadiumBorder(),
+      labelStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600, color: kText),
+      padding: const EdgeInsets.symmetric(horizontal: Space.s, vertical: 6),
+    ),
+    cardTheme: CardThemeData(
+      color: kSurface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.l), side: BorderSide(color: kStroke)),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: kSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.xl), side: BorderSide(color: kStroke)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: kSurface,
+      showDragHandle: true,
+      dragHandleColor: kMuted.withValues(alpha: 0.5),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: kSurface2,
+      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: kStroke)),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: kSurface2,
+      contentTextStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: kText),
+      actionTextColor: kAccent,
+      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: kStroke)),
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(color: kSurface2, borderRadius: BorderRadius.circular(Radii.s), border: Border.all(color: kStroke)),
+      textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: kText, fontSize: 12.5),
+      waitDuration: const Duration(milliseconds: 400),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: kSurface,
+      indicatorColor: kAccent.withValues(alpha: 0.16),
+      labelTextStyle: WidgetStateProperty.all(const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontSize: 12, fontWeight: FontWeight.w600)),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kOnAccent : kMuted),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccent : kSurface2),
     ),
   );
 
-  return base;
+  return base.copyWith(
+    textTheme: base.textTheme.apply(bodyColor: kText, displayColor: kText),
+  );
+}
+
+/// Fade + short upward slide (Apple TV-like), instant when the platform
+/// asks for reduced motion.
+class FadeSlidePageTransitionsBuilder extends PageTransitionsBuilder {
+  const FadeSlidePageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation, Widget child) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return child;
+    final curved = CurvedAnimation(parent: animation, curve: Motion.emphasized, reverseCurve: Curves.easeInCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0, 0.025), end: Offset.zero).animate(curved),
+        child: child,
+      ),
+    );
+  }
 }

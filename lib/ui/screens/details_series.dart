@@ -13,6 +13,7 @@ import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/dominant_color.dart';
+import '../widgets/ui_kit.dart';
 import 'details_common.dart';
 import '../widgets/smooth_scroll.dart';
 import '../../core/bidi.dart';
@@ -269,59 +270,63 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(side, 20, side, 8),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(s.ar ? 'الحلقات' : 'Episodes',
-                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                      if (_season != null && _episodes.isNotEmpty)
-                        Builder(builder: (context) {
-                          final inSeason = _episodes.where((e) => e.season == _season).toList();
-                          final allDone = inSeason.every((e) => progress[e.id]?.watched ?? false);
-                          return TextButton.icon(
-                            onPressed: () {
-                              for (final e in inSeason) {
-                                _setWatched(e, !allDone);
-                              }
-                              app.bumpProgress();
-                            },
-                            icon: Icon(allDone ? Icons.remove_done_rounded : Icons.done_all_rounded, size: 18),
-                            label: Text(allDone
-                                ? (s.ar ? 'إلغاء تعليم الموسم' : 'Unmark season')
-                                : (s.ar ? 'علّم الموسم كمتشاف' : 'Mark season watched')),
-                          );
-                        }),
-                      SizedBox(width: 8),
-                      if (seasons.length > 1)
-                        Container(
-                          padding: EdgeInsets.symmetric(horizontal: 14),
-                          decoration: BoxDecoration(
-                            color: kSurface2,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: kStroke),
-                          ),
-                          child: DropdownButton<int>(
-                            value: _season,
-                            underline: SizedBox.shrink(),
-                            dropdownColor: kSurface2,
-                            items: [
-                              for (final n in seasons)
-                                DropdownMenuItem(value: n, child: Text(seasonLabel(n))),
-                            ],
-                            onChanged: (v) {
-                              setState(() => _season = v);
-                              _loadStills(v);
-                            },
-                          ),
-                        )
-                      else if (seasons.length == 1)
-                        Text(seasonLabel(seasons.first),
-                            style: TextStyle(color: kMuted)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Wrap(
+                      spacing: Space.s,
+                      runSpacing: Space.s,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SectionHeader(title: s.ar ? 'الحلقات' : 'Episodes', count: _episodes.isEmpty ? null : _episodes.length),
+                        if (_season != null && _episodes.isNotEmpty)
+                          Builder(builder: (context) {
+                            final inSeason = _episodes.where((e) => e.season == _season).toList();
+                            final allDone = inSeason.every((e) => progress[e.id]?.watched ?? false);
+                            return TextButton.icon(
+                              onPressed: () {
+                                for (final e in inSeason) {
+                                  _setWatched(e, !allDone);
+                                }
+                                app.bumpProgress();
+                              },
+                              icon: Icon(allDone ? Icons.remove_done_rounded : Icons.done_all_rounded, size: 18),
+                              label: Text(allDone
+                                  ? (s.ar ? 'إلغاء تعليم الموسم' : 'Unmark season')
+                                  : (s.ar ? 'علّم الموسم كمتشاف' : 'Mark season watched')),
+                            );
+                          }),
+                      ],
+                    ),
+                    if (seasons.isNotEmpty) ...[
+                      const SizedBox(height: Space.m),
+                      // Season pills (scroll sideways when there are many).
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: [
+                          for (final n in seasons)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: Space.s),
+                              child: ChoiceChip(
+                                label: Text(seasonLabel(n)),
+                                selected: n == _season,
+                                showCheckmark: false,
+                                selectedColor: kText,
+                                backgroundColor: kSurface2,
+                                labelStyle: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: n == _season ? const Color(0xFF0B0E14) : kText,
+                                ),
+                                side: BorderSide(color: n == _season ? kText : kStroke),
+                                onSelected: (_) {
+                                  setState(() => _season = n);
+                                  _loadStills(n);
+                                },
+                              ),
+                            ),
+                        ]),
+                      ),
                     ],
-                  ),
+                  ]),
                 ),
               ),
 

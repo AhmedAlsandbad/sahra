@@ -320,15 +320,17 @@ Future<void> _writeArt(String imagesDir) async {
 
 // ------------------------------------------------------------ harness
 
+/// Loads every font the app bundles (and Material Icons) for real, so text
+/// isn't drawn with the test font's boxes.
 Future<void> _loadFonts() async {
-  final cairo = FontLoader('Cairo');
-  for (final w in [300, 400, 500, 600, 700, 800, 900]) {
-    cairo.addFont(rootBundle.load('assets/fonts/Cairo-$w.ttf'));
+  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+  for (final family in manifest.cast<Map<String, dynamic>>()) {
+    final loader = FontLoader(family['family'] as String);
+    for (final font in (family['fonts'] as List).cast<Map<String, dynamic>>()) {
+      loader.addFont(rootBundle.load(font['asset'] as String));
+    }
+    await loader.load();
   }
-  await cairo.load();
-  await (FontLoader('SahraSymbols')..addFont(rootBundle.load('assets/fonts/SahraSymbols.ttf'))).load();
-  final icons = FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-  await icons.load();
 }
 
 Widget _host(Widget child, String lang) => RepaintBoundary(
