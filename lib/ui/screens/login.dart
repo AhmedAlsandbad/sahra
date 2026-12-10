@@ -4,6 +4,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/accounts.dart';
 import '../../data/models.dart';
+import '../widgets/ui_kit.dart';
 import '../../state/app_state.dart';
 
 /// Sign-in for the first playlist, and the "Add playlist" / "Edit
@@ -110,13 +111,28 @@ class _LoginScreenState extends State<LoginScreen> {
           child: SingleChildScrollView(
             padding: EdgeInsets.all(24),
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: 420),
-              child: AutofillGroup(
+              constraints: BoxConstraints(maxWidth: 460),
+              child: Glass(
+                padding: const EdgeInsets.fromLTRB(28, 32, 28, 20),
+                radius: BorderRadius.circular(Radii.xl),
+                opacity: 0.6,
+                child: AutofillGroup(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.nightlight_round, color: kAccent, size: 56),
-                    SizedBox(height: 12),
+                    Center(
+                      child: Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: Elevation.glow(kAccent),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover, cacheWidth: 216),
+                      ),
+                    ),
+                    SizedBox(height: 16),
                     Text(s.appName,
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 36, fontWeight: FontWeight.w900)),
@@ -206,6 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           ),
