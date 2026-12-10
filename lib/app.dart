@@ -18,7 +18,10 @@ import 'ui/screens/settings.dart';
 import 'ui/widgets/account_switcher.dart';
 
 class SahraApp extends StatelessWidget {
-  SahraApp({super.key});
+  /// Section to open first ('home', 'series', 'movies', 'live', 'search',
+  /// 'settings'); used by the screenshot tests.
+  final String? initialTab;
+  SahraApp({super.key, this.initialTab});
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +43,7 @@ class SahraApp extends StatelessWidget {
         ],
         home: KeyedSubtree(
           key: ValueKey('${Palette.current.id}-${app.activeAccount?.id}'),
-          child: app.activeAccount == null ? LoginScreen() : Shell(),
+          child: app.activeAccount == null ? LoginScreen() : Shell(initialTab: initialTab),
         ),
       ),
     );
@@ -50,15 +53,16 @@ class SahraApp extends StatelessWidget {
 enum _Tab { home, series, movies, live, search, settings }
 
 class Shell extends StatefulWidget {
-  Shell({super.key});
+  final String? initialTab;
+  Shell({super.key, this.initialTab});
 
   @override
   State<Shell> createState() => _ShellState();
 }
 
 class _ShellState extends State<Shell> {
-  _Tab _tab = _Tab.home;
-  final Set<_Tab> _visited = {_Tab.home};
+  late _Tab _tab = _Tab.values.firstWhere((t) => t.name == widget.initialTab, orElse: () => _Tab.home);
+  late final Set<_Tab> _visited = {_tab};
   bool _scrolled = false;
   final _searchKey = GlobalKey<SearchScreenState>();
   late final Map<_Tab, Widget> _pages = {

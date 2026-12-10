@@ -85,9 +85,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> init() async {
     final dir = await getApplicationSupportDirectory();
-    await Directory(dir.path).create(recursive: true);
-    accounts = await AccountStore.open(dir.path, const SecureSecretStore(), log: (m) => debugPrint('accounts: $m'));
-    await DiskCachedImage.init(p.join(dir.path, 'images'));
+    await initWith(dir.path, const SecureSecretStore());
+  }
+
+  /// [init] with an explicit data folder and secret store (used by the
+  /// widget-test screenshot suite).
+  Future<void> initWith(String dir, SecretStore secrets) async {
+    await Directory(dir).create(recursive: true);
+    accounts = await AccountStore.open(dir, secrets, log: (m) => debugPrint('accounts: $m'));
+    await DiskCachedImage.init(p.join(dir, 'images'));
 
     locale = Locale(accounts.global.getKv('locale') ?? 'ar');
     Palette.current = Palette.byId(accounts.global.getKv('theme'));

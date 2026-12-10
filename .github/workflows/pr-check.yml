@@ -77,3 +77,25 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
+
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - run: flutter pub get
+      # Renders every main screen (AR/EN, desktop + phone sizes) to PNG and
+      # fails on layout errors such as RenderFlex overflows.
+      - name: Screenshot suite
+        run: flutter test --tags screenshots test/ui_screens_test.dart
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-screenshots
+          path: build/screenshots/
+          retention-days: 7

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class Palette {
   final String id;
@@ -108,6 +107,9 @@ Color get kAccent => Palette.current.accent;
 Color get kOnAccent => Palette.current.onAccent;
 const kMuted = Color(0xFF9AA0B4);
 
+/// Bundled UI font (see pubspec.yaml `fonts:`).
+const kFontFamily = 'Cairo';
+
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: kAccent,
@@ -121,6 +123,7 @@ ThemeData buildTheme() {
 
   final base = ThemeData(
     useMaterial3: true,
+    fontFamily: kFontFamily,
     brightness: Brightness.dark,
     colorScheme: scheme,
     scaffoldBackgroundColor: kBg,
@@ -155,7 +158,5 @@ ThemeData buildTheme() {
     ),
   );
 
-  return base.copyWith(
-    textTheme: GoogleFonts.cairoTextTheme(base.textTheme),
-  );
+  return base;
 }

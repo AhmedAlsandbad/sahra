@@ -27,7 +27,6 @@ dependencies:
   crypto: ^3.0.5
   flutter_secure_storage: ^9.2.4
   url_launcher: ^6.3.0
-  google_fonts: ^6.2.1
   window_manager: ^0.4.3
   local_notifier: ^0.1.6
 
@@ -41,3 +40,23 @@ flutter:
   assets:
     - assets/al_ahly.png
     - assets/sahra_brand.png
+  # Bundled so text renders the same offline and on first launch
+  # (previously fetched at runtime by google_fonts). SIL OFL 1.1, see
+  # assets/fonts/Cairo-OFL.txt.
+  fonts:
+    - family: Cairo
+      fonts:
+        - asset: assets/fonts/Cairo-300.ttf
+          weight: 300
+        - asset: assets/fonts/Cairo-400.ttf
+          weight: 400
+        - asset: assets/fonts/Cairo-500.ttf
+          weight: 500
+        - asset: assets/fonts/Cairo-600.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-700.ttf
+          weight: 700
+        - asset: assets/fonts/Cairo-800.ttf
+          weight: 800
+        - asset: assets/fonts/Cairo-900.ttf
+          weight: 900
