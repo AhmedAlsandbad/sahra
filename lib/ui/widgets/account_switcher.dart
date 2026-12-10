@@ -152,11 +152,10 @@ class AccountList extends StatelessWidget {
                 leading: AccountAvatar(info: a, active: a.id == activeId, size: 40),
                 title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(accountSubtitle(a),
+                // Isolated LTR run, aligned with the title in both directions.
+                subtitle: Text('\u2066${accountSubtitle(a)}\u2069',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    textDirection: TextDirection.ltr,
-                    textAlign: TextAlign.start,
                     style: const TextStyle(color: kMuted, fontSize: 12.5)),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (a.id == activeId)

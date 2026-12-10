@@ -68,6 +68,8 @@ void main() {
     final b = await store.add(const Account(server: 'other.tv', username: 'x', password: 'y'));
     expect(b.name, 'other.tv');
     expect(a.initials, 'HO');
+    expect(const AccountInfo(id: 'x', name: 'البيت — Home', server: '', username: '').initials, 'اH');
+    expect(const AccountInfo(id: 'x', name: '—', server: '', username: '').initials, '?');
 
     final dbA = Db.open(store.dbPath(a.id));
     CatalogRepo(dbA).toggleFavorite(MediaKind.movie, 7);

@@ -55,9 +55,14 @@ class AccountInfo {
         username: username ?? this.username,
       );
 
-  /// One or two letters for the avatar chip.
+  /// One or two letters for the avatar chip (punctuation and symbols such
+  /// as "—" in "Home — البيت" are skipped).
   String get initials {
-    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final words = name
+        .split(RegExp(r'\s+'))
+        .map((w) => w.replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), ''))
+        .where((w) => w.isNotEmpty)
+        .toList();
     if (words.isEmpty) return '?';
     if (words.length == 1) return words.first.characters2.toUpperCase();
     return '${words[0].characters1}${words[1].characters1}'.toUpperCase();
