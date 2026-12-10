@@ -144,22 +144,30 @@ class _Fallback extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      padding: const EdgeInsets.all(12),
       child: LayoutBuilder(builder: (context, c) {
-        final small = c.maxHeight < 90;
-        return Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.movie_creation_outlined, color: kMuted.withValues(alpha: 0.7), size: small ? 18 : 28),
-          if (text != null && !small) ...[
-            const SizedBox(height: 10),
-            Text(
-              text!,
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
-            ),
-          ],
-        ]);
+        // Tiny slots (channel logos in lists) get just a scaled glyph.
+        if (c.maxHeight < 90 || c.maxWidth < 70) {
+          return Icon(Icons.movie_creation_outlined,
+              color: kMuted.withValues(alpha: 0.7), size: (c.biggest.shortestSide * 0.5).clamp(10.0, 22.0));
+        }
+        return Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.movie_creation_outlined, color: kMuted.withValues(alpha: 0.7), size: 28),
+            if (text != null) ...[
+              const SizedBox(height: 10),
+              Flexible(
+                child: Text(
+                  text!,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
+                ),
+              ),
+            ],
+          ]),
+        );
       }),
     );
   }
