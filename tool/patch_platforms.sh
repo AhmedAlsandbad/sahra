@@ -29,6 +29,12 @@ if [[ "$(uname)" == "Darwin" ]]; then
       $PB -c "Add :CFBundleDisplayName string Sahra" "$f"
   done
 
+  # Release builds: don't let Xcode inject com.apple.security.get-task-allow
+  # (a debugging entitlement) into the ad-hoc signature.
+  if [[ -f macos/Runner/Configs/Release.xcconfig ]] && ! grep -q CODE_SIGN_INJECT_BASE_ENTITLEMENTS macos/Runner/Configs/Release.xcconfig; then
+    echo 'CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO' >> macos/Runner/Configs/Release.xcconfig
+  fi
+
   if [[ -f macos/Runner/Configs/AppInfo.xcconfig ]]; then
     sed -i '' 's/^PRODUCT_NAME = .*/PRODUCT_NAME = Sahra/' macos/Runner/Configs/AppInfo.xcconfig
   fi
