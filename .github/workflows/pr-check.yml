@@ -94,8 +94,32 @@ jobs:
         run: flutter test --tags screenshots test/ui_screens_test.dart
       - name: Upload screenshots
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Sahra-screenshots
           path: build/screenshots/
           retention-days: 7
+      # Fallback when the artifact quota is full: JPEG copies, tarred and
+      # base64-encoded into the job log between markers.
+      - name: Screenshots in log (fallback)
+        if: always()
+        run: |
+          [ -d build/screenshots ] || exit 0
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import pathlib
+          from PIL import Image
+          src = pathlib.Path('build/screenshots'); out = pathlib.Path('build/shots-jpg')
+          for f in src.rglob('*.png'):
+              dst = out / f.relative_to(src).with_suffix('.jpg')
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              Image.open(f).convert('RGB').save(dst, quality=82, optimize=True)
+          for f in src.rglob('*.txt'):
+              dst = out / f.relative_to(src); dst.parent.mkdir(parents=True, exist_ok=True); dst.write_bytes(f.read_bytes())
+          PY
+          tar czf shots.tgz -C build/shots-jpg .
+          ls -la shots.tgz
+          echo "=====SHOTS-BEGIN====="
+          base64 -w 2000 shots.tgz
+          echo "=====SHOTS-END====="
