@@ -15,6 +15,7 @@ import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
+import 'ui/widgets/account_switcher.dart';
 
 class SahraApp extends StatelessWidget {
   SahraApp({super.key});
@@ -38,8 +39,8 @@ class SahraApp extends StatelessWidget {
           GlobalCupertinoLocalizations.delegate,
         ],
         home: KeyedSubtree(
-          key: ValueKey('${Palette.current.id}-${app.account != null}'),
-          child: app.account == null ? LoginScreen() : Shell(),
+          key: ValueKey('${Palette.current.id}-${app.activeAccount?.id}'),
+          child: app.activeAccount == null ? LoginScreen() : Shell(),
         ),
       ),
     );
@@ -149,6 +150,16 @@ class _ShellState extends State<Shell> {
                               leading: Icon(_meta(t, s).$1),
                               title: Text(_meta(t, s).$3),
                               onTap: () { Navigator.pop(sheetContext); _select(t); },
+                            ),
+                          if (AppState.instance.activeAccount case final active?)
+                            ListTile(
+                              leading: AccountAvatar(info: active, size: 28, active: true),
+                              title: Text(s.ar ? 'تبديل القائمة' : 'Switch playlist'),
+                              subtitle: Text(active.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                showAccountSwitcher(context);
+                              },
                             ),
                         ]),
                       ),
@@ -282,6 +293,17 @@ class _TopNav extends StatelessWidget {
             onTap: () => onSelect(_Tab.search),
           ),
           const SizedBox(width: 10),
+          if (AppState.instance.activeAccount case final active?) ...[
+            Tooltip(
+              message: '${s.ar ? 'القائمة' : 'Playlist'}: ${active.name}',
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => showAccountSwitcher(context),
+                child: AccountAvatar(info: active, size: 42),
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
           _RoundAction(
             icon: Icons.tune_rounded,
             tooltip: s.settings,

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -9,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/db.dart';
 import '../core/normalize.dart' show extractYear;
 import '../core/theme.dart';
+import '../data/accounts.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
 import '../data/epg_repo.dart';
@@ -19,6 +19,7 @@ import '../data/trakt.dart';
 import '../data/xtream_api.dart';
 import '../ui/widgets/cached_image.dart';
 import 'prefs.dart';
+import 'secure_secrets.dart';
 
 class SyncState {
   final bool running;
@@ -32,13 +33,20 @@ class AppState extends ChangeNotifier {
   AppState._();
   static final AppState instance = AppState._();
 
-  late final Db db;
-  late final CatalogRepo catalog;
-  late final ProgressRepo progress;
-  late final TraktService trakt;
-  late final TmdbService tmdb;
-  late final Prefs prefs;
-  late final EpgRepo epg;
+  /// Database of the active playlist (or the global database while no
+  /// playlist exists). Swapped by [switchAccount], so always read these
+  /// through `AppState.instance` instead of caching them.
+  late Db db;
+  late CatalogRepo catalog;
+  late ProgressRepo progress;
+  late TraktService trakt;
+  late TmdbService tmdb;
+  late Prefs prefs;
+  late EpgRepo epg;
+
+  /// Saved playlists, the active one and app-wide settings.
+  late final AccountStore accounts;
+  AccountInfo? activeAccount;
 
   /// Bumped when home layout / hidden sections change.
   final layoutTick = ValueNotifier<int>(0);
@@ -78,9 +86,28 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     final dir = await getApplicationSupportDirectory();
     await Directory(dir.path).create(recursive: true);
-    final dbPath = p.join(dir.path, 'sahra.db');
+    accounts = await AccountStore.open(dir.path, const SecureSecretStore(), log: (m) => debugPrint('accounts: $m'));
+    await DiskCachedImage.init(p.join(dir.path, 'images'));
+
+    locale = Locale(accounts.global.getKv('locale') ?? 'ar');
+    Palette.current = Palette.byId(accounts.global.getKv('theme'));
+    final id = accounts.activeId ?? (accounts.accounts.isEmpty ? null : accounts.accounts.first.id);
+    if (id == null || !await _activate(id)) _bind(accounts.global);
+  }
+
+  void _bind(Db d) {
+    db = d;
+    catalog = CatalogRepo(d);
+    progress = ProgressRepo(d);
+    trakt = TraktService(d);
+    tmdb = TmdbService(d, catalog);
+    prefs = Prefs(d);
+    epg = EpgRepo(d);
+  }
+
+  static Db _openDb(String dbPath) {
     try {
-      db = Db.open(dbPath);
+      return Db.open(dbPath);
     } catch (_) {
       // Corrupted database: keep a copy aside and start fresh instead of crashing.
       final f = File(dbPath);
@@ -89,59 +116,133 @@ class AppState extends ChangeNotifier {
         final side = File('$dbPath$ext');
         if (side.existsSync()) side.deleteSync();
       }
-      db = Db.open(dbPath);
-    }
-    await DiskCachedImage.init(p.join(dir.path, 'images'));
-    catalog = CatalogRepo(db);
-    progress = ProgressRepo(db);
-    trakt = TraktService(db);
-    tmdb = TmdbService(db, catalog);
-    prefs = Prefs(db);
-    epg = EpgRepo(db);
-
-    locale = Locale(db.getKv('locale') ?? 'ar');
-    Palette.current = Palette.byId(db.getKv('theme'));
-    final acc = db.getKv('account');
-    if (acc != null) {
-      account = Account.fromJson(jsonDecode(acc) as Map<String, dynamic>);
-      _api = XtreamApi(account!);
-      if (catalog.isStale || catalog.isEmpty) {
-        unawaited(refreshCatalog());
-      } else {
-        unawaited(backfillDerived(dbPath).then((n) {
-          if (n > 0) catalogTick.value++;
-        }, onError: (_) {}));
-      }
-      _scheduleCatalogRefresh();
-      if (trakt.connected) unawaited(syncTraktWatched());
+      return Db.open(dbPath);
     }
   }
 
-  Future<void> login(Account a) async {
-    final api = XtreamApi(a);
-    final info = await api.authenticate();
-    account = a;
-    _api = api;
-    db.setKv('account', a.encode());
-    db.setKv('exp_date', '${info['exp_date'] ?? ''}');
-    notifyListeners();
-    unawaited(refreshCatalog());
+  /// Opens playlist [id] and makes it the active one. Returns false if its
+  /// credentials are missing.
+  Future<bool> _activate(String id) async {
+    final info = accounts.byId(id);
+    final acc = await accounts.credentials(id);
+    if (info == null || acc == null) return false;
+    final dbPath = accounts.dbPath(id);
+    _bind(_openDb(dbPath));
+    accounts.activeId = id;
+    activeAccount = info;
+    account = acc;
+    _api = XtreamApi(acc);
+    if (catalog.isStale || catalog.isEmpty) {
+      unawaited(refreshCatalog());
+    } else {
+      unawaited(backfillDerived(dbPath).then((n) {
+        if (n > 0) catalogTick.value++;
+      }, onError: (_) {}));
+    }
     _scheduleCatalogRefresh();
     if (trakt.connected) unawaited(syncTraktWatched());
+    return true;
   }
 
-  Future<void> logout() async {
+  /// Stops background work on the current playlist and closes its players.
+  Future<Db?> _deactivate() async {
     _catalogRefreshTimer?.cancel();
-    // Let the current sync finish before clearing the old account's catalog.
+    navigatorKey.currentState?.popUntil((r) => r.isFirst);
+    // Let the current sync finish before its database goes away.
     await _catalogSyncDone;
-    db.setKv('account', null);
-    db.setKv('synced_at', null);
-    catalog.clearAll();
+    final old = activeAccount == null ? null : db;
+    activeAccount = null;
     account = null;
     _api = null;
+    return old;
+  }
+
+  void _changed() {
     catalogTick.value++;
     progressTick.value++;
+    traktTick.value++;
+    layoutTick.value++;
     notifyListeners();
+  }
+
+  /// Old databases are closed a little later, so in-flight reads (EPG,
+  /// artwork lookups) on the previous playlist finish cleanly.
+  void _closeLater(Db? d) {
+    if (d == null || identical(d, accounts.global)) return;
+    Timer(const Duration(minutes: 2), () {
+      try {
+        d.raw.dispose();
+      } catch (_) {}
+    });
+  }
+
+  /// Switches to another saved playlist: closes players, swaps the
+  /// database and reloads everything.
+  Future<void> switchAccount(String id) async {
+    if (activeAccount?.id == id) return;
+    final previous = activeAccount?.id;
+    final old = await _deactivate();
+    if (!await _activate(id)) {
+      // Missing credentials: go back to where we were.
+      if (previous == null || !await _activate(previous)) _bind(accounts.global);
+    }
+    _closeLater(old);
+    _changed();
+  }
+
+  /// Adds a playlist after checking the credentials, and switches to it.
+  Future<void> login(Account a, {String? name}) async {
+    final api = XtreamApi(a);
+    final info = await api.authenticate();
+    final added = await accounts.add(a, name: name);
+    final old = await _deactivate();
+    await _activate(added.id);
+    db.setKv('exp_date', '${info['exp_date'] ?? ''}');
+    _closeLater(old);
+    _changed();
+  }
+
+  /// Renames a playlist and/or changes its credentials (verified first).
+  Future<void> editAccount(AccountInfo info, {Account? credentials}) async {
+    if (credentials != null) {
+      final res = await XtreamApi(credentials).authenticate();
+      info = info.copyWith(server: credentials.server, username: credentials.username);
+      await accounts.update(info, password: credentials.password);
+      if (activeAccount?.id == info.id) {
+        account = credentials;
+        _api = XtreamApi(credentials);
+        db.setKv('exp_date', '${res['exp_date'] ?? ''}');
+      }
+    } else {
+      await accounts.update(info);
+    }
+    if (activeAccount?.id == info.id) activeAccount = info;
+    notifyListeners();
+  }
+
+  /// Forgets a playlist and deletes its library, favourites and history.
+  /// Removing the active one switches to another playlist, or to sign-in.
+  Future<void> removeAccount(String id) async {
+    if (activeAccount?.id == id) {
+      final old = await _deactivate();
+      final next = accounts.accounts.where((a) => a.id != id).firstOrNull;
+      if (next == null || !await _activate(next.id)) {
+        _bind(accounts.global);
+        accounts.activeId = null;
+      }
+      // Closed now: its file is deleted below.
+      try {
+        old?.raw.dispose();
+      } catch (_) {}
+    }
+    await accounts.remove(id);
+    _changed();
+  }
+
+  /// Signs out of the active playlist (removes it, as before).
+  Future<void> logout() async {
+    final id = activeAccount?.id;
+    if (id != null) await removeAccount(id);
   }
 
   Future<void> refreshCatalog() async {
@@ -220,13 +321,13 @@ class AppState extends ChangeNotifier {
 
   void setLocale(String code) {
     locale = Locale(code);
-    db.setKv('locale', code);
+    accounts.global.setKv('locale', code);
     notifyListeners();
   }
 
   void setTheme(String id) {
     Palette.current = Palette.byId(id);
-    db.setKv('theme', id);
+    accounts.global.setKv('theme', id);
     notifyListeners();
   }
 

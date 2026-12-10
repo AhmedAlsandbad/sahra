@@ -8,6 +8,7 @@ import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import 'customize_home.dart';
+import '../widgets/account_switcher.dart';
 import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
 import '../widgets/smooth_scroll.dart';
@@ -97,6 +98,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // ---------------- playlists
+              if (_section == 'account') _card(s.ar ? 'قوائم التشغيل' : 'Playlists', [
+                Text(
+                    s.ar
+                        ? 'كل قائمة ليها مكتبتها ومفضلتها وسجل مشاهدتها لوحدها. كلمات السر محفوظة في خزنة الجهاز الآمنة.'
+                        : "Each playlist keeps its own library, favourites and watch history. Passwords are kept in the device's secure storage.",
+                    style: const TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 8),
+                const AccountList(manage: true),
+              ]),
+
               // ---------------- account
               if (_section == 'account') _card(s.account, [
                 if (acc != null) ...[

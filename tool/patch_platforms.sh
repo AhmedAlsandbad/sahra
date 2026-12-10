@@ -14,6 +14,11 @@ if [[ "$(uname)" == "Darwin" ]]; then
     $PB -c "Add :com.apple.security.network.client bool true" "$f"
   done
 
+  # Passwords (flutter_secure_storage): no keychain-access-groups entitlement
+  # on purpose. Release builds are ad-hoc signed without a team/provisioning
+  # profile, and a restricted entitlement there can stop the app launching.
+  # If the keychain refuses, AccountStore falls back to the app database.
+
   # IPTV panels and poster hosts are frequently plain http.
   for f in macos/Runner/Info.plist ios/Runner/Info.plist; do
     [[ -f "$f" ]] || continue
