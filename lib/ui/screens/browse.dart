@@ -49,6 +49,33 @@ class _BrowseScreenState extends State<BrowseScreen> {
   List<MediaItem>? _filterSrc;
   String _filterKey = '';
   List<MediaItem> _filtered = const [];
+  // Folder contents as ordered, de-duplicated ids (null for "Recently
+  // added", which is small and kept in memory); grid items are loaded from
+  // them a page at a time as the user scrolls.
+  static const _pageSize = 240;
+  List<int>? _ids;
+  int _next = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_loadMoreOnScroll);
+  }
+
+  void _loadMoreOnScroll() {
+    final ids = _ids;
+    if (!mounted || ids == null || _next >= ids.length || !_scroll.hasClients) return;
+    if (_scroll.position.extentAfter > 800) return;
+    setState(_loadPage);
+  }
+
+  void _loadPage() {
+    final ids = _ids;
+    if (ids == null || _next >= ids.length) return;
+    final end = _next + _pageSize < ids.length ? _next + _pageSize : ids.length;
+    _items.addAll(app.catalog.gridItems(widget.kind, ids.sublist(_next, end)));
+    _next = end;
+  }
 
   void _reload() {
     final v = app.catalogTick.value * 1000 + app.layoutTick.value;
@@ -66,17 +93,27 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 
   void _load() {
-    switch (_sel) {
-      case _recentId:
-        _items = dedupeItems(app.catalog.recent(widget.kind, limit: 400), limit: 200);
-      case _allId:
-        final hidden = app.prefs.hiddenSections;
-        _items = dedupeItems(app.catalog
-            .items(widget.kind, sort: _sort)
-            .where((m) => m.categoryId == null || !hidden.contains('${widget.kind.key}:${m.categoryId}')));
-      default:
-        _items = dedupeItems(app.catalog.items(widget.kind, categoryId: _sel, sort: _sort));
+    if (_sel == _recentId) {
+      _ids = null;
+      _items = dedupeItems(app.catalog.recent(widget.kind, limit: 400), limit: 200);
+      return;
     }
+    final prefix = '${widget.kind.key}:';
+    _ids = app.catalog.browseIds(
+      widget.kind,
+      categoryId: _sel == _allId ? null : _sel,
+      hiddenCategoryIds: _sel == _allId
+          ? [
+              for (final h in app.prefs.hiddenSections)
+                if (h.startsWith(prefix)) h.substring(prefix.length),
+            ]
+          : const <String>[],
+      sort: _sort,
+      filter: _itemFilter,
+    );
+    _items = <MediaItem>[];
+    _next = 0;
+    _loadPage();
   }
 
   void _select(String id) {
@@ -95,7 +132,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
     _filterTimer?.cancel();
     _filterTimer = Timer(const Duration(milliseconds: 180), () {
       if (!mounted) return;
-      setState(() => _itemFilter = value);
+      setState(() {
+        _itemFilter = value;
+        // Paged folders filter in SQL; "Recently added" filters in memory.
+        if (_ids != null) _load();
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
     });
   }
 
@@ -209,7 +251,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_itemFilter);
-    final list = _filteredItems(f);
+    final list = _ids == null ? _filteredItems(f) : _items;
+    final total = _ids?.length ?? list.length;
 
     return CustomScrollView(
       controller: _scroll,
@@ -223,7 +266,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
-                Text(s.items(list.length), style: const TextStyle(color: kMuted)),
+                Text(s.items(total), style: const TextStyle(color: kMuted)),
                 SizedBox(
                   width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
@@ -267,7 +310,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
               itemCount: list.length,
               itemBuilder: (context, i) {
                 final it = list[i];
-                return RepaintBoundary(child: PosterCard(item: it, onTap: () => openItem(context, it)));
+                // Grid rows are partial; open details with the full row.
+                return RepaintBoundary(
+                  child: PosterCard(
+                    item: it,
+                    onTap: () => openItem(context, app.catalog.item(it.kind, it.id) ?? it),
+                  ),
+                );
               },
             ),
           ),
