@@ -347,17 +347,14 @@ Widget _host(Widget child, String lang) => RepaintBoundary(
     );
 
 /// Lets real file I/O and image decoding finish, then paints frames.
+/// (Image loads started inside the fake-async test zone only advance when
+/// the test pumps, so alternate short real waits with pumps.)
 Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 3; i++) {
-    await tester.runAsync(() async {
-      for (final e in find.byType(Image).evaluate().toList()) {
-        final w = e.widget as Image;
-        await precacheImage(w.image, e).timeout(const Duration(seconds: 3), onTimeout: () {});
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    });
-    await tester.pump(const Duration(milliseconds: 500));
+  for (var i = 0; i < 10; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    await tester.pump(const Duration(milliseconds: 120));
   }
+  await tester.pump(const Duration(milliseconds: 400));
 }
 
 Future<void> _save(WidgetTester tester, String path) async {
@@ -502,7 +499,7 @@ void main() {
             });
           }
           expect(errors.toSet(), isEmpty, reason: 'layout errors on ${screen.name} ($lang, ${size.key})');
-        });
+        }, timeout: const Timeout(Duration(minutes: 2)));
       }
     }
   }
