@@ -293,6 +293,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   late final Future<void> _configured;
   Future<void> _openQueue = Future<void>.value();
+  // A native open is in flight (its session may already be superseded).
+  bool _nativeOpening = false;
+  int _nativeOpenSession = 0;
   // Last live/VOD tuning profile applied in _open; zapping within the same
   // profile skips re-applying identical mpv properties. Null until first open.
   String? _appliedProfileKey;
@@ -665,8 +668,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     await _configured;
     if (session != _session || _closing) return;
-    // Serialize native opens so a rapid episode switch cannot overlap a previous open.
-    final operation = _openQueue.then((_) async {
+    // Zap latency: never queue behind a superseded open. A dead channel's
+    // open can sit in the 20s network timeout; session invalidation alone
+    // left the new channel waiting behind it. Stop the in-flight open
+    // (mpv aborts the load; media_kit open/stop are replace-style, as
+    // multiview already relies on) and proceed immediately. The stale
+    // operation's session checks stop it applying anything afterwards, and
+    // the check-then-open below is synchronous, so a stale open can never
+    // be issued after this one. Bounded wait: if stop itself stalls, the
+    // new open still goes out and replaces whatever is loading.
+    if (_nativeOpening) {
+      try {
+        await player.stop().timeout(const Duration(milliseconds: 1500));
+      } catch (_) {}
+      if (session != _session || _closing) return;
+    }
+    final operation = () async {
       if (session != _session || _closing) return;
     // Live favours a short buffer; on-demand favours a longer read-ahead.
       // The profile only depends on live vs VOD, so zapping live->live (or
@@ -688,6 +705,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             'dscale': (r.isLive || cheapScaler) ? 'bilinear' : 'mitchell',
             'demuxer-readahead-secs': r.isLive ? '10' : '30',
             'cache-pause-initial': r.isLive ? 'no' : 'yes',
+            // Live first frame waits on lavf probing (ffmpeg defaults probe
+            // up to 5MB / 5s). 1MiB / 2s is conservative for TS while
+            // cutting the probe tail on slow panels; VOD restores defaults.
+            'demuxer-lavf-probesize': r.isLive ? '1048576' : '33554432',
+            'demuxer-lavf-analyzeduration': r.isLive ? '2' : '0',
           };
           for (final option in options.entries) {
             if (session != _session || _closing) return;
@@ -711,8 +733,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } catch (_) {}
       } catch (_) {}
       if (session != _session || _closing) return;
-      await player.open(Media(r.url), play: true);
-      });
+      _nativeOpening = true;
+      _nativeOpenSession = session;
+      try {
+        await player.open(Media(r.url), play: true);
+      } finally {
+        if (_nativeOpenSession == session) _nativeOpening = false;
+      }
+    }();
     _openQueue = operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     await operation;
     if (session != _session || _closing) return;
@@ -1247,6 +1275,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Let any in-flight native open finish before disposing its video resources.
     unawaited(() async {
       await _configured;
+      // A superseded open may still be in flight beside the latest one;
+      // stop aborts it so dispose doesn't race a loading demuxer.
+      if (_nativeOpening) {
+        try {
+          await player.stop().timeout(const Duration(milliseconds: 1500));
+        } catch (_) {}
+      }
       await _openQueue;
       await _surfaceRefresh;
       await player.dispose();
@@ -1264,14 +1299,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _epgTimer?.cancel();
     _epg = const [];
     if (!r.isLive) return;
-    Future<void> fetch() async {
+    Future<void> fetch({bool force = false}) async {
       try {
-        final e = await app.api.shortEpg(r.id);
+        // Cached per channel for 5 minutes in the API layer, so zapping
+        // back and forth doesn't refetch; the periodic refresh forces.
+        final e = await app.api.shortEpg(r.id, force: force);
         if (mounted && current.id == r.id) setState(() => _epg = e);
       } catch (_) {}
     }
     await fetch();
-    _epgTimer = Timer.periodic(const Duration(minutes: 5), (_) => fetch());
+    _epgTimer = Timer.periodic(const Duration(minutes: 5), (_) => fetch(force: true));
   }
 
   String? _epgLine(S s) {
@@ -1305,6 +1342,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // when several navigation keys arrive together.
     _session++;
     _zapTimer?.cancel();
+    // 180ms debounce kept deliberately (not 120): with stop-and-replace
+    // opens the worst case is gone, and a shorter window would open more
+    // intermediate channels while scrolling — provider connection churn
+    // that can get the final stream refused on 1-connection accounts.
     _zapTimer = Timer(const Duration(milliseconds: 180), () {
       if (!_closing && identical(current, next)) unawaited(_open(next));
     });

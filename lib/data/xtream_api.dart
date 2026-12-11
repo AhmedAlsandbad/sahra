@@ -126,8 +126,34 @@ class XtreamApi {
     return result;
   }
 
+  // Short-EPG cache: zapping back and forth refetched the same channel's
+  // now/next every time, competing with the stream start. 5-minute TTL
+  // matches the player's refresh cadence. The cache lives on the API
+  // instance, and AppState builds a fresh XtreamApi per account
+  // activation, so an account switch invalidates it by construction.
+  final Map<(int, int), (List<EpgEntry>, DateTime)> _shortEpgCache = {};
+  final Map<(int, int), Future<List<EpgEntry>>> _shortEpgInFlight = {};
+  static const _shortEpgTtl = Duration(minutes: 5);
+
   /// Now / next programmes for a live channel (titles are base64 on most panels).
-  Future<List<EpgEntry>> shortEpg(int streamId, {int limit = 4}) async {
+  Future<List<EpgEntry>> shortEpg(int streamId, {int limit = 4, bool force = false}) async {
+    final key = (streamId, limit);
+    if (!force) {
+      final hit = _shortEpgCache[key];
+      if (hit != null && DateTime.now().difference(hit.$2) < _shortEpgTtl) return hit.$1;
+      final pending = _shortEpgInFlight[key];
+      if (pending != null) return pending;
+    }
+    final fetch = _fetchShortEpg(streamId, limit, key);
+    _shortEpgInFlight[key] = fetch;
+    try {
+      return await fetch;
+    } finally {
+      if (identical(_shortEpgInFlight[key], fetch)) _shortEpgInFlight.remove(key);
+    }
+  }
+
+  Future<List<EpgEntry>> _fetchShortEpg(int streamId, int limit, (int, int) key) async {
     final j = await _get({'action': 'get_short_epg', 'stream_id': '$streamId', 'limit': '$limit'},
         timeout: const Duration(seconds: 12));
     final list = j is Map ? j['epg_listings'] : null;
@@ -145,6 +171,15 @@ class XtreamApi {
       ));
     }
     out.sort((a, b) => a.start.compareTo(b.start));
+    // Only cache real listings: an empty answer may be a transient panel
+    // hiccup, and caching it would blank the banner/guide for 5 minutes.
+    if (out.isNotEmpty) {
+      _shortEpgCache.remove(key);
+      _shortEpgCache[key] = (out, DateTime.now());
+      while (_shortEpgCache.length > 256) {
+        _shortEpgCache.remove(_shortEpgCache.keys.first);
+      }
+    }
     return out;
   }
 

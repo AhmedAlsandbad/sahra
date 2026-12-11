@@ -39,6 +39,24 @@ void main() {
     expect(() => withBody(jsonEncode({'episodes': '{bad'})).seriesInfo(1),
         throwsA(isA<XtreamException>()));
   });
+  test('shortEpg caches per channel for the TTL and force refetches', () async {
+    var calls = 0;
+    final api = XtreamApi(account, MockClient((_) async {
+      calls++;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      return http.Response(jsonEncode({'epg_listings': [
+        {'title': base64Encode(utf8.encode('News')), 'description': '',
+         'start_timestamp': now - 60, 'stop_timestamp': now + 3600},
+      ]}), 200);
+    }));
+    expect((await api.shortEpg(7)).single.title, 'News');
+    expect((await api.shortEpg(7)).single.title, 'News');
+    expect(calls, 1, reason: 'zap back within TTL must not refetch');
+    await api.shortEpg(8);
+    expect(calls, 2, reason: 'different channel fetches');
+    await api.shortEpg(7, force: true);
+    expect(calls, 3, reason: 'periodic refresh forces');
+  });
   test('accepts list and indexed-object catalogs, including an empty list', () async {
     expect(await withBody('[]').list('get_live_streams'), isEmpty);
     expect(await withBody('{"1":{"name":"Channel"}}').list('get_live_streams'), hasLength(1));
