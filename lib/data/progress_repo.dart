@@ -49,6 +49,13 @@ class ProgressRepo {
     return r.isEmpty ? null : ProgressEntry.fromRow(r.first);
   }
 
+  /// Local ids of every watched movie, in one query (card badges).
+  Set<int> watchedMovieIds() => {
+        for (final r in db.raw
+            .select("SELECT item_id FROM progress WHERE kind = 'movie' AND watched = 1"))
+          if (r['item_id'] is int) r['item_id'] as int,
+      };
+
   void save(ProgressEntry e) {
     db.raw.execute(
       'INSERT INTO progress(key, kind, item_id, series_id, season, episode, title, subtitle, '

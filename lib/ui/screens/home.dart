@@ -89,6 +89,7 @@ class _HomeBodyState extends State<_HomeBody> {
   List<MediaItem> _live = const [];
   List<MediaItem> _recentChannels = const [];
   List<MediaItem> _watchlist = const [];
+  Set<int> _watchedMovies = const {};
 
   // "Picked for you": TMDB recommendations for the title played last,
   // limited to what this playlist actually has.
@@ -162,6 +163,8 @@ class _HomeBodyState extends State<_HomeBody> {
     final v = app.progressTick.value * 1000000 + app.catalogTick.value * 1000 + app.traktTick.value;
     if (_pv == v) return;
     _pv = v;
+    // One set for every poster badge on the page (local + Trakt).
+    _watchedMovies = app.watchedMovieIds;
     _cont = app.progress.continueWatching(limit: 20);
     _watching = [
       for (final w in app.progress.watchingSeries(limit: 20))
@@ -525,7 +528,7 @@ class _HomeBodyState extends State<_HomeBody> {
     return CustomScrollView(
       controller: _sc,
       key: const PageStorageKey<String>('home-scroll'),
-      cacheExtent: 600,
+      cacheExtent: 320,
       slivers: [
         if (_featured.isNotEmpty)
           // Full-bleed billboard under the transparent top bar.
@@ -574,7 +577,11 @@ class _HomeBodyState extends State<_HomeBody> {
         if (i >= items.length) {
           return _SeeAllTile(label: s.seeAll, onTap: onSeeAll!);
         }
-        return PosterCard(item: items[i], onTap: () => openItem(c, items[i]));
+        return PosterCard(
+          item: items[i],
+          watched: items[i].kind == MediaKind.movie && _watchedMovies.contains(items[i].id),
+          onTap: () => openItem(c, items[i]),
+        );
       },
     );
   }
@@ -713,7 +720,32 @@ class _HeroCarouselState extends State<HeroCarousel> {
       if (!TickerMode.getNotifier(context).value) return;
       if (MediaQuery.disableAnimationsOf(context)) return;
       setState(() => _index = (_index + 1) % widget.items.length);
+      _precacheNext();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _precacheNext();
+  }
+
+  /// Warm the next billboard's backdrop during this one's dwell, at the
+  /// exact decode size ArtBackdrop will request, so the crossfade never
+  /// waits on network/decode. Provider art only — the TMDB HD backdrop
+  /// resolves inside HeroBanner and swaps in gaplessly.
+  void _precacheNext() {
+    if (widget.items.length < 2) return;
+    final next = widget.items[(_index + 1) % widget.items.length];
+    final url = next.backdrop ?? next.image;
+    if (url == null || !(url.startsWith('http://') || url.startsWith('https://'))) return;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final w = min(1920, (1280 * dpr).round());
+    unawaited(precacheImage(
+      ResizeImage(DiskCachedImage(url), width: w, allowUpscaling: false),
+      context,
+      onError: (_, __) {},
+    ));
   }
 
   @override

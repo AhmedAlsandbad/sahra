@@ -289,6 +289,10 @@ class NetImage extends StatelessWidget {
   final String? url;
   final BoxFit fit;
   final double? decodeWidth;
+
+  /// Hard cap on decoded physical width, whatever the DPR (hero art:
+  /// 1280 logical on a 2x display would otherwise decode 2560px wide).
+  final int? maxPhysicalWidth;
   final String? fallbackText;
   final Alignment alignment;
 
@@ -304,6 +308,7 @@ class NetImage extends StatelessWidget {
     super.key,
     this.fit = BoxFit.cover,
     this.decodeWidth,
+    this.maxPhysicalWidth,
     this.fallbackText,
     this.alignment = Alignment.center,
     this.fallback,
@@ -316,7 +321,9 @@ class NetImage extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     ImageProvider provider = DiskCachedImage(url!);
     if (decodeWidth != null) {
-      provider = ResizeImage(provider, width: (decodeWidth! * dpr).round(), allowUpscaling: false);
+      var w = (decodeWidth! * dpr).round();
+      if (maxPhysicalWidth != null && w > maxPhysicalWidth!) w = maxPhysicalWidth!;
+      provider = ResizeImage(provider, width: w, allowUpscaling: false);
     }
     return Image(
       image: provider,
