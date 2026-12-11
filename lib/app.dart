@@ -16,6 +16,7 @@ import 'platform/mac_bridge.dart';
 import 'state/app_state.dart';
 import 'ui/screens/browse.dart';
 import 'ui/widgets/app_background.dart';
+import 'ui/widgets/mac_title_bar.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
 import 'ui/screens/login.dart';
@@ -40,6 +41,7 @@ class SahraApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         scrollBehavior: const _AppScrollBehavior(),
+        builder: (context, child) => MacTitleBarFrame(child: child ?? const SizedBox.shrink()),
         locale: app.locale,
         supportedLocales: [Locale('ar'), Locale('en')],
         localizationsDelegates: [
@@ -363,7 +365,7 @@ class _ShellState extends State<Shell> {
               children: [
                 NotificationListener<ScrollUpdateNotification>(
                   onNotification: _onScroll,
-                  child: TopInset(value: kTopNavHeight + 8, child: pages),
+                  child: TopInset(value: kTopNavHeight + 8 + MediaQuery.paddingOf(context).top, child: pages),
                 ),
                 Positioned(
                   left: 0,
@@ -403,10 +405,12 @@ class _TopNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    // macOS: the bar sits below the see-through title bar and its traffic lights.
+    final titleBar = MediaQuery.paddingOf(context).top;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
-      height: kTopNavHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 28),
+      height: kTopNavHeight + titleBar,
+      padding: EdgeInsets.only(left: 28, right: 28, top: titleBar),
       decoration: BoxDecoration(
         // Fully opaque once scrolled, so nothing ghosts through the bar.
         color: solid ? kBg : null,

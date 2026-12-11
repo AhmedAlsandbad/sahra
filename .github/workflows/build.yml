@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter build windows --release 2>&1 | tee build.txt
+          flutter build windows --release --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart\([0-9]+,[0-9]+\)|\.dart:[0-9]+:[0-9]+|Error:|error" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -109,7 +109,7 @@ jobs:
       - name: Build macOS
         run: |
           set +e
-          flutter build macos --release 2>&1 | tee build.txt
+          flutter build macos --release --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')

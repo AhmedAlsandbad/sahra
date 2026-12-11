@@ -59,6 +59,36 @@ class MacBridge {
 
   static int? _windowColor;
 
+  /// Height of the see-through title bar the app draws under, or 0 when the
+  /// title bar is gone (full screen, picture-in-picture) or not on macOS.
+  /// Content keeps the traffic lights clear by padding this much at the top.
+  static final ValueNotifier<double> titleBarInset = ValueNotifier(0);
+
+  static double _titleBarHeight = 0;
+  static bool _titleBarHidden = false;
+  static bool _fullScreen = false;
+  static _FullScreenWatcher? _watcher;
+
+  static void _updateInset() {
+    titleBarInset.value = (_titleBarHidden || _fullScreen) ? 0 : _titleBarHeight;
+  }
+
+  /// Tells the layout the title bar is hidden (true) or back (false), for
+  /// picture-in-picture and the borderless full-screen fallback.
+  static void setTitleBarHidden(bool hidden) {
+    if (!supported) return;
+    _titleBarHidden = hidden;
+    _updateInset();
+  }
+
+  @visibleForTesting
+  static void debugSetTitleBar({double height = 28, bool fullScreen = false, bool hidden = false}) {
+    _titleBarHeight = height;
+    _fullScreen = fullScreen;
+    _titleBarHidden = hidden;
+    _updateInset();
+  }
+
   /// Dark, title-less title bar painted in [background], so the window has
   /// no grey strip above the app. Call again after anything resets the title
   /// bar style (see [restoreTitleBar]).
@@ -66,7 +96,24 @@ class MacBridge {
     final argb = background.toARGB32();
     if (!force && argb == _windowColor) return;
     _windowColor = argb;
-    await _call('windowChrome', {'color': argb});
+    if (!supported) return;
+    try {
+      final h = await channel.invokeMethod<double>('windowChrome', {'color': argb, 'fullSize': true});
+      if (h != null && h > 0 && h < 80) {
+        _titleBarHeight = h;
+        _updateInset();
+      }
+    } catch (_) {
+      // An older build without the native side: just do nothing.
+    }
+    if (_watcher == null) {
+      _watcher = _FullScreenWatcher();
+      try {
+        windowManager.addListener(_watcher!);
+        _fullScreen = await windowManager.isFullScreen();
+        _updateInset();
+      } catch (_) {}
+    }
   }
 
   /// Puts the normal title bar back after picture-in-picture or a fallback
@@ -77,6 +124,7 @@ class MacBridge {
     } catch (_) {}
     final c = _windowColor;
     if (c != null) await applyWindowChrome(Color(c), force: true);
+    setTitleBarHidden(false);
   }
 
   // ----------------------------------------------------------- now playing
@@ -102,6 +150,10 @@ class MacBridge {
     _active = null;
     _handlerInstalled = false;
     _windowColor = null;
+    _titleBarHeight = 0;
+    _titleBarHidden = false;
+    _fullScreen = false;
+    titleBarInset.value = 0;
     debugSupported = null;
   }
 }
@@ -253,5 +305,19 @@ class NowPlayingSession {
       MacBridge._active = null;
       unawaited(MacBridge._call('clearNowPlaying'));
     }
+  }
+}
+
+class _FullScreenWatcher with WindowListener {
+  @override
+  void onWindowEnterFullScreen() {
+    MacBridge._fullScreen = true;
+    MacBridge._updateInset();
+  }
+
+  @override
+  void onWindowLeaveFullScreen() {
+    MacBridge._fullScreen = false;
+    MacBridge._updateInset();
   }
 }

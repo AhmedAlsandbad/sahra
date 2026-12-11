@@ -171,3 +171,10 @@ class XtreamApi {
   String movieUrl(int id, String ext) => '${account.base}/movie/$_cred/$id.$ext';
   String episodeUrl(int id, String ext) => '${account.base}/series/$_cred/$id.$ext';
 }
+
+/// How many streams the account allows at once, from Xtream `user_info`.
+/// Unknown or unparsable values count as one.
+int parseMaxConnections(Map<String, dynamic> info) {
+  final n = int.tryParse('${info['max_connections'] ?? ''}'.trim());
+  return n == null || n < 1 ? 1 : n;
+}

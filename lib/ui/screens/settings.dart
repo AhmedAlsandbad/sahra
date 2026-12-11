@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/layout.dart';
 import '../../core/strings.dart';
+import '../../core/app_version.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import 'customize_home.dart';
@@ -171,6 +172,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // ---------------- app updates
               if (_section == 'account') _card(s.ar ? 'تحديث التطبيق' : 'App updates', [
+                Text(appVersionLabel(ar: s.ar),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
                 Text(
                     s.ar
                         ? 'نزّل نسخة جهازك من صفحة الإصدارات. لو GitHub طلب تسجيل الدخول، استخدم حساب عنده صلاحية الوصول للمشروع.'
@@ -263,6 +267,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   subtitle: Text(s.ar ? 'أسهل في القراءة فوق المشاهد الفاتحة.' : 'Easier to read over bright scenes.',
                       style: TextStyle(color: kMuted, fontSize: 12.5)),
                   onChanged: (v) => setState(() => app.db.setKv('sub_back', v ? '1' : null)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: app.db.getKv('seek_preview') != '0',
+                  title: Text(s.ar ? 'معاينة وانت بتقدّم' : 'Previews while seeking'),
+                  subtitle: Text(
+                      s.ar
+                          ? 'صورة من الفيلم فوق شريط التقديم، ومعاينة للقناة في دليل البرامج. بتشتغل بس لو اشتراكك بيسمح بأكتر من اتصال.'
+                          : 'A frame above the seek bar, and a channel preview in the TV guide. Only on accounts that allow more than one connection.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.db.setKv('seek_preview', v ? null : '0')),
                 ),
               ]),
 

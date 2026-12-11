@@ -92,6 +92,27 @@ class AppState extends ChangeNotifier {
 
   XtreamApi get api => _api!;
 
+  int? _maxConnections;
+  Future<int>? _maxConnectionsLookup;
+
+  void _storeMaxConnections(Map<String, dynamic> info) {
+    _maxConnections = parseMaxConnections(info);
+    db.setKv('max_connections', '$_maxConnections');
+  }
+
+  /// How many streams the active playlist allows at once. Asked from the
+  /// provider once and kept; a failed lookup counts as one.
+  Future<int> maxConnections() {
+    final known = _maxConnections ?? int.tryParse(db.getKv('max_connections') ?? '');
+    if (known != null) return Future.value(_maxConnections = known);
+    final api = _api;
+    if (api == null) return Future.value(1);
+    return _maxConnectionsLookup ??= api.authenticate().then((info) {
+      if (_api == api) _storeMaxConnections(info);
+      return parseMaxConnections(info);
+    }, onError: (Object _) => 1).whenComplete(() => _maxConnectionsLookup = null);
+  }
+
   Future<void> init() async {
     final dir = await getApplicationSupportDirectory();
     await initWith(dir.path, const SecureSecretStore());
@@ -148,6 +169,7 @@ class AppState extends ChangeNotifier {
     activeAccount = info;
     account = acc;
     _api = XtreamApi(acc);
+    _maxConnections = null;
     if (catalog.isStale || catalog.isEmpty) {
       unawaited(refreshCatalog());
     } else {
@@ -214,6 +236,7 @@ class AppState extends ChangeNotifier {
     final old = await _deactivate();
     await _activate(added.id);
     db.setKv('exp_date', '${info['exp_date'] ?? ''}');
+    _storeMaxConnections(info);
     _closeLater(old);
     _changed();
   }
@@ -228,6 +251,7 @@ class AppState extends ChangeNotifier {
         account = credentials;
         _api = XtreamApi(credentials);
         db.setKv('exp_date', '${res['exp_date'] ?? ''}');
+        _storeMaxConnections(res);
       }
     } else {
       await accounts.update(info);
