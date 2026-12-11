@@ -59,7 +59,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // allows a second stream (a second stream could otherwise end this one).
   final PreviewPlayer _seekPreview = PreviewPlayer();
   bool _seekPreviewAllowed = false;
-  double? _hoverFraction;
+  // Hover/drag live in notifiers so scrubbing rebuilds only the bar and
+  // its bubble, never the whole player screen.
+  final ValueNotifier<double?> _scrubHover = ValueNotifier(null);
+  final ValueNotifier<double?> _scrubDrag = ValueNotifier(null);
+  final FocusNode _seekFocus = FocusNode(debugLabel: 'seek bar');
+  List<({int startMs, String title})> _chapters = const [];
+
+  // Friendly VOD error card (replaces the raw mpv snackbar).
+  String? _vodError;
+  int _vodErrorResumeMs = 0;
+  bool _errorDetailsOpen = false;
+
+  // Playback stats overlay (I key), polled at 1 Hz only while visible.
+  bool _showStats = false;
+  Timer? _statsTimer;
+  final ValueNotifier<List<(String, String)>> _stats = ValueNotifier(const []);
+
+  // Live reconnect countdown shown under the reconnect chip.
+  DateTime? _reconnectAt;
+  Timer? _countdownTimer;
+  final ValueNotifier<int> _reconnectInSec = ValueNotifier(0);
 
   ScrobbleTarget? _target;
   bool _scrobbling = false;
@@ -294,6 +314,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final request = current;
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(delay, () => unawaited(_reopenLive(request)));
+    _reconnectAt = DateTime.now().add(delay);
+    _reconnectInSec.value = delay.inSeconds;
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final at = _reconnectAt;
+      if (at == null) return;
+      final left = at.difference(DateTime.now()).inSeconds;
+      _reconnectInSec.value = left < 0 ? 0 : left;
+    });
     if (mounted) setState(() {});
   }
 
@@ -348,25 +377,131 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// "Retry now" on the reconnect overlay.
   void _retryLiveNow() {
     if (_closing || _reopening || !current.isLive) return;
+    _countdownTimer?.cancel();
+    _reconnectAt = null;
+    _reconnectInSec.value = 0;
     unawaited(_reopenLive(current));
   }
 
-  /// On-demand: a network error offers to reopen at the last position.
+  /// On-demand: a playback error shows a friendly card (plain-language
+  /// cause, resume, raw mpv text collapsed under Details) instead of
+  /// dumping the raw error into a snackbar.
   void _offerResumeAfterError(String err) {
-    final s = S.of(context);
     final pos = player.state.position.inMilliseconds;
-    final resumeMs = pos > 0 ? pos : _lastPosMs;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text('${s.playbackError}: $err'),
-        duration: const Duration(seconds: 12),
-        action: SnackBarAction(
-          label: s.ar ? 'كمّل من ${fmtClock(resumeMs)}' : 'Resume at ${fmtClock(resumeMs)}',
-          onPressed: () {
-            if (_closing || current.isLive) return;
-            setState(() => current = current.copyWith(startMs: resumeMs));
-            unawaited(_open(current));
-          },
+    _vodErrorResumeMs = pos > 0 ? pos : _lastPosMs;
+    _errorDetailsOpen = false;
+    if (mounted) setState(() => _vodError = err);
+    _poke();
+  }
+
+  void _retryAfterError() {
+    final resumeMs = _vodErrorResumeMs;
+    setState(() => _vodError = null);
+    if (_closing || current.isLive) return;
+    setState(() => current = current.copyWith(startMs: resumeMs));
+    unawaited(_open(current));
+  }
+
+  /// Maps raw mpv/ffmpeg errors to a cause a person can act on.
+  String _friendlyError(String err, bool ar) {
+    final e = err.toLowerCase();
+    bool has(List<String> words) => words.any(e.contains);
+    if (has(['403', '401', 'forbidden', 'unauthorized', 'access denied'])) {
+      return ar
+          ? 'المزوّد رفض الاتصال. ممكن يكون الرابط انتهى أو وصلت لحد الاتصالات المسموح.'
+          : 'The provider refused the connection. The link may have expired, or you hit your connection limit.';
+    }
+    if (has(['404', 'not found', 'no such file'])) {
+      return ar
+          ? 'الملف مش موجود عند المزوّد دلوقتي. جرّب نسخة تانية أو ارجع بعد شوية.'
+          : 'This file is not available from the provider right now. Try another version or come back later.';
+    }
+    if (has(['timeout', 'timed out', 'connection', 'network', 'resolve', 'dns', 'unreachable', 'reset by peer', 'eof'])) {
+      return ar
+          ? 'الاتصال اتقطع أثناء التحميل. اتأكد من النت وحاول تاني، هنكمّل من نفس المكان.'
+          : 'The connection dropped while loading. Check your internet and retry — playback resumes where it stopped.';
+    }
+    if (has(['codec', 'decode', 'format', 'unsupported', 'invalid data', 'moov'])) {
+      return ar
+          ? 'صيغة الملف ده مش مدعومة على الجهاز. جرّب نسخة بجودة تانية لو متاحة.'
+          : 'This file format is not supported on this device. Try another quality version if one is available.';
+    }
+    return ar
+        ? 'حصلت مشكلة أثناء التشغيل. حاول تاني، وهنكمّل من نفس المكان.'
+        : 'Something went wrong during playback. Retry and it will resume where it stopped.';
+  }
+
+  Widget _errorCard(S s) {
+    final err = _vodError!;
+    return Center(
+      child: Directionality(
+        textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 460),
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
+          decoration: BoxDecoration(
+            color: const Color(0xF215171D),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.error_outline_rounded, color: Color(0xFFE5243B), size: 26),
+              const SizedBox(width: 10),
+              Expanded(child: Text(s.playbackError,
+                  style: const TextStyle(color: kOnMedia, fontSize: 19, fontWeight: FontWeight.w800))),
+              IconButton(
+                tooltip: s.ar ? 'إغلاق' : 'Dismiss',
+                onPressed: () => setState(() => _vodError = null),
+                icon: const Icon(Icons.close_rounded, color: kOnMediaMuted, size: 20),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(_friendlyError(err, s.ar),
+                style: const TextStyle(color: kOnMediaMuted, fontSize: 14.5, height: 1.45)),
+            const SizedBox(height: 18),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              FilledButton.icon(
+                onPressed: _retryAfterError,
+                icon: const Icon(Icons.replay_rounded),
+                label: Text(_vodErrorResumeMs > 5000
+                    ? (s.ar ? 'كمّل من ${fmtClock(_vodErrorResumeMs)}' : 'Resume at ${fmtClock(_vodErrorResumeMs)}')
+                    : (s.ar ? 'حاول تاني' : 'Retry')),
+              ),
+              if (_variants.length > 1)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    final next = _variants.where((v) => v.id != current.id).lastOrNull;
+                    setState(() => _vodError = null);
+                    if (next != null) _pickVariant(next);
+                  },
+                  icon: const Icon(Icons.high_quality_rounded),
+                  label: Text(s.ar ? 'جودة أقل' : 'Try lower quality'),
+                ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                child: Text(s.ar ? 'رجوع' : 'Back'),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: () => setState(() => _errorDetailsOpen = !_errorDetailsOpen),
+              icon: Icon(_errorDetailsOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+              label: Text(s.ar ? 'التفاصيل' : 'Details'),
+            ),
+            if (_errorDetailsOpen)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(err,
+                    style: const TextStyle(color: kOnMediaMuted, fontSize: 12, fontFamily: 'monospace')),
+              ),
+          ]),
         ),
       ),
     );
@@ -419,6 +554,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
     _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
     _creditsStartMs = null;
+    _chapters = const [];
+    _vodError = null;
     if (_showSkip || _showNext || _showCredits) {
       setState(() {
         _showSkip = false;
@@ -474,8 +611,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (session != _session || _closing) return;
     _ready = true;
+    if (!r.isLive) unawaited(_introFromChapters(session));
     if (r.isEpisode) {
-      unawaited(_introFromChapters(session));
       if (r.queue.isEmpty) unawaited(_findFollowingEpisodes(r, session));
       if (mounted) setState(() {});
     }
@@ -551,6 +688,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted || _closing || session != _session) return;
     try {
       final w = player.state.width, h = player.state.height;
+      final cacheSecs = double.tryParse(await prop('demuxer-cache-duration') ?? '');
       if (w != null && h != null && w > 16 && h > 16) {
         final dynamic c = controller;
         await c.setSize(width: w - 2, height: h - 2);
@@ -676,7 +814,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (session != _session || _closing) return;
       final dynamic native = player.platform;
       final count = int.tryParse('${await native.getProperty('chapter-list/count')}') ?? 0;
-      if (count < 2) return;
+      if (count < 1) return;
+      final chapters = <({int startMs, String title})>[];
       final introRe = RegExp(r'intro|opening|^op$|^op\b|title sequence|credits? open|مقدمة|مقدمه|تتر|شارة', caseSensitive: false);
       final creditsRe = RegExp(r'credits?|ending|^ed$|^ed\b|outro|نهاية|النهاية|تتر النهاية', caseSensitive: false);
       final durSec = player.state.duration.inSeconds;
@@ -684,6 +823,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final title = '${await native.getProperty('chapter-list/$i/title')}';
         final start = double.tryParse('${await native.getProperty('chapter-list/$i/time')}');
         if (start == null || start < 0) continue;
+        chapters.add((startMs: (start * 1000).round(), title: title.trim()));
         if (session != _session || _closing) return;
         if (i < count - 1 && start < 15 * 60 && introRe.hasMatch(title.trim())) {
           final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
@@ -697,6 +837,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           // and brings the up-next card up as credits start.
           _creditsStartMs = (start * 1000).round();
         }
+      }
+      if (session == _session && !_closing && chapters.isNotEmpty && mounted) {
+        setState(() => _chapters = chapters);
       }
     } catch (_) {}
   }
@@ -914,6 +1057,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _feedbackTimer?.cancel();
     _seekAccumTimer?.cancel();
     _feedback.dispose();
+    _statsTimer?.cancel();
+    _countdownTimer?.cancel();
+    _scrubHover.dispose();
+    _scrubDrag.dispose();
+    _seekFocus.dispose();
+    _stats.dispose();
+    _reconnectInSec.dispose();
     _hideTimer?.cancel();
     _episodeScroll.dispose();
     _epgTimer?.cancel();
@@ -1300,6 +1450,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.pageDown): () => _zap(1),
         const SingleActivator(LogicalKeyboardKey.channelUp): () => _zap(-1),
         const SingleActivator(LogicalKeyboardKey.channelDown): () => _zap(1),
+        const SingleActivator(LogicalKeyboardKey.keyI): _toggleStats,
         const SingleActivator(LogicalKeyboardKey.keyS): () {
           if (_showSkip) {
             _skipIntro();
@@ -1308,6 +1459,95 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
         },
       };
+
+  // ------------------------------------------------------ stats overlay
+
+  void _toggleStats() {
+    _showStats = !_showStats;
+    _statsTimer?.cancel();
+    _statsTimer = null;
+    if (_showStats) {
+      unawaited(_pollStats());
+      _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) => unawaited(_pollStats()));
+    }
+    if (mounted) setState(() {});
+    _poke();
+  }
+
+  Future<void> _pollStats() async {
+    if (!_showStats || _closing) return;
+    final ar = S.of(context).ar;
+    String fmtBitrate(String? raw) {
+      final v = double.tryParse(raw ?? '');
+      if (v == null || v <= 0) return '—';
+      return v >= 1000000 ? '${(v / 1000000).toStringAsFixed(1)} Mbps' : '${(v / 1000).round()} kbps';
+    }
+    try {
+      final dynamic native = player.platform;
+      Future<String?> prop(String name) async {
+        try {
+          final v = '${await native.getProperty(name)}'.trim();
+          return v.isEmpty || v == 'null' ? null : v;
+        } catch (_) {
+          return null;
+        }
+      }
+      final w = player.state.width, h = player.state.height;
+      final cacheSecs = double.tryParse(await prop('demuxer-cache-duration') ?? '');
+      final rows = <(String, String)>[
+        (ar ? 'الدقة' : 'Resolution', (w != null && h != null && w > 0) ? '$w×$h' : '—'),
+        (ar ? 'الكودك' : 'Codec', await prop('video-codec') ?? '—'),
+        ('FPS', await prop('estimated-vf-fps') ?? await prop('container-fps') ?? '—'),
+        (ar ? 'معدل البيانات' : 'Bitrate', fmtBitrate(await prop('video-bitrate'))),
+        (ar ? 'فك التشفير' : 'Decoder', await prop('hwdec-current') ?? '—'),
+        (ar ? 'فريمات ساقطة' : 'Dropped frames',
+            await prop('frame-drop-count') ?? await prop('decoder-frame-drop-count') ?? '—'),
+        (ar ? 'البفر' : 'Buffer', cacheSecs == null ? '—' : '${cacheSecs.toStringAsFixed(1)}s'),
+      ];
+      if (_showStats && mounted) _stats.value = rows;
+    } catch (_) {
+      if (_showStats && mounted) _stats.value = [(ar ? 'الإحصائيات' : 'Stats', '—')];
+    }
+  }
+
+  Widget _statsOverlay(S s) {
+    return PositionedDirectional(
+      top: 76,
+      start: 20,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xCC101216),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: ValueListenableBuilder<List<(String, String)>>(
+            valueListenable: _stats,
+            builder: (_, rows, __) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(s.ar ? 'إحصائيات التشغيل' : 'Playback stats',
+                    style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w800, fontSize: 13)),
+                const SizedBox(height: 6),
+                for (final (label, value) in rows)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(width: 118, child: Text(label,
+                          style: const TextStyle(color: kOnMediaMuted, fontSize: 12.5))),
+                      Text(value, style: const TextStyle(
+                          color: kOnMedia, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   // ------------------------------------------------------ picture & sound
 
@@ -1465,7 +1705,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _episodesOpen = false;
   final _episodeScroll = ScrollController(keepScrollOffset: false);
   double _speed = 1.0;
-  double? _dragValue;
   List<EpisodeInfo>? _allEpisodes;
   MediaItem? _show;
   Map<String, dynamic>? _showDetails;
@@ -1534,7 +1773,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideTimer?.cancel();
     if (!_chrome) setState(() => _chrome = true);
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted || _anyPanel || _dragValue != null) return;
+      if (!mounted || _anyPanel || _scrubDrag.value != null) return;
       if (player.state.playing) setState(() => _chrome = false);
     });
   }
@@ -1694,19 +1933,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: const SizedBox.expand(),
                   ),
                   ),
-                  // Buffering spinner
+                  // Cinematic loading: blurred artwork + title while the
+                  // stream starts; a plain spinner for mid-playback rebuffer.
                   StreamBuilder<bool>(
                     stream: player.stream.buffering,
                     initialData: player.state.buffering,
-                    builder: (_, snap) => (snap.data ?? false)
-                        ? Center(
-                            child: SizedBox(
-                              width: 54,
-                              height: 54,
-                              child: CircularProgressIndicator(strokeWidth: 3.2, color: kAccent),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
+                    builder: (_, snap) {
+                      if (!(snap.data ?? false) || _vodError != null) return const SizedBox.shrink();
+                      final starting = !_ready || player.state.position < const Duration(seconds: 1);
+                      if (!starting) {
+                        return Center(
+                          child: SizedBox(
+                            width: 54, height: 54,
+                            child: CircularProgressIndicator(strokeWidth: 3.2, color: kAccent),
+                          ),
+                        );
+                      }
+                      return IgnorePointer(child: _loadingOverlay(s));
+                    },
                   ),
                   // Transient feedback: play/pause pulse, seek ripple, level bars.
                   IgnorePointer(child: _FeedbackLayer(_feedback)),
@@ -1802,14 +2046,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (_episodesOpen) _episodesDrawer(context, s),
                   if (_channelsOpen) _channelsDrawer(context, s),
                   if (showEnding && !_anyPanel) _episodeEnding(s, nextEpisode),
+                  if (_showStats) _statsOverlay(s),
+                  if (_vodError != null && !current.isLive) _errorCard(s),
                   if (current.isLive && _live.recovering)
                     Align(
                       alignment: const Alignment(0, -0.8),
-                      child: ReconnectChip(
-                        attempt: _live.attempts,
-                        ar: s.ar,
-                        onRetry: _live.showManualRetry ? _retryLiveNow : null,
-                      ),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        ReconnectChip(
+                          attempt: _live.attempts,
+                          ar: s.ar,
+                          onRetry: _live.showManualRetry ? _retryLiveNow : null,
+                        ),
+                        const SizedBox(height: 6),
+                        ValueListenableBuilder<int>(
+                          valueListenable: _reconnectInSec,
+                          builder: (_, sec, __) => sec <= 0
+                              ? const SizedBox.shrink()
+                              : Text(
+                                  s.ar ? 'المحاولة الجاية بعد $sec ث' : 'Next try in ${sec}s',
+                                  style: const TextStyle(
+                                      color: kOnMediaMuted, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                        ),
+                      ]),
                     ),
                 ],
               ],
@@ -1819,6 +2078,61 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     );
+  }
+
+  Widget _loadingOverlay(S s) {
+    final r = current;
+    return Stack(fit: StackFit.expand, children: [
+      if (r.image != null)
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+          child: NetImage(r.image, fit: BoxFit.cover, decodeWidth: 960),
+        ),
+      const ColoredBox(color: Color(0x99000000)),
+      Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (r.image != null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(
+                width: r.isLive ? 120 : 92,
+                height: r.isLive ? 120 : 138,
+                child: NetImage(r.image, fit: r.isLive ? BoxFit.contain : BoxFit.cover, decodeWidth: 240),
+              ),
+            ),
+          const SizedBox(height: 18),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(r.title, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                style: const TextStyle(color: kOnMedia, fontSize: 24, fontWeight: FontWeight.w800)),
+          ),
+          if (r.subtitle != null) ...[
+            const SizedBox(height: 4),
+            Text(r.subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: kOnMediaMuted, fontSize: 14)),
+          ],
+          const SizedBox(height: 20),
+          SizedBox(width: 44, height: 44,
+              child: CircularProgressIndicator(strokeWidth: 3.2, color: kAccent)),
+          const SizedBox(height: 12),
+          StreamBuilder<int>(
+            stream: player.stream.position.map((d) => d.inSeconds).distinct(),
+            initialData: 0,
+            builder: (_, __) {
+              final dur = player.state.duration.inMilliseconds;
+              final buf = player.state.buffer.inMilliseconds;
+              final pct = dur > 0 && buf > 0 ? (buf / dur * 100).clamp(0, 100).round() : null;
+              return Text(
+                pct == null
+                    ? (s.ar ? 'بنجهّز التشغيل…' : 'Preparing playback…')
+                    : (s.ar ? 'اتحمّل $pct%' : 'Buffered $pct%'),
+                style: const TextStyle(color: kOnMediaMuted, fontSize: 13.5, fontWeight: FontWeight.w600),
+              );
+            },
+          ),
+        ]),
+      ),
+    ]);
   }
 
   Widget _episodeEnding(S s, PlayRequest? next) {
@@ -2044,10 +2358,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     builder: (_, snap) {
                       final pos = Duration(seconds: snap.data ?? 0);
                       final rem = player.state.duration - pos;
+                      final remClamped = rem.isNegative ? Duration.zero : rem;
+                      final endsAt = DateTime.now().add(Duration(
+                          milliseconds: (remClamped.inMilliseconds / (_speed <= 0 ? 1 : _speed)).round()));
+                      final endsLabel = MaterialLocalizations.of(context)
+                          .formatTimeOfDay(TimeOfDay.fromDateTime(endsAt));
                       return Padding(
                         padding: const EdgeInsetsDirectional.only(start: 10),
                         child: Text(
-                          '${_clock(pos)} / -${_clock(rem.isNegative ? Duration.zero : rem)}',
+                          '${_clock(pos)} / -${_clock(remClamped)} · ${s.ar ? 'ينتهي' : 'Ends'} $endsLabel',
                           style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600),
                         ),
                       );
@@ -2104,82 +2423,174 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
   }
 
+  /// Custom Netflix-style seek bar: painted track that grows on hover/drag,
+  /// buffered range, chapter ticks, shaded intro/credits regions, hover
+  /// thumbnail bubble with chapter title. Always LTR. Hover/drag state is
+  /// in notifiers; position rebuilds are throttled to whole seconds.
   Widget _scrubber() {
-    return StreamBuilder<Duration>(
-      stream: player.stream.position,
-      initialData: player.state.position,
+    return StreamBuilder<int>(
+      stream: player.stream.position.map((d) => d.inSeconds).distinct(),
+      initialData: player.state.position.inSeconds,
       builder: (context, snap) {
-        final dur = player.state.duration;
-        final durMs = dur.inMilliseconds.toDouble();
-        final pos = (snap.data ?? Duration.zero).inMilliseconds.toDouble();
-        final value = durMs <= 0 ? 0.0 : (_dragValue ?? (pos / durMs)).clamp(0.0, 1.0);
-        final buffer = durMs <= 0 ? 0.0 : (player.state.buffer.inMilliseconds / durMs).clamp(0.0, 1.0);
-        // Elapsed/remaining live in the bottom-left cluster now.
-        return Row(children: [
-          Expanded(
-            child: LayoutBuilder(builder: (context, box) => MouseRegion(
-              onHover: (e) => _onScrubHover(sliderFraction(e.localPosition.dx, box.maxWidth)),
+        final durMs = player.state.duration.inMilliseconds.toDouble();
+        final posMs = (snap.data ?? 0) * 1000.0;
+        final buffer = durMs <= 0
+            ? 0.0
+            : (player.state.buffer.inMilliseconds / durMs).clamp(0.0, 1.0).toDouble();
+        return LayoutBuilder(builder: (context, box) {
+          final width = box.maxWidth;
+          double fractionAt(double dx) => width <= 0 ? 0 : (dx / width).clamp(0.0, 1.0).toDouble();
+          return Stack(clipBehavior: Clip.none, children: [
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onHover: (e) => _onScrubHover(fractionAt(e.localPosition.dx)),
               onExit: (_) => _onScrubHover(null),
-              child: Stack(clipBehavior: Clip.none, children: [
-                SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 4.5,
-                activeTrackColor: kAccent,
-                inactiveTrackColor: const Color(0x40FFFFFF),
-                secondaryActiveTrackColor: const Color(0x80FFFFFF),
-                thumbColor: kAccent,
-                overlayColor: kAccent.withValues(alpha: 0.2),
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-                trackShape: const RoundedRectSliderTrackShape(),
-              ),
-              child: Slider(
-                value: value,
-                secondaryTrackValue: buffer < value ? value : buffer,
-                onChangeStart: (v) => setState(() => _dragValue = v),
-                onChanged: (v) {
-                  setState(() => _dragValue = v);
-                  if (_seekPreviewAllowed && durMs > 0) {
-                    unawaited(_seekPreview.open(current.url));
-                    _seekPreview.seek(Duration(milliseconds: (v * durMs).round()));
+              child: Focus(
+                focusNode: _seekFocus,
+                onKeyEvent: (_, event) {
+                  if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                    return KeyEventResult.ignored;
                   }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                    _seekBy(-10);
+                    return KeyEventResult.handled;
+                  }
+                  if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                    _seekBy(10);
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
                 },
-                onChangeEnd: (v) {
-                  unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
-                  setState(() => _dragValue = null);
-                  _poke();
-                },
+                child: Semantics(
+                  slider: true,
+                  label: S.of(context).ar ? 'شريط التقدم' : 'Seek bar',
+                  value: durMs <= 0 ? '0%' : '${(posMs / durMs * 100).round()}%',
+                  increasedValue: durMs <= 0
+                      ? null
+                      : '${(((posMs + 10000) / durMs).clamp(0.0, 1.0) * 100).round()}%',
+                  decreasedValue: durMs <= 0
+                      ? null
+                      : '${(((posMs - 10000) / durMs).clamp(0.0, 1.0) * 100).round()}%',
+                  onIncrease: () => _seekBy(10),
+                  onDecrease: () => _seekBy(-10),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) {
+                      _seekFocus.requestFocus();
+                      if (durMs > 0) {
+                        unawaited(_seekTo(
+                            Duration(milliseconds: (fractionAt(d.localPosition.dx) * durMs).round())));
+                      }
+                      _poke();
+                    },
+                    onHorizontalDragStart: (d) {
+                      _seekFocus.requestFocus();
+                      _scrubDrag.value = fractionAt(d.localPosition.dx);
+                      _onScrubPreview(_scrubDrag.value, durMs);
+                    },
+                    onHorizontalDragUpdate: (d) {
+                      _scrubDrag.value = fractionAt(d.localPosition.dx);
+                      _onScrubPreview(_scrubDrag.value, durMs);
+                    },
+                    onHorizontalDragEnd: (_) {
+                      final v = _scrubDrag.value;
+                      _scrubDrag.value = null;
+                      if (v != null && durMs > 0) {
+                        unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
+                      }
+                      _poke();
+                    },
+                    onHorizontalDragCancel: () => _scrubDrag.value = null,
+                    child: SizedBox(
+                      height: 28,
+                      width: width,
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([_scrubHover, _scrubDrag]),
+                        builder: (_, __) {
+                          final active = _scrubHover.value != null || _scrubDrag.value != null;
+                          final value = durMs <= 0
+                              ? 0.0
+                              : (_scrubDrag.value ?? (posMs / durMs)).clamp(0.0, 1.0).toDouble();
+                          return TweenAnimationBuilder<double>(
+                            tween: Tween(end: active ? 6.5 : 4.0),
+                            duration: const Duration(milliseconds: 140),
+                            builder: (_, trackHeight, ___) => CustomPaint(
+                              painter: _SeekBarPainter(
+                                value: value,
+                                buffer: buffer < value ? value : buffer,
+                                trackHeight: trackHeight,
+                                accent: kAccent,
+                                chapterFractions: durMs <= 0
+                                    ? const []
+                                    : [for (final c in _chapters) (c.startMs / durMs).clamp(0.0, 1.0).toDouble()],
+                                introRange: durMs > 0 && _introEndMs != null
+                                    ? ((_introStartMs ?? 0) / durMs, _introEndMs! / durMs)
+                                    : null,
+                                creditsRange: durMs > 0 && _creditsStartMs != null
+                                    ? (_creditsStartMs! / durMs, 1.0)
+                                    : null,
+                                showThumb: active,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-                if (durMs > 0 && (_dragValue ?? _hoverFraction) != null)
-                  _scrubBubble(_dragValue ?? _hoverFraction!, durMs, box.maxWidth),
-              ]),
-            )),
-          ),
-        ]);
+            if (durMs > 0)
+              ListenableBuilder(
+                listenable: Listenable.merge([_scrubHover, _scrubDrag]),
+                builder: (_, __) {
+                  final f = _scrubDrag.value ?? _scrubHover.value;
+                  if (f == null) return const SizedBox.shrink();
+                  return _scrubBubble(f, durMs, width);
+                },
+              ),
+          ]);
+        });
       },
     );
   }
 
   void _onScrubHover(double? f) {
-    if (f == _hoverFraction) return;
-    setState(() => _hoverFraction = f);
-    if (f == null || !_seekPreviewAllowed || current.isLive) return;
-    final durMs = player.state.duration.inMilliseconds;
-    if (durMs <= 0) return;
-    unawaited(_seekPreview.open(current.url));
-    _seekPreview.seek(Duration(milliseconds: (f * durMs).round()));
+    if (f == _scrubHover.value) return;
+    _scrubHover.value = f;
+    if (f == null) return;
+    _onScrubPreview(f, player.state.duration.inMilliseconds.toDouble());
     _poke();
   }
 
-  /// The time (and, where allowed, a frame) above the pointer on the seek bar.
+  /// Frame preview while hovering/dragging, only when the account allows a
+  /// second stream (otherwise it could end the main one).
+  void _onScrubPreview(double? f, double durMs) {
+    if (f == null || !_seekPreviewAllowed || current.isLive || durMs <= 0) return;
+    unawaited(_seekPreview.open(current.url));
+    _seekPreview.seek(Duration(milliseconds: (f * durMs).round()));
+  }
+
+  String? _chapterTitleAt(double f, double durMs) {
+    String? title;
+    for (final c in _chapters) {
+      if (c.startMs <= f * durMs) {
+        if (c.title.isNotEmpty) title = c.title;
+      } else {
+        break;
+      }
+    }
+    return title;
+  }
+
+  /// The time, chapter name and (where allowed) a frame above the pointer.
   Widget _scrubBubble(double f, double durMs, double width) {
     final thumb = _seekPreviewAllowed && _seekPreview.isOpen;
-    final w = thumb ? 192.0 : 76.0;
-    final x = 16 + f * (width - 32);
-    final left = (x - w / 2).clamp(-60.0, width - w + 60 < -60 ? -60.0 : width - w + 60);
-    final label = Text(_clock(Duration(milliseconds: (f * durMs).round())),
-        style: const TextStyle(color: kOnMedia, fontSize: 13, fontWeight: FontWeight.w700));
+    final chapter = _chapterTitleAt(f, durMs);
+    final w = thumb ? 192.0 : 120.0;
+    final x = f * width;
+    final maxLeft = width - w;
+    final left = (x - w / 2).clamp(maxLeft < 0 ? maxLeft : 0.0, maxLeft < 0 ? 0.0 : maxLeft).toDouble();
     return Positioned(
       left: left,
       bottom: 34,
@@ -2207,7 +2618,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               ),
-            Padding(padding: EdgeInsets.only(top: thumb ? 4 : 2, bottom: 2), child: label),
+            if (chapter != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(chapter, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+                    style: const TextStyle(color: kOnMediaMuted, fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ),
+            Padding(
+              padding: EdgeInsets.only(top: thumb || chapter != null ? 2 : 2, bottom: 2),
+              child: Text(_clock(Duration(milliseconds: (f * durMs).round())),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: kOnMedia, fontSize: 13, fontWeight: FontWeight.w700)),
+            ),
           ]),
         ),
       ),
@@ -3064,4 +3486,84 @@ class _SpeedButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Painted seek track: inactive, shaded intro/credits regions, buffered,
+/// played, chapter ticks, thumb.
+class _SeekBarPainter extends CustomPainter {
+  final double value;
+  final double buffer;
+  final double trackHeight;
+  final Color accent;
+  final List<double> chapterFractions;
+  final (double, double)? introRange;
+  final (double, double)? creditsRange;
+  final bool showThumb;
+
+  const _SeekBarPainter({
+    required this.value,
+    required this.buffer,
+    required this.trackHeight,
+    required this.accent,
+    required this.chapterFractions,
+    required this.introRange,
+    required this.creditsRange,
+    required this.showThumb,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    final r = Radius.circular(trackHeight / 2);
+    RRect track(double from, double to, [double? height]) {
+      final h = height ?? trackHeight;
+      return RRect.fromRectAndRadius(
+        Rect.fromLTRB(size.width * from.clamp(0.0, 1.0), cy - h / 2,
+            size.width * to.clamp(0.0, 1.0), cy + h / 2),
+        r,
+      );
+    }
+
+    canvas.drawRRect(track(0, 1), Paint()..color = const Color(0x40FFFFFF));
+    // Intro / credits regions get a soft accent wash under everything else.
+    final wash = Paint()..color = accent.withValues(alpha: 0.35);
+    if (introRange != null) canvas.drawRRect(track(introRange!.$1, introRange!.$2), wash);
+    if (creditsRange != null) canvas.drawRRect(track(creditsRange!.$1, creditsRange!.$2), wash);
+    if (buffer > 0) {
+      canvas.drawRRect(track(0, buffer), Paint()..color = const Color(0x80FFFFFF));
+    }
+    if (value > 0) {
+      canvas.drawRRect(track(0, value), Paint()..color = accent);
+    }
+    // Chapter ticks cut through the track.
+    final tick = Paint()..color = const Color(0xE6000000);
+    for (final f in chapterFractions) {
+      if (f <= 0.001 || f >= 0.999) continue;
+      final x = size.width * f;
+      canvas.drawRect(
+          Rect.fromLTRB(x - 1, cy - trackHeight / 2, x + 1, cy + trackHeight / 2), tick);
+    }
+    if (showThumb) {
+      final center = Offset(size.width * value.clamp(0.0, 1.0), cy);
+      canvas.drawCircle(center, 8, Paint()..color = accent);
+      canvas.drawCircle(
+          center,
+          8,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SeekBarPainter old) =>
+      value != old.value ||
+      buffer != old.buffer ||
+      trackHeight != old.trackHeight ||
+      accent != old.accent ||
+      showThumb != old.showThumb ||
+      introRange != old.introRange ||
+      creditsRange != old.creditsRange ||
+      chapterFractions.length != old.chapterFractions.length;
 }
