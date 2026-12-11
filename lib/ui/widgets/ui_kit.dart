@@ -25,7 +25,7 @@ class MetaLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(fontSize: fontSize, color: kText.withValues(alpha: 0.82), fontWeight: FontWeight.w500);
+    final style = TextStyle(fontSize: fontSize, color: kText.withValues(alpha: 0.82), fontWeight: FontWeight.w600);
     final children = <Widget>[];
     for (var i = 0; i < items.length; i++) {
       final it = items[i];

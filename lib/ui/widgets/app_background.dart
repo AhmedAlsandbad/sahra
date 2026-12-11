@@ -41,7 +41,7 @@ class AppBackground extends StatelessWidget {
           end: 32, bottom: 26,
           child: IgnorePointer(
             child: Image.asset('assets/al_ahly.png',
-                width: 210, height: 210, fit: BoxFit.contain, cacheWidth: 420,
+                width: 210, height: 210, fit: BoxFit.contain, cacheWidth: 128,
                 opacity: const AlwaysStoppedAnimation(0.06)),
           ),
         ),
