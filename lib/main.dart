@@ -34,23 +34,68 @@ Future<void> main() async {
     PaintingBinding.instance.imageCache
       ..maximumSize = Platform.isAndroid ? 400 : 1500
       ..maximumSizeBytes = (Platform.isAndroid ? 80 : 350) << 20;
-    if (Platform.isWindows || Platform.isMacOS) {
-      try {
-        await windowManager.ensureInitialized();
-        await windowManager.setMinimumSize(const Size(900, 600));
-        await windowManager.setTitle('Sahra');
-      } catch (_) {}
-      try {
-        await localNotifier.setup(appName: 'Sahra', shortcutPolicy: ShortcutPolicy.requireCreate);
-      } catch (_) {}
-    }
+    // First frame immediately: a slow Keychain read or DB migration used to
+    // mean no window at all until every startup await finished. _Boot shows
+    // a splash while init runs behind it, then swaps in the real app.
+    runApp(const _Boot());
+  }, (error, stack) {
+    debugPrint('Zone error: $error');
+  });
+}
+
+bool get _isDesktop => Platform.isWindows || Platform.isMacOS;
+
+/// Splash shell that runs startup init behind the first frame.
+class _Boot extends StatefulWidget {
+  const _Boot();
+
+  @override
+  State<_Boot> createState() => _BootState();
+}
+
+class _BootState extends State<_Boot> {
+  bool _ready = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // Notifications are only needed for new-episode alerts, well after
+    // startup; set them up after the splash's first frame instead of
+    // gating the window on them.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isDesktop) unawaited(_setupNotifier());
+    });
+    unawaited(_start());
+  }
+
+  Future<void> _setupNotifier() async {
     try {
-      await AppState.instance.init();
+      await localNotifier.setup(appName: 'Sahra', shortcutPolicy: ShortcutPolicy.requireCreate);
+    } catch (_) {}
+  }
+
+  Future<void> _initWindow() async {
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.setMinimumSize(const Size(900, 600));
+      await windowManager.setTitle('Sahra');
+    } catch (_) {}
+  }
+
+  Future<void> _start() async {
+    try {
+      // Window setup and app init (DB open/migration, Keychain read) are
+      // independent; run them together instead of back to back.
+      await Future.wait([
+        if (_isDesktop) _initWindow(),
+        AppState.instance.init(),
+      ]);
     } catch (e) {
-      runApp(_StartupError('$e'));
+      if (mounted) setState(() => _error = '$e');
       return;
     }
-    if (Platform.isWindows || Platform.isMacOS) {
+    if (_isDesktop) {
       // Reopen at the last size and position (first launch: maximised).
       try {
         final app = AppState.instance;
@@ -59,10 +104,53 @@ Future<void> main() async {
       // macOS: dark title bar in the app's background colour (no grey strip).
       await MacBridge.applyWindowChrome(kBg);
     }
-    runApp(SahraApp());
-  }, (error, stack) {
-    debugPrint('Zone error: $error');
-  });
+    if (mounted) setState(() => _ready = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = _error;
+    if (error != null) return _StartupError(error);
+    if (_ready) return SahraApp();
+    return const _Splash();
+  }
+}
+
+/// Brand mark + spinner on the app background; no text, so it reads the
+/// same before the saved language/theme are loaded.
+class _Splash extends StatelessWidget {
+  const _Splash();
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildTheme(),
+      home: Scaffold(
+        backgroundColor: kBg,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(20)),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover, cacheWidth: 216),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5, color: kAccent),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Replaces the red error screen with a quiet placeholder in release.
