@@ -7,6 +7,54 @@ import 'models.dart';
 
 enum SortMode { recent, name, rating, year }
 
+/// Browse filters (genre / decade / rating / unwatched / 4K), applied in
+/// SQL before deduping so e.g. 4K-only keeps the 4K copy as representative.
+class BrowseFilters {
+  final Set<String> genres;
+  final int? decade; // e.g. 2010
+  final double? minRating;
+  final bool unwatchedOnly;
+  final bool fourKOnly;
+  const BrowseFilters({
+    this.genres = const {},
+    this.decade,
+    this.minRating,
+    this.unwatchedOnly = false,
+    this.fourKOnly = false,
+  });
+
+  bool get isEmpty =>
+      genres.isEmpty && decade == null && minRating == null && !unwatchedOnly && !fourKOnly;
+  int get activeCount =>
+      genres.length +
+      (decade != null ? 1 : 0) +
+      (minRating != null ? 1 : 0) +
+      (unwatchedOnly ? 1 : 0) +
+      (fourKOnly ? 1 : 0);
+
+  String get signature {
+    final g = genres.toList()..sort();
+    return '${g.join('+')}|$decade|$minRating|$unwatchedOnly|$fourKOnly';
+  }
+
+  BrowseFilters copyWith({
+    Set<String>? genres,
+    int? decade,
+    bool clearDecade = false,
+    double? minRating,
+    bool clearRating = false,
+    bool? unwatchedOnly,
+    bool? fourKOnly,
+  }) =>
+      BrowseFilters(
+        genres: genres ?? this.genres,
+        decade: clearDecade ? null : (decade ?? this.decade),
+        minRating: clearRating ? null : (minRating ?? this.minRating),
+        unwatchedOnly: unwatchedOnly ?? this.unwatchedOnly,
+        fourKOnly: fourKOnly ?? this.fourKOnly,
+      );
+}
+
 class CatalogRepo {
   final Db db;
   CatalogRepo(this.db);
@@ -195,12 +243,22 @@ class CatalogRepo {
     Iterable<String> hiddenCategoryIds = const [],
     SortMode sort = SortMode.recent,
     String filter = '',
+    BrowseFilters filters = const BrowseFilters(),
   }) {
     final hidden = hiddenCategoryIds.toList()..sort();
     // data_version bumps when another connection (the sync isolate)
     // commits, so it covers writes that land before the synced_at stamp.
+    // Unwatched depends on progress writes from this connection, which
+    // data_version does not see; the caller reloads on progress changes
+    // and the filter signature keeps filtered scopes apart.
     final dataVersion = db.raw.select('PRAGMA data_version').first.values.first;
-    final key = '${db.getKv('synced_at')}|$dataVersion|${kind.key}|$categoryId|${hidden.join(',')}|${sort.name}';
+    // Progress writes happen on this connection (invisible to
+    // data_version), so unwatched scopes key on the progress watermark.
+    final progressMark = filters.unwatchedOnly
+        ? db.raw.select('SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS m FROM progress').first.values.join(':')
+        : '';
+    final key =
+        '${db.getKv('synced_at')}|$dataVersion|$progressMark|${kind.key}|$categoryId|${hidden.join(',')}|${sort.name}|${filters.signature}';
     var entries = _browseCache[key];
     if (entries == null) {
       final where = StringBuffer('kind = ?');
@@ -212,6 +270,30 @@ class CatalogRepo {
       if (hidden.isNotEmpty) {
         where.write(' AND (category_id IS NULL OR category_id NOT IN (${List.filled(hidden.length, '?').join(',')}))');
         args.addAll(hidden);
+      }
+      if (filters.genres.isNotEmpty) {
+        // Provider genre is a comma/slash list ("Action, Drama"); match
+        // any selected genre as a substring, case-insensitively.
+        where.write(
+            " AND (${List.filled(filters.genres.length, "instr(lower(COALESCE(genre, '')), lower(?)) > 0").join(' OR ')})");
+        args.addAll(filters.genres);
+      }
+      if (filters.decade != null) {
+        where.write(' AND CAST(NULLIF(year, \'\') AS INTEGER) BETWEEN ? AND ?');
+        args.addAll([filters.decade, filters.decade! + 9]);
+      }
+      if (filters.minRating != null) {
+        // Provider ratings are junk outside (0, 10); exclude those too.
+        where.write(' AND rating >= ? AND rating < 10');
+        args.add(filters.minRating);
+      }
+      if (filters.fourKOnly) where.write(' AND COALESCE(q, 2) = 4');
+      if (filters.unwatchedOnly) {
+        // Progress lives in the same DB: movies by item, series by any
+        // watched episode.
+        where.write(kind == MediaKind.series
+            ? ' AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.series_id = items.id AND p.watched = 1)'
+            : " AND NOT EXISTS (SELECT 1 FROM progress p WHERE p.kind = 'movie' AND p.item_id = items.id AND p.watched = 1)");
       }
       entries = db.raw
           .select(
@@ -231,12 +313,35 @@ class CatalogRepo {
           .toList();
       // Bound memory: a handful of scopes (All + current folder per kind,
       // a few sorts) covers real navigation; evict oldest first.
-      if (_browseCache.length >= 6) _browseCache.remove(_browseCache.keys.first);
+      if (_browseCache.length >= 12) _browseCache.remove(_browseCache.keys.first);
       _browseCache[key] = entries;
     }
     final q = normalizeForSearch(filter);
     if (q.isEmpty) return [for (final e in entries) e.$1];
     return [for (final e in entries) if (e.$2.contains(q)) e.$1];
+  }
+
+  final _genreCache = <String, List<(String, int)>>{};
+
+  /// Top genres for [kind] by title count, split from the provider's
+  /// comma/slash genre lists. Cached per catalog sync.
+  List<(String, int)> topGenres(MediaKind kind, {int limit = 20}) {
+    final key = '${db.getKv('synced_at')}|${kind.key}';
+    final hit = _genreCache[key];
+    if (hit != null) return hit;
+    final counts = <String, int>{};
+    for (final r in db.raw.select(
+        "SELECT genre FROM items WHERE kind = ? AND genre IS NOT NULL AND genre != ''", [kind.key])) {
+      for (final g in (r['genre'] as String).split(RegExp(r'[,/،]'))) {
+        final name = g.trim();
+        if (name.isNotEmpty) counts[name] = (counts[name] ?? 0) + 1;
+      }
+    }
+    final sorted = counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final out = [for (final e in sorted.take(limit)) (e.key, e.value)];
+    if (_genreCache.length >= 4) _genreCache.clear();
+    _genreCache[key] = out;
+    return out;
   }
 
   /// Loads [ids] in order with only the columns poster grids need (no plot,
@@ -468,6 +573,7 @@ class CatalogRepo {
 
   void clearAll() {
     _browseCache.clear();
+    _genreCache.clear();
     for (final t in [
       'categories', 'items', 'search', 'details', 'favorites', 'progress',
       'epg', 'epg_fetch',
