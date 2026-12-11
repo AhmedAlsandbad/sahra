@@ -29,6 +29,12 @@ if [[ "$(uname)" == "Darwin" ]]; then
       $PB -c "Add :CFBundleDisplayName string Sahra" "$f"
   done
 
+  # Mac: list Sahra under Entertainment (Launchpad, Finder "Applications" groups).
+  if [[ -f macos/Runner/Info.plist ]]; then
+    $PB -c "Set :LSApplicationCategoryType public.app-category.entertainment" macos/Runner/Info.plist 2>/dev/null || \
+      $PB -c "Add :LSApplicationCategoryType string public.app-category.entertainment" macos/Runner/Info.plist
+  fi
+
   # Release builds: don't let Xcode inject com.apple.security.get-task-allow
   # (a debugging entitlement) into the ad-hoc signature.
   if [[ -f macos/Runner/Configs/Release.xcconfig ]] && ! grep -q CODE_SIGN_INJECT_BASE_ENTITLEMENTS macos/Runner/Configs/Release.xcconfig; then

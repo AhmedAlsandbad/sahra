@@ -28,6 +28,7 @@ import '../widgets/cards.dart' show ProgressBar, showQualityMenu;
 import '../widgets/reconnect_chip.dart';
 import '../widgets/subtitle_search.dart';
 import '../widgets/rating_dialog.dart';
+import '../widgets/stream_preview.dart';
 import '../widgets/ui_kit.dart';
 import '../play_request.dart';
 
@@ -52,6 +53,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _zapTimer;
   late final AppLifecycleListener _lifecycle;
   late final NowPlayingSession _nowPlaying;
+
+  // Seek bar hover: time label, plus a frame preview when the account
+  // allows a second stream (a second stream could otherwise end this one).
+  final PreviewPlayer _seekPreview = PreviewPlayer();
+  bool _seekPreviewAllowed = false;
+  double? _hoverFraction;
 
   ScrobbleTarget? _target;
   bool _scrobbling = false;
@@ -102,6 +109,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     current = widget.request;
     app.playbackStarted();
+    if (!current.isLive && app.db.getKv('seek_preview') != '0') {
+      app.maxConnections().then((n) {
+        if (mounted && n >= 2) setState(() => _seekPreviewAllowed = true);
+      });
+    }
 
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
@@ -868,6 +880,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     _lifecycle.dispose();
     _nowPlaying.dispose();
+    _seekPreview.dispose();
     // Let any in-flight native open finish before disposing its video resources.
     unawaited(() async {
       await _configured;
@@ -959,6 +972,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _savedBounds = await windowManager.getBounds();
         await windowManager.setMinimumSize(const Size(320, 180));
         await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
+        MacBridge.setTitleBarHidden(true);
         await windowManager.setAlwaysOnTop(true);
         final w = double.tryParse(app.db.getKv('pip_w') ?? '') ?? 512;
         await windowManager.setSize(Size(w, w * 9 / 16));
@@ -1152,6 +1166,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (!await windowManager.isFullScreen()) {
           // Fallback: borderless + maximized covers everything but the taskbar.
           await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
+          MacBridge.setTitleBarHidden(true);
           await windowManager.maximize();
           _fakeFullscreen = true;
         }
@@ -1822,7 +1837,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         right: 0,
         top: 0,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+          // macOS windowed: clear the traffic lights of the see-through title bar.
+          padding: EdgeInsets.fromLTRB(16, 14 + MediaQuery.paddingOf(context).top, 16, 40),
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
@@ -1997,7 +2013,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Text(_clock(shownPos), style: const TextStyle(color: kText, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
           Expanded(
-            child: SliderTheme(
+            child: LayoutBuilder(builder: (context, box) => MouseRegion(
+              onHover: (e) => _onScrubHover(sliderFraction(e.localPosition.dx, box.maxWidth)),
+              onExit: (_) => _onScrubHover(null),
+              child: Stack(clipBehavior: Clip.none, children: [
+                SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 4.5,
                 activeTrackColor: kAccent,
@@ -2013,7 +2033,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 value: value,
                 secondaryTrackValue: buffer < value ? value : buffer,
                 onChangeStart: (v) => setState(() => _dragValue = v),
-                onChanged: (v) => setState(() => _dragValue = v),
+                onChanged: (v) {
+                  setState(() => _dragValue = v);
+                  if (_seekPreviewAllowed && durMs > 0) {
+                    unawaited(_seekPreview.open(current.url));
+                    _seekPreview.seek(Duration(milliseconds: (v * durMs).round()));
+                  }
+                },
                 onChangeEnd: (v) {
                   unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
                   setState(() => _dragValue = null);
@@ -2021,6 +2047,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 },
               ),
             ),
+                if (durMs > 0 && (_dragValue ?? _hoverFraction) != null)
+                  _scrubBubble(_dragValue ?? _hoverFraction!, durMs, box.maxWidth),
+              ]),
+            )),
           ),
           SizedBox(
             width: 78,
@@ -2030,6 +2060,59 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ]);
       },
+    );
+  }
+
+  void _onScrubHover(double? f) {
+    if (f == _hoverFraction) return;
+    setState(() => _hoverFraction = f);
+    if (f == null || !_seekPreviewAllowed || current.isLive) return;
+    final durMs = player.state.duration.inMilliseconds;
+    if (durMs <= 0) return;
+    unawaited(_seekPreview.open(current.url));
+    _seekPreview.seek(Duration(milliseconds: (f * durMs).round()));
+    _poke();
+  }
+
+  /// The time (and, where allowed, a frame) above the pointer on the seek bar.
+  Widget _scrubBubble(double f, double durMs, double width) {
+    final thumb = _seekPreviewAllowed && _seekPreview.isOpen;
+    final w = thumb ? 192.0 : 76.0;
+    final x = 16 + f * (width - 32);
+    final left = (x - w / 2).clamp(-60.0, width - w + 60 < -60 ? -60.0 : width - w + 60);
+    final label = Text(_clock(Duration(milliseconds: (f * durMs).round())),
+        style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w700));
+    return Positioned(
+      left: left,
+      bottom: 34,
+      child: IgnorePointer(
+        child: Container(
+          width: w,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xE615171D),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (thumb)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: PreviewVideo(
+                    preview: _seekPreview,
+                    placeholder: const ColoredBox(
+                      color: Colors.black,
+                      child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+                    ),
+                  ),
+                ),
+              ),
+            Padding(padding: EdgeInsets.only(top: thumb ? 4 : 2, bottom: 2), child: label),
+          ]),
+        ),
+      ),
     );
   }
 

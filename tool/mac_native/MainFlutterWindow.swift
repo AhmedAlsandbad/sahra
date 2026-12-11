@@ -54,8 +54,7 @@ final class SahraMacBridge: NSObject {
         self.clearNowPlaying()
         result(nil)
       case "windowChrome":
-        self.applyWindowChrome(args)
-        result(nil)
+        result(self.applyWindowChrome(args))
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -183,8 +182,11 @@ final class SahraMacBridge: NSObject {
 
   /// Dark, transparent title bar without the title text, over a window
   /// background that matches the app, so there is no grey strip on top.
-  private func applyWindowChrome(_ a: [String: Any]) {
-    guard let w = window else { return }
+  /// With `fullSize`, the app draws under the see-through title bar, like
+  /// Apple TV and Music; returns the title bar height so Flutter can keep
+  /// the traffic lights clear.
+  private func applyWindowChrome(_ a: [String: Any]) -> Double {
+    guard let w = window else { return 0 }
     if let argb = (a["color"] as? NSNumber)?.int64Value {
       w.backgroundColor = NSColor(
         srgbRed: CGFloat((argb >> 16) & 0xFF) / 255,
@@ -195,5 +197,12 @@ final class SahraMacBridge: NSObject {
     w.appearance = NSAppearance(named: .darkAqua)
     w.titlebarAppearsTransparent = true
     w.titleVisibility = .hidden
+    if a["fullSize"] as? Bool ?? false {
+      w.styleMask.insert(.fullSizeContentView)
+      w.isMovableByWindowBackground = false
+      let bar = w.frame.height - w.contentLayoutRect.height
+      return Double(max(0, bar))
+    }
+    return 0
   }
 }
