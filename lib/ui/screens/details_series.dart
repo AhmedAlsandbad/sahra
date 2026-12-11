@@ -44,6 +44,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
   bool _loading = true;
+  bool _tmdbLoading = true;
   bool _loadFailed = false;
   SeriesLoadFailure? _loadIssue;
   int? _season;
@@ -67,6 +68,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     app.traktTick.addListener(_onTraktChanged);
     final cached = app.catalog.cachedDetails('series:${widget.item.id}');
     if (cached != null) _apply(cached);
+    _related = catalogRelated(widget.item, genreHint: widget.item.genre);
     _load();
   }
 
@@ -123,13 +125,20 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
       year: widget.item.year,
       language: app.locale.languageCode,
     );
-    if (!mounted || tmdb == null) return;
+    if (!mounted) return;
     setState(() {
-      _tmdb = tmdb;
-      Future.microtask(() => _loadStills(_season));
-      _related = app.tmdb.inLibrary(tmdb.related, MediaKind.series)
-          .where((m) => m.id != widget.item.id)
-          .toList();
+      _tmdbLoading = false;
+      if (tmdb != null) {
+        _tmdb = tmdb;
+        Future.microtask(() => _loadStills(_season));
+        _related = mergeRelated(
+          app.tmdb
+              .inLibrary(tmdb.related, MediaKind.series)
+              .where((m) => m.id != widget.item.id)
+              .toList(),
+          _related,
+        );
+      }
     });
   }
 
@@ -212,6 +221,16 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['cover']);
 
     return DetailScaffold(
+      controller: _sc,
+      stickyTitle: it.title,
+      stickyLogo: _tmdb?.logo,
+      stickyPlayLabel: s.play,
+      onStickyPlay: _episodes.isEmpty
+          ? null
+          : () => _play(nextEpisodeIndex(it.id, _episodes), ask: false),
+      stickyFav: _fav,
+      onStickyFav: () =>
+          setState(() => _fav = app.toggleMyList(MediaKind.series, it.id)),
       body: ValueListenableBuilder<int>(
         valueListenable: app.progressTick,
         builder: (context, _, __) {
@@ -409,9 +428,10 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                 child: CastSection(
                   cast: _tmdb?.cast ?? [],
                   fallback: toStr(info['cast']),
+                  loading: _tmdbLoading,
                 ),
               ),
-              SliverToBoxAdapter(child: MoreLikeThis(items: _related)),
+              SliverToBoxAdapter(child: MoreLikeThis(items: _related, loading: _tmdbLoading)),
               SliverToBoxAdapter(child: SizedBox(height: 60)),
             ],
           );

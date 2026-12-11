@@ -37,6 +37,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
   bool _loading = true;
+  bool _tmdbLoading = true;
   late final List<MediaItem> _versions = _findVersions();
   late MediaItem _selected = _versions.isNotEmpty ? _versions.first : widget.item;
 
@@ -61,6 +62,9 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     super.initState();
     app.traktTick.addListener(_onTraktChanged);
     _details = app.catalog.cachedDetails('vod:${widget.item.id}');
+    // Catalog fallback up front so More Like This never waits on TMDB.
+    _related = catalogRelated(widget.item,
+        genreHint: toStr(_info['genre']) ?? widget.item.genre);
     _onTraktChanged();
     _load();
   }
@@ -91,12 +95,19 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
       year: widget.item.year,
       language: app.locale.languageCode,
     );
-    if (!mounted || tmdb == null) return;
+    if (!mounted) return;
     setState(() {
-      _tmdb = tmdb;
-      _related = app.tmdb.inLibrary(tmdb.related, MediaKind.movie)
-          .where((m) => m.id != widget.item.id)
-          .toList();
+      _tmdbLoading = false;
+      if (tmdb != null) {
+        _tmdb = tmdb;
+        _related = mergeRelated(
+          app.tmdb
+              .inLibrary(tmdb.related, MediaKind.movie)
+              .where((m) => m.id != widget.item.id)
+              .toList(),
+          _related,
+        );
+      }
     });
   }
 
@@ -174,7 +185,20 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     final backdrop = firstStr(info['backdrop_path']) ?? toStr(info['cover_big']) ?? toStr(info['movie_image']);
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['movie_image']);
 
+    final savedNow = app.progress.get(movieKey(it.id));
+    final resumableNow =
+        savedNow != null && !savedNow.watched && savedNow.positionMs > 30000;
     return DetailScaffold(
+      controller: _sc,
+      stickyTitle: it.title,
+      stickyLogo: _tmdb?.logo,
+      stickyPlayLabel: resumableNow ? s.resume : s.play,
+      onStickyPlay: () => _playWith(() => _selected.id == it.id
+          ? playMovie(context, it, _details, ask: false)
+          : playMovie(context, _selected, null)),
+      stickyFav: _fav,
+      onStickyFav: () =>
+          setState(() => _fav = app.toggleMyList(MediaKind.movie, it.id)),
       body: ValueListenableBuilder<int>(
         valueListenable: app.progressTick,
         builder: (context, _, __) {
@@ -282,6 +306,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                 child: CastSection(
                   cast: _tmdb?.cast ?? const [],
                   fallback: toStr(info['cast']) ?? toStr(info['actors']),
+                  loading: _tmdbLoading,
                 ),
               ),
               SliverToBoxAdapter(
@@ -315,7 +340,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   ],
                 ),
               ),
-              SliverToBoxAdapter(child: MoreLikeThis(items: _related)),
+              SliverToBoxAdapter(child: MoreLikeThis(items: _related, loading: _tmdbLoading)),
               const SliverToBoxAdapter(child: SizedBox(height: 60)),
             ],
           );

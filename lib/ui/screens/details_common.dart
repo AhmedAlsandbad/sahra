@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
+import '../../data/catalog_repo.dart' show SortMode;
 import '../../data/models.dart';
 import '../../data/tmdb.dart';
+import '../../state/app_state.dart';
 import '../launcher.dart';
 import 'person.dart';
 import '../widgets/backdrop.dart';
@@ -88,20 +90,32 @@ class DetailHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (logo != null)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: compact ? 80 : 140, maxWidth: compact ? size.width - 40 : 440),
-                    child: NetImage(logo,
-                        fit: BoxFit.contain,
-                        decodeWidth: 440,
-                        alignment: AlignmentDirectional.centerStart.resolve(dir)),
-                  )
-                else
-                  BidiText(title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
-                          color: kText, shadows: Palette.current.isDark ? const [Shadow(blurRadius: 24, color: Colors.black54)] : null)),
+                // Reserved title/logo slot: the TMDB logo arriving late swaps
+                // into the same box instead of pushing meta/actions down.
+                SizedBox(
+                  height: compact ? 68 : 104,
+                  child: Align(
+                    alignment: AlignmentDirectional.bottomStart,
+                    child: logo != null
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(
+                                maxHeight: compact ? 68 : 104,
+                                maxWidth: compact ? size.width - 40 : 440),
+                            child: NetImage(logo,
+                                fit: BoxFit.contain,
+                                decodeWidth: 440,
+                                alignment: AlignmentDirectional.centerStart.resolve(dir)),
+                          )
+                        : BidiText(title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
+                                color: kText,
+                                shadows: Palette.current.isDark
+                                    ? const [Shadow(blurRadius: 24, color: Colors.black54)]
+                                    : null)),
+                  ),
+                ),
                 if (tagline != null && tagline!.isNotEmpty) ...[
                   SizedBox(height: 8),
                   BidiText(tagline!,
@@ -398,11 +412,39 @@ class SectionTitle extends StatelessWidget {
 class CastSection extends StatelessWidget {
   final List<CastMember> cast;
   final String? fallback;
-  CastSection({super.key, required this.cast, this.fallback});
+
+  /// TMDB still loading and nothing to show yet: skeleton circles instead
+  /// of the section popping in late (Skeleton honors reduced motion).
+  final bool loading;
+  CastSection({super.key, required this.cast, this.fallback, this.loading = false});
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    if (cast.isEmpty && loading && (fallback == null || fallback!.trim().isEmpty)) {
+      final side = MediaQuery.sizeOf(context).width < 600 ? 18.0 : 40.0;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SectionTitle(s.cast),
+        SizedBox(
+          height: 124,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.symmetric(horizontal: side),
+            itemCount: 8,
+            separatorBuilder: (_, __) => const SizedBox(width: Space.l),
+            itemBuilder: (_, __) => const SizedBox(
+              width: 84,
+              child: Column(children: [
+                Skeleton(width: 72, height: 72, radius: BorderRadius.all(Radius.circular(36))),
+                SizedBox(height: Space.s),
+                Skeleton(width: 64, height: 12),
+              ]),
+            ),
+          ),
+        ),
+      ]);
+    }
     if (cast.isEmpty) {
       // Provider cast is a plain "A, B, C" string: show it as avatar chips.
       final names = (fallback ?? '')
@@ -422,17 +464,25 @@ class CastSection extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: side),
             itemCount: names.length,
             separatorBuilder: (_, __) => const SizedBox(width: Space.l),
-            itemBuilder: (context, i) => SizedBox(
-              width: 84,
-              child: Column(children: [
-                _InitialAvatar(name: names[i], size: 72),
-                const SizedBox(height: Space.s),
-                BidiText(names[i],
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TypeScale.caption.copyWith(color: kText, fontSize: 12.5)),
-              ]),
+            itemBuilder: (context, i) => InkWell(
+              borderRadius: BorderRadius.circular(12),
+              // No TMDB id for provider cast: tapping searches the library
+              // for that name instead of dead-ending.
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => _NameSearchScreen(name: names[i])),
+              ),
+              child: SizedBox(
+                width: 84,
+                child: Column(children: [
+                  _InitialAvatar(name: names[i], size: 72),
+                  const SizedBox(height: Space.s),
+                  BidiText(names[i],
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TypeScale.caption.copyWith(color: kText, fontSize: 12.5)),
+                ]),
+              ),
             ),
           ),
         ),
@@ -498,35 +548,233 @@ class CastSection extends StatelessWidget {
   }
 }
 
+/// Catalog fallback for More Like This when TMDB recommendations are
+/// missing/off: same-category + same-genre titles, best rated first.
+/// Call from a prepare/load phase, never from build().
+List<MediaItem> catalogRelated(MediaItem item, {String? genreHint, int limit = 18}) {
+  final app = AppState.instance;
+  final full = app.catalog.item(item.kind, item.id) ?? item;
+  final genres = (genreHint ?? full.genre ?? '')
+      .split(RegExp(r'[,/،]'))
+      .map((g) => g.trim().toLowerCase())
+      .where((g) => g.isNotEmpty)
+      .toSet();
+  final seen = <String>{full.dedupeKey};
+  final scored = <(double, MediaItem)>[];
+  void consider(List<MediaItem> pool, double base) {
+    for (final m in pool) {
+      if (m.id == full.id || !seen.add(m.dedupeKey)) continue;
+      var score = base + (m.hasRating ? m.rating : 0);
+      final g = (m.genre ?? '').toLowerCase();
+      if (genres.isNotEmpty && genres.any(g.contains)) score += 6;
+      if (full.categoryId != null && m.categoryId == full.categoryId) score += 4;
+      scored.add((score, m));
+    }
+  }
+
+  if (full.categoryId != null) {
+    consider(
+        app.catalog.items(full.kind,
+            categoryId: full.categoryId, sort: SortMode.rating, limit: 80),
+        2);
+  }
+  consider(app.catalog.items(full.kind, sort: SortMode.rating, limit: 160), 0);
+  scored.sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final e in scored.take(limit)) e.$2];
+}
+
+/// Merge TMDB recommendations with the catalog fallback so the row is
+/// rich when TMDB knows the title and never empty when the catalog has
+/// candidates.
+List<MediaItem> mergeRelated(List<MediaItem> tmdb, List<MediaItem> fallback,
+    {int limit = 18}) {
+  final seen = <String>{};
+  final out = <MediaItem>[];
+  for (final m in [...tmdb, ...fallback]) {
+    if (seen.add(m.dedupeKey)) out.add(m);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/// Netflix-style More Like This: 16:9 backdrop cards with title, meta,
+/// two plot lines and a hover My List button.
 class MoreLikeThis extends StatelessWidget {
   final List<MediaItem> items;
-  MoreLikeThis({super.key, required this.items});
+
+  /// TMDB still loading and no fallback yet: skeleton cards.
+  final bool loading;
+  MoreLikeThis({super.key, required this.items, this.loading = false});
 
   @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return SizedBox.shrink();
     final s = S.of(context);
+    final side = MediaQuery.sizeOf(context).width < 600 ? 18.0 : 40.0;
+    if (items.isEmpty && !loading) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionTitle(s.ar ? 'ممكن يعجبك كمان' : 'More like this'),
         SizedBox(
-          height: 290,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: MediaQuery.sizeOf(context).width < 600 ? 18 : 40),
-            itemCount: items.length,
-            separatorBuilder: (_, __) => SizedBox(width: 16),
-            itemBuilder: (c, i) => SizedBox(
-              width: 160,
-              child: PosterCard(
-                item: items[i],
-                onTap: () => openItem(c, items[i]),
-              ),
-            ),
-          ),
+          height: 252,
+          child: items.isEmpty
+              ? ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.symmetric(horizontal: side),
+                  itemCount: 5,
+                  separatorBuilder: (_, __) => const SizedBox(width: 16),
+                  itemBuilder: (_, __) => const SizedBox(
+                    width: 300,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Skeleton(width: 300, height: 169),
+                      SizedBox(height: 10),
+                      Skeleton(width: 180, height: 14),
+                      SizedBox(height: 8),
+                      Skeleton(width: 240, height: 12),
+                    ]),
+                  ),
+                )
+              : ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: side),
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 16),
+                  itemBuilder: (c, i) => _RelatedCard(item: items[i]),
+                ),
         ),
       ],
+    );
+  }
+}
+
+class _RelatedCard extends StatefulWidget {
+  final MediaItem item;
+  const _RelatedCard({required this.item});
+
+  @override
+  State<_RelatedCard> createState() => _RelatedCardState();
+}
+
+class _RelatedCardState extends State<_RelatedCard> {
+  final app = AppState.instance;
+  bool _hover = false;
+  late bool _fav = app.catalog.isFavorite(widget.item.kind, widget.item.id);
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final it = widget.item;
+    final meta = [
+      if (it.year != null) it.year!,
+      if (it.hasRating) '★ ${it.rating.toStringAsFixed(1)}',
+      if ((it.genre ?? '').isNotEmpty) it.genre!.split(RegExp(r'[,/،]')).first.trim(),
+    ].join(' · ');
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: SizedBox(
+        width: 300,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Stack(children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => openItem(context, it),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 300,
+                  height: 169,
+                  child: NetImage(it.backdrop ?? it.image,
+                      decodeWidth: 300, fallbackText: it.title),
+                ),
+              ),
+            ),
+            PositionedDirectional(
+              top: 8,
+              end: 8,
+              child: AnimatedOpacity(
+                opacity: _hover || _fav ? 1 : 0,
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 150),
+                child: Tooltip(
+                  message: _fav ? s.removeFav : s.addFav,
+                  child: IconButton.filledTonal(
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xB3000000),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+                      fixedSize: const Size(38, 38),
+                    ),
+                    icon: Icon(_fav ? Icons.check_rounded : Icons.add_rounded,
+                        color: _fav ? kAccent : kOnMedia, size: 20),
+                    onPressed: () =>
+                        setState(() => _fav = app.toggleMyList(it.kind, it.id)),
+                  ),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () => openItem(context, it),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              BidiText(it.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              if (meta.isNotEmpty)
+                Text(meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: kMuted)),
+              if ((it.plot ?? '').trim().isNotEmpty)
+                BidiText(it.plot!.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12.5, height: 1.35, color: kText.withValues(alpha: 0.78))),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Library search for a provider-cast name (no TMDB id to open a person
+/// page with): results grid reusing the catalog FTS search.
+class _NameSearchScreen extends StatelessWidget {
+  final String name;
+  const _NameSearchScreen({required this.name});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final results = AppState.instance.catalog
+        .search(name, limit: 60)
+        .where((m) => m.kind != MediaKind.live)
+        .toList();
+    return Scaffold(
+      appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: BidiText(name)),
+      body: results.isEmpty
+          ? Center(
+              child: Text(
+                  s.ar
+                      ? 'مفيش نتائج في اشتراكك عن الاسم ده'
+                      : 'No results in your library for this name',
+                  style: TextStyle(color: kMuted)))
+          : GridView.builder(
+              padding: const EdgeInsets.fromLTRB(40, 16, 40, 60),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 180,
+                  mainAxisExtent: 300,
+                  crossAxisSpacing: 16,
+                  mainAxisSpacing: 20),
+              itemCount: results.length,
+              itemBuilder: (c, i) =>
+                  PosterCard(item: results[i], onTap: () => openItem(c, results[i])),
+            ),
     );
   }
 }
@@ -570,14 +818,68 @@ void openRelated(BuildContext context, MediaItem item) => openItem(context, item
 
 
 /// Detail page shell: the back button stays pinned while the page scrolls,
-/// and Esc / Backspace / the mouse "back" button also go back.
-class DetailScaffold extends StatelessWidget {
+/// Esc / Backspace / the mouse "back" button also go back, and once the
+/// hero scrolls past a sticky mini-header (title + Play + My List) slides
+/// in so the primary actions are never lost (Apple TV / Netflix style).
+class DetailScaffold extends StatefulWidget {
   final Widget body;
-  const DetailScaffold({super.key, required this.body});
+
+  /// Scroll controller of [body]'s CustomScrollView; enables the sticky bar.
+  final ScrollController? controller;
+  final String? stickyTitle;
+  final String? stickyLogo;
+  final String? stickyPlayLabel;
+  final VoidCallback? onStickyPlay;
+  final bool stickyFav;
+  final VoidCallback? onStickyFav;
+  const DetailScaffold({
+    super.key,
+    required this.body,
+    this.controller,
+    this.stickyTitle,
+    this.stickyLogo,
+    this.stickyPlayLabel,
+    this.onStickyPlay,
+    this.stickyFav = false,
+    this.onStickyFav,
+  });
+
+  @override
+  State<DetailScaffold> createState() => _DetailScaffoldState();
+}
+
+class _DetailScaffoldState extends State<DetailScaffold> {
+  bool _showSticky = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    widget.controller?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final c = widget.controller;
+    if (c == null || !c.hasClients) return;
+    final size = MediaQuery.sizeOf(context);
+    final compact = size.width < 600;
+    final heroH = compact
+        ? (size.height * 0.78).clamp(480.0, 620.0)
+        : (size.height * 0.68).clamp(420.0, 720.0);
+    final show = c.offset > heroH - 140;
+    if (show != _showSticky) setState(() => _showSticky = show);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final s = S.of(context);
     void back() => Navigator.of(context).maybePop();
+    final hasSticky = widget.controller != null && widget.stickyTitle != null;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): back,
@@ -591,7 +893,84 @@ class DetailScaffold extends StatelessWidget {
           },
           child: Scaffold(
             body: Stack(children: [
-              Positioned.fill(child: body),
+              Positioned.fill(child: widget.body),
+              if (hasSticky)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    ignoring: !_showSticky,
+                    child: AnimatedSlide(
+                      offset: _showSticky ? Offset.zero : const Offset(0, -1),
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                      child: AnimatedOpacity(
+                        opacity: _showSticky ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: kBg.withValues(alpha: 0.94),
+                            border: Border(
+                                bottom: BorderSide(color: kFg.withValues(alpha: 0.10))),
+                          ),
+                          child: SafeArea(
+                            bottom: false,
+                            child: Padding(
+                              // Start padding clears the pinned back button.
+                              padding: const EdgeInsetsDirectional.fromSTEB(76, 8, 20, 8),
+                              child: Row(children: [
+                                if (widget.stickyLogo != null)
+                                  ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxHeight: 34, maxWidth: 150),
+                                    child: NetImage(widget.stickyLogo,
+                                        fit: BoxFit.contain, decodeWidth: 300),
+                                  )
+                                else
+                                  Flexible(
+                                    child: BidiText(widget.stickyTitle!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontSize: 17, fontWeight: FontWeight.w700)),
+                                  ),
+                                const Spacer(),
+                                if (widget.onStickyFav != null)
+                                  Tooltip(
+                                    message: widget.stickyFav ? s.removeFav : s.addFav,
+                                    child: IconButton(
+                                      icon: Icon(
+                                          widget.stickyFav
+                                              ? Icons.check_rounded
+                                              : Icons.add_rounded,
+                                          color: widget.stickyFav ? kAccent : kText),
+                                      onPressed: widget.onStickyFav,
+                                    ),
+                                  ),
+                                if (widget.onStickyPlay != null) ...[
+                                  const SizedBox(width: 8),
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                        backgroundColor: kText, foregroundColor: kBg),
+                                    onPressed: widget.onStickyPlay,
+                                    icon: Icon(macIcon(Icons.play_arrow_rounded), size: 20),
+                                    label: Text(widget.stickyPlayLabel ?? s.play,
+                                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  ),
+                                ],
+                              ]),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               PositionedDirectional(
                 top: 16,
                 start: 16,
