@@ -290,11 +290,19 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    // Build each tab on first visit only, at every width: eagerly building
+    // all six ran Home's row queries, both Browse reloads, Live's reload,
+    // Search and Settings before the first frame on desktop. Once visited a
+    // tab stays in the stack (state retained), but TickerMode stops its
+    // animations — and ticker-gated timers like the home hero carousel —
+    // while it is offscreen.
     final pages = IndexedStack(
       index: _Tab.values.indexOf(_tab),
       children: [for (final t in _Tab.values)
-        if (MediaQuery.sizeOf(context).width >= 760 || _visited.contains(t)) _pages[t]!
-        else const SizedBox.shrink()],
+        if (_visited.contains(t))
+          TickerMode(enabled: t == _tab, child: _pages[t]!)
+        else
+          const SizedBox.shrink()],
     );
 
     return CallbackShortcuts(
