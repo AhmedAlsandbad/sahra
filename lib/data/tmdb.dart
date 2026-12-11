@@ -1,8 +1,8 @@
-import 'dart:convert';
-
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../core/db.dart';
+import '../core/json_isolate.dart';
 import '../core/normalize.dart';
 import 'catalog_repo.dart';
 import 'models.dart';
@@ -98,6 +98,178 @@ class TmdbInfo {
   });
 }
 
+/// Copies only [keys] that are present (and non-null) from [m].
+Map<String, dynamic> _pick(Map m, List<String> keys) => {
+      for (final k in keys)
+        if (m[k] != null) k: m[k],
+    };
+
+List<Map<String, dynamic>> _pickList(dynamic v, List<String> keys, {int? take}) {
+  if (v is! List) return const [];
+  final maps = v.whereType<Map>();
+  return (take == null ? maps : maps.take(take)).map((m) => _pick(m, keys)).toList();
+}
+
+/// Strips a raw TMDB movie/tv payload (with appended credits,
+/// recommendations, similar, images, release_dates, content_ratings) down to
+/// exactly the fields [TmdbService.parseTitlePayload] reads, so the details
+/// cache stores a fraction of the original bytes. Parse output is unchanged:
+/// the one logo the parser would pick for [language] is kept, cast is capped
+/// at the parser's 20, crew keeps only directors, and certification blocks
+/// keep only the winning region/entry the parser would select.
+Map<String, dynamic> stripTmdbTitlePayload(Map<String, dynamic> j, String language) {
+  final out = _pick(j, const [
+    'id',
+    'backdrop_path',
+    'poster_path',
+    'overview',
+    'runtime',
+    'vote_average',
+    'vote_count',
+    'tagline',
+    'status',
+    'original_language',
+    'original_title',
+    'original_name',
+    'release_date',
+    'first_air_date',
+    'last_air_date',
+  ]);
+  // Genres: parser stringifies name even when missing, so keep the key.
+  if (j['genres'] is List) {
+    out['genres'] = (j['genres'] as List)
+        .whereType<Map>()
+        .map((g) => <String, dynamic>{'name': g['name']})
+        .toList();
+  }
+  if (j['episode_run_time'] is List && (j['episode_run_time'] as List).isNotEmpty) {
+    out['episode_run_time'] = [(j['episode_run_time'] as List).first];
+  }
+  out['created_by'] = _pickList(j['created_by'], const ['name']);
+  out['networks'] = _pickList(j['networks'], const ['name']);
+
+  final images = j['images'];
+  if (images is Map && images['logos'] is List) {
+    final logos = (images['logos'] as List).whereType<Map>().toList();
+    Map? pick = logos.cast<Map?>().firstWhere((l) => l?['iso_639_1'] == language, orElse: () => null);
+    pick ??= logos.cast<Map?>().firstWhere((l) => l?['iso_639_1'] == 'en', orElse: () => null);
+    pick ??= logos.isNotEmpty ? logos.first : null;
+    if (pick != null) {
+      out['images'] = {
+        'logos': [_pick(pick, const ['iso_639_1', 'file_path'])],
+      };
+    }
+  }
+
+  final credits = j['credits'];
+  if (credits is Map) {
+    out['credits'] = {
+      'cast': _pickList(credits['cast'], const ['name', 'character', 'profile_path', 'id'], take: 20),
+      if (credits['crew'] is List)
+        'crew': (credits['crew'] as List)
+            .whereType<Map>()
+            .where((c) => c['job'] == 'Director')
+            .map((c) => _pick(c, const ['name', 'job']))
+            .toList(),
+    };
+  }
+
+  for (final key in ['recommendations', 'similar']) {
+    final block = j[key];
+    if (block is Map && block['results'] is List) {
+      out[key] = {
+        'results': _pickList(block['results'], const [
+          'id',
+          'title',
+          'name',
+          'original_title',
+          'original_name',
+          'release_date',
+          'first_air_date',
+          'vote_average',
+        ]),
+      };
+    }
+  }
+
+  // Certification: keep only the region/entry the parser's US-first scan
+  // would land on, in each block, so its selection logic is untouched.
+  final releaseDates = j['release_dates'];
+  if (releaseDates is Map && releaseDates['results'] is List) {
+    final regions = (releaseDates['results'] as List).whereType<Map>().toList()
+      ..sort((a, b) => (a['iso_3166_1'] == 'US' ? 0 : 1).compareTo(b['iso_3166_1'] == 'US' ? 0 : 1));
+    for (final region in regions) {
+      final dates = region['release_dates'];
+      if (dates is! List) continue;
+      final winner =
+          dates.whereType<Map>().cast<Map?>().firstWhere((d) => toStr(d?['certification']) != null, orElse: () => null);
+      if (winner != null) {
+        out['release_dates'] = {
+          'results': [
+            {
+              'iso_3166_1': region['iso_3166_1'],
+              'release_dates': [_pick(winner, const ['certification'])],
+            },
+          ],
+        };
+        break;
+      }
+    }
+  }
+  final contentRatings = j['content_ratings'];
+  if (contentRatings is Map && contentRatings['results'] is List) {
+    final regions = (contentRatings['results'] as List).whereType<Map>().toList()
+      ..sort((a, b) => (a['iso_3166_1'] == 'US' ? 0 : 1).compareTo(b['iso_3166_1'] == 'US' ? 0 : 1));
+    final winner =
+        regions.cast<Map?>().firstWhere((r) => toStr(r?['rating']) != null, orElse: () => null);
+    if (winner != null) {
+      out['content_ratings'] = {
+        'results': [_pick(winner, const ['iso_3166_1', 'rating'])],
+      };
+    }
+  }
+  return out;
+}
+
+/// Strips a raw TMDB season payload to the episode fields the app reads
+/// (number, still, name, overview). Runtime/air_date are not read anywhere,
+/// so they are dropped too.
+Map<String, dynamic> stripTmdbSeasonPayload(Map<String, dynamic> j) => {
+      if (j['episodes'] is List)
+        'episodes': _pickList(j['episodes'], const ['episode_number', 'still_path', 'name', 'overview']),
+    };
+
+/// Strips a raw TMDB person payload (with combined_credits) to the fields
+/// the person page reads. Crew credits are dropped entirely (never shown);
+/// cast keeps popularity because filmography is sorted by it.
+Map<String, dynamic> stripTmdbPersonPayload(Map<String, dynamic> j) {
+  final out = _pick(j, const [
+    'name',
+    'profile_path',
+    'biography',
+    'birthday',
+    'place_of_birth',
+    'known_for_department',
+  ]);
+  final credits = j['combined_credits'];
+  if (credits is Map && credits['cast'] is List) {
+    out['combined_credits'] = {
+      'cast': _pickList(credits['cast'], const [
+        'id',
+        'title',
+        'name',
+        'original_title',
+        'original_name',
+        'release_date',
+        'first_air_date',
+        'media_type',
+        'popularity',
+      ]),
+    };
+  }
+  return out;
+}
+
 /// TMDB enrichment: HD art, title logos, cast photos and recommendations.
 /// Optional — only active once the user pastes a free API key.
 class TmdbService {
@@ -126,7 +298,7 @@ class TmdbService {
       if (bearer) 'Authorization': 'Bearer $key',
     }).timeout(const Duration(seconds: 20));
     if (r.statusCode != 200) return null;
-    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    return await decodeJsonBytesAsync(r.bodyBytes) as Map<String, dynamic>;
   }
 
   /// Null when the key works, otherwise a short reason.
@@ -172,7 +344,9 @@ class TmdbService {
   }) async {
     if (!enabled) return null;
     try {
-      final raw = await catalog.details('tmdb:v2:$type:$cacheKey:$language', () async {
+      // v3: payloads are stripped to parsed fields before caching (see
+      // stripTmdbTitlePayload); older entries simply miss and refetch.
+      final raw = await catalog.details('tmdb:v3:$type:$cacheKey:$language', () async {
         var id = toInt(tmdbId);
         if (id == null || id <= 0) id = await _findId(type, title, year);
         if (id == null) return <String, dynamic>{'_none': true};
@@ -181,16 +355,17 @@ class TmdbService {
           'append_to_response': 'credits,recommendations,similar,images,release_dates,content_ratings',
           'include_image_language': '$language,en,null',
         });
-        return j ?? <String, dynamic>{'_none': true};
+        return j == null ? <String, dynamic>{'_none': true} : stripTmdbTitlePayload(j, language);
       }, maxAge: const Duration(days: 7));
       if (raw['_none'] == true) return null;
-      return _parse(raw, type, language);
+      return parseTitlePayload(raw, type, language);
     } catch (_) {
       return null;
     }
   }
 
-  TmdbInfo _parse(Map<String, dynamic> j, String type, String language) {
+  @visibleForTesting
+  static TmdbInfo parseTitlePayload(Map<String, dynamic> j, String type, String language) {
     String? path(dynamic v) => toStr(v);
 
     String? logo;
@@ -314,28 +489,67 @@ class TmdbService {
     );
   }
 
+  @visibleForTesting
+  static Map<int, ({String? still, String? name, String? overview})> parseSeasonPayload(
+      Map<String, dynamic> j) {
+    if (j['episodes'] is! List) return const {};
+    final out = <int, ({String? still, String? name, String? overview})>{};
+    for (final e in (j['episodes'] as List).whereType<Map>()) {
+      final n = toInt(e['episode_number']);
+      if (n == null) continue;
+      final still = toStr(e['still_path']);
+      out[n] = (
+        still: still == null ? null : img(still, 'w500'),
+        name: toStr(e['name']),
+        overview: toStr(e['overview']),
+      );
+    }
+    return out;
+  }
+
+  @visibleForTesting
+  static PersonInfo parsePersonPayload(Map<String, dynamic> j, int id) {
+    final movies = <TmdbRef>[];
+    final shows = <TmdbRef>[];
+    final credits = j['combined_credits'];
+    if (credits is Map && credits['cast'] is List) {
+      final list = (credits['cast'] as List).whereType<Map>().toList()
+        ..sort((a, b) => ((b['popularity'] as num?) ?? 0).compareTo((a['popularity'] as num?) ?? 0));
+      for (final c in list) {
+        final cid = toInt(c['id']);
+        final t = toStr(c['title']) ?? toStr(c['name']);
+        if (cid == null || t == null) continue;
+        final ref = TmdbRef(cid, t, toStr(c['original_title']) ?? toStr(c['original_name']),
+            extractYear(toStr(c['release_date']) ?? toStr(c['first_air_date'])));
+        (c['media_type'] == 'tv' ? shows : movies).add(ref);
+      }
+    }
+    final p = toStr(j['profile_path']);
+    return PersonInfo(
+      id: id,
+      name: toStr(j['name']) ?? '',
+      photo: p == null ? null : img(p, 'h632'),
+      bio: toStr(j['biography']),
+      birthday: toStr(j['birthday']),
+      place: toStr(j['place_of_birth']),
+      department: toStr(j['known_for_department']),
+      movies: movies,
+      shows: shows,
+    );
+  }
+
   /// Episode stills, names and synopses for one season (episode number -> data).
   Future<Map<int, ({String? still, String? name, String? overview})>> season(
       int tvId, int seasonNumber, String language) async {
     if (!enabled || tvId <= 0) return const {};
     try {
-      final j = await catalog.details('tmdb:season:$tvId:$seasonNumber:$language', () async {
+      // v2: stripped payload (see stripTmdbSeasonPayload).
+      final j = await catalog.details('tmdb:season:v2:$tvId:$seasonNumber:$language', () async {
         final r = await _get('/tv/$tvId/season/$seasonNumber', {'language': language == 'ar' ? 'ar' : 'en-US'});
-        return r ?? <String, dynamic>{'_none': true};
+        return r == null ? <String, dynamic>{'_none': true} : stripTmdbSeasonPayload(r);
       }, maxAge: const Duration(days: 3));
-      if (j['_none'] == true || j['episodes'] is! List) return const {};
-      final out = <int, ({String? still, String? name, String? overview})>{};
-      for (final e in (j['episodes'] as List).whereType<Map>()) {
-        final n = toInt(e['episode_number']);
-        if (n == null) continue;
-        final still = toStr(e['still_path']);
-        out[n] = (
-          still: still == null ? null : img(still, 'w500'),
-          name: toStr(e['name']),
-          overview: toStr(e['overview']),
-        );
-      }
-      return out;
+      if (j['_none'] == true) return const {};
+      return parseSeasonPayload(j);
     } catch (_) {
       return const {};
     }
@@ -345,7 +559,7 @@ class TmdbService {
   Future<PersonInfo?> person(int id, String language) async {
     if (!enabled) return null;
     try {
-      final j = await catalog.details('tmdb:person:$id:$language', () async {
+      final j = await catalog.details('tmdb:person:v2:$id:$language', () async {
         final r = await _get('/person/$id', {
           'language': language == 'ar' ? 'ar' : 'en-US',
           'append_to_response': 'combined_credits',
@@ -356,37 +570,12 @@ class TmdbService {
           final en = await _get('/person/$id', {'language': 'en-US'});
           if (en != null) r['biography'] = en['biography'];
         }
-        return r;
+        // v2: stripped payload (see stripTmdbPersonPayload), after the
+        // biography fallback above has had its chance to fill the bio.
+        return stripTmdbPersonPayload(r);
       }, maxAge: const Duration(days: 30));
       if (j['_none'] == true) return null;
-
-      final movies = <TmdbRef>[];
-      final shows = <TmdbRef>[];
-      final credits = j['combined_credits'];
-      if (credits is Map && credits['cast'] is List) {
-        final list = (credits['cast'] as List).whereType<Map>().toList()
-          ..sort((a, b) => ((b['popularity'] as num?) ?? 0).compareTo((a['popularity'] as num?) ?? 0));
-        for (final c in list) {
-          final cid = toInt(c['id']);
-          final t = toStr(c['title']) ?? toStr(c['name']);
-          if (cid == null || t == null) continue;
-          final ref = TmdbRef(cid, t, toStr(c['original_title']) ?? toStr(c['original_name']),
-              extractYear(toStr(c['release_date']) ?? toStr(c['first_air_date'])));
-          (c['media_type'] == 'tv' ? shows : movies).add(ref);
-        }
-      }
-      final p = toStr(j['profile_path']);
-      return PersonInfo(
-        id: id,
-        name: toStr(j['name']) ?? '',
-        photo: p == null ? null : img(p, 'h632'),
-        bio: toStr(j['biography']),
-        birthday: toStr(j['birthday']),
-        place: toStr(j['place_of_birth']),
-        department: toStr(j['known_for_department']),
-        movies: movies,
-        shows: shows,
-      );
+      return parsePersonPayload(j, id);
     } catch (_) {
       return null;
     }
