@@ -70,8 +70,9 @@ class EpgRepo {
   }
 
   /// Makes sure the given channels have fresh EPG, a few requests at a time.
-  Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6}) async {
-    final todo = ids.where((id) => !_fresh(id)).toList();
+  /// [force] refetches even fresh channels (the guide's Refresh action).
+  Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6, bool force = false}) async {
+    final todo = force ? List<int>.of(ids) : ids.where((id) => !_fresh(id)).toList();
     var i = 0;
     Future<void> worker() async {
       while (i < todo.length) {
@@ -105,6 +106,33 @@ class EpgRepo {
       .map(_row)
       .toList();
 
+  /// Whole guide page in one query: programmes per channel id (empty list
+  /// for channels with no guide data in the window).
+  Map<int, List<EpgProgram>> forChannels(List<int> ids, DateTime from, DateTime to) {
+    final out = <int, List<EpgProgram>>{for (final id in ids) id: []};
+    if (ids.isEmpty) return out;
+    final rows = db.raw.select(
+      'SELECT * FROM epg WHERE stream_id IN (${List.filled(ids.length, '?').join(',')}) '
+      'AND stop > ? AND start < ? ORDER BY stream_id, start',
+      [...ids, from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
+    );
+    for (final r in rows) {
+      out[r['stream_id'] as int]?.add(_row(r));
+    }
+    return out;
+  }
+
+  /// When any of [ids] last got guide data, for the guide's empty state.
+  DateTime? lastFetched(List<int> ids) {
+    if (ids.isEmpty) return null;
+    final r = db.raw.select(
+      'SELECT MAX(fetched_at) AS m FROM epg_fetch WHERE stream_id IN (${List.filled(ids.length, '?').join(',')})',
+      ids,
+    );
+    final m = r.isEmpty ? null : r.first['m'];
+    return m is int ? DateTime.fromMillisecondsSinceEpoch(m) : null;
+  }
+
   /// Programmes on the given channels whose (normalised) title contains any
   /// of [terms], from now on.
   List<EpgProgram> search(List<int> channels, List<String> terms, {Duration horizon = const Duration(days: 7)}) {
@@ -131,12 +159,12 @@ class EpgRepo {
 
 /// Fetches EPG for [ids] on a background isolate (JSON parsing of hundreds
 /// of channels never touches the UI thread).
-Future<void> refreshEpgInBackground(String dbPath, Account account, List<int> ids) {
+Future<void> refreshEpgInBackground(String dbPath, Account account, List<int> ids, {bool force = false}) {
   if (ids.isEmpty) return Future.value();
   return Isolate.run(() async {
     final db = Db.open(dbPath);
     try {
-      await EpgRepo(db).ensure(XtreamApi(account), ids);
+      await EpgRepo(db).ensure(XtreamApi(account), ids, force: force);
     } finally {
       db.raw.dispose();
     }
