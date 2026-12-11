@@ -77,10 +77,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _naturalTicks = 0;
   bool _showSkip = false;
   bool _showNext = false;
+  bool _showCredits = false;
+  int? _creditsStartMs;
   bool _autoplayCancelled = false;
   bool _autoSkipped = false;
-  bool _adjustIntro = false;
-  Timer? _adjustTimer;
 
   // Picture / audio preferences (persisted)
   late BoxFit _fit = switch (app.db.getKv('video_fit')) { 'cover' => BoxFit.cover, 'fill' => BoxFit.fill, _ => BoxFit.contain };
@@ -104,6 +104,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _swipeSteps = 0;
   String? _toast;
   Timer? _toastTimer;
+
+  // Transient center/side feedback (play pulse, seek ripple, level bars).
+  // A ValueNotifier so feedback never rebuilds the whole player.
+  final ValueNotifier<_Feedback?> _feedback = ValueNotifier(null);
+  Timer? _feedbackTimer;
+  int _seekAccum = 0;
+  Timer? _seekAccumTimer;
+  Offset? _doubleTapPos;
 
   @override
   void initState() {
@@ -420,10 +428,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _autoSkipped = false;
     _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
     _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
-    if (_showSkip || _showNext) {
+    _creditsStartMs = null;
+    if (_showSkip || _showNext || _showCredits) {
       setState(() {
         _showSkip = false;
         _showNext = false;
+        _showCredits = false;
       });
     }
 
@@ -596,7 +606,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _poke();
       } else {
         _hideTimer?.cancel();
-    _adjustTimer?.cancel();
         setState(() => _chrome = true);
       }
     }
@@ -644,21 +653,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     final dur = player.state.duration.inMilliseconds;
     final intro = _introEndMs;
-    final skip = pos > 3000 &&
-        (intro != null
-            ? isInsideIntro(pos, _introStartMs ?? 0, intro)
-            : pos < 5 * 60 * 1000);
-    final next = current.queue.isNotEmpty && dur > 0 && dur - pos <= 30000 && dur - pos > 0;
-    if (skip && intro != null && !_autoSkipped && _autoSkipPref) {
+    // Skip-intro only with known timing (chapter/learned). We no longer
+    // guess "+85s" for the first five minutes: a wrong jump is worse
+    // than no button, and manual jumps still teach the timing above.
+    final skip = intro != null && pos > 3000 && isInsideIntro(pos, _introStartMs ?? 0, intro);
+    final creditsAt = _creditsStartMs;
+    final credits = creditsAt != null && pos >= creditsAt && dur > 0 && dur - pos > 3000;
+    // Up-next: at the credits chapter when known, else the last 15s.
+    final nextAt = creditsAt ?? (dur > 0 ? dur - 15000 : null);
+    final next = current.queue.isNotEmpty && dur > 0 && nextAt != null &&
+        pos >= nextAt && dur - pos > 0;
+    if (skip && !_autoSkipped && _autoSkipPref) {
       _autoSkipped = true;
       _skipIntro();
       _flash(S.of(context).ar ? 'تم تخطي المقدمة' : 'Intro skipped');
       return;
     }
-    if (skip != _showSkip || next != _showNext) {
+    if (skip != _showSkip || next != _showNext || credits != _showCredits) {
       setState(() {
         _showSkip = skip;
         _showNext = next;
+        _showCredits = credits;
       });
     }
   }
@@ -673,34 +688,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _skipIntro() async {
-    final pos = player.state.position.inMilliseconds;
-    final learned = _introEndMs != null;
-    final target = _introEndMs ?? (pos + 85000);
-    if (!learned) _learnIntro(pos, target);
+    final target = _introEndMs;
+    if (target == null) return; // known timing only, never a guessed jump
     _naturalTicks = 0;
     await player.seek(Duration(milliseconds: target));
-    if (!learned) {
-      // First time for this show: let the user nudge the end point once.
-      _adjustTimer?.cancel();
-      setState(() => _adjustIntro = true);
-      _adjustTimer = Timer(const Duration(seconds: 12), () {
-        if (mounted) setState(() => _adjustIntro = false);
-      });
-    }
   }
 
-  void _nudgeIntro(int seconds) {
-    final cur = _introEndMs ?? player.state.position.inMilliseconds;
-    final start = _introStartMs ?? 0;
-    final next = (cur + seconds * 1000).clamp(start + 1000, 15 * 60 * 1000);
-    _learnIntro(start, next);
-    _naturalTicks = 0;
-    player.seek(Duration(milliseconds: next));
-    _adjustTimer?.cancel();
-    _adjustTimer = Timer(const Duration(seconds: 10), () {
-      if (mounted) setState(() => _adjustIntro = false);
-    });
-    setState(() {});
+  /// Skip the closing credits: straight to the next episode when queued,
+  /// otherwise to the very end (which triggers the finished state).
+  void _skipCredits() {
+    if (current.queue.isNotEmpty) {
+      _playNext();
+    } else {
+      final dur = player.state.duration;
+      if (dur > Duration.zero) unawaited(_seekTo(dur - const Duration(milliseconds: 500)));
+    }
   }
 
   /// Many MKV releases mark the opening with chapters ("Intro", "Opening",
@@ -712,18 +714,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final dynamic native = player.platform;
       final count = int.tryParse('${await native.getProperty('chapter-list/count')}') ?? 0;
       if (count < 2) return;
-      final re = RegExp(r'intro|opening|^op$|^op\b|title sequence|credits? open|مقدمة|مقدمه|تتر|شارة', caseSensitive: false);
-      for (var i = 0; i < count - 1; i++) {
+      final introRe = RegExp(r'intro|opening|^op$|^op\b|title sequence|credits? open|مقدمة|مقدمه|تتر|شارة', caseSensitive: false);
+      final creditsRe = RegExp(r'credits?|ending|^ed$|^ed\b|outro|نهاية|النهاية|تتر النهاية', caseSensitive: false);
+      final durSec = player.state.duration.inSeconds;
+      for (var i = 0; i < count; i++) {
         final title = '${await native.getProperty('chapter-list/$i/title')}';
-        if (!re.hasMatch(title.trim())) continue;
         final start = double.tryParse('${await native.getProperty('chapter-list/$i/time')}');
-        final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
-        if (start == null || next == null || start < 0 || next <= start || next > 15 * 60) return;
+        if (start == null || start < 0) continue;
         if (session != _session || _closing) return;
-        // Chapter data applies to this file and takes precedence over learned timings.
-        _introStartMs = (start * 1000).round();
-        _introEndMs = (next * 1000).round();
-        return;
+        if (i < count - 1 && start < 15 * 60 && introRe.hasMatch(title.trim())) {
+          final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
+          if (next == null || next <= start || next > 15 * 60) continue;
+          // Chapter data applies to this file and takes precedence over learned timings.
+          _introStartMs = (start * 1000).round();
+          _introEndMs = (next * 1000).round();
+        } else if (creditsRe.hasMatch(title.trim()) && start > 60 &&
+            (durSec <= 0 || start < durSec - 3)) {
+          // A credits/ending chapter near the end: enables Skip credits
+          // and brings the up-next card up as credits start.
+          _creditsStartMs = (start * 1000).round();
+        }
       }
     } catch (_) {}
   }
@@ -828,10 +838,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       setState(() {
         _showNext = false;
         _showSkip = false;
+        _showCredits = false;
         _chrome = true;
         _episodesOpen = false;
         _panel = false;
-        _adjustIntro = false;
       });
       // Finished the last available episode: offer to rate the show.
       if (current.queue.isEmpty) unawaited(_askTraktRating(show: true));
@@ -859,7 +869,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Remember user pauses so a paused live channel is never "reconnected".
     _userPaused = player.state.playing;
     if (!_userPaused) _live.resumed(DateTime.now());
+    _showFeedback(_Feedback(
+      icon: _userPaused ? Icons.pause_rounded : Icons.play_arrow_rounded,
+      align: Alignment.center,
+    ));
     unawaited(player.playOrPause());
+  }
+
+  void _showFeedback(_Feedback f, {Duration hold = const Duration(milliseconds: 650)}) {
+    _feedbackTimer?.cancel();
+    _feedback.value = f;
+    _feedbackTimer = Timer(hold, () => _feedback.value = null);
+  }
+
+  /// Double-tap seek with an accumulating label (+10s, +20s, +30s...).
+  void _doubleTapSeek(int dir) {
+    if (current.isLive || _ended) return;
+    if (_seekAccum == 0 || _seekAccum.sign != dir) _seekAccum = 0;
+    _seekAccum += dir * 10;
+    _seekBy(dir * 10);
+    _showFeedback(
+      _Feedback(
+        icon: dir > 0 ? Icons.forward_10_rounded : Icons.replay_10_rounded,
+        label: '${_seekAccum > 0 ? '+' : ''}${_seekAccum}s',
+        align: dir > 0 ? const Alignment(0.62, 0) : const Alignment(-0.62, 0),
+        ripple: true,
+      ),
+      hold: const Duration(milliseconds: 800),
+    );
+    _seekAccumTimer?.cancel();
+    _seekAccumTimer = Timer(const Duration(milliseconds: 900), () => _seekAccum = 0);
+    _poke();
   }
 
   void _replayEpisode() {
@@ -908,6 +948,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _watchdog?.cancel();
     _saveTimer?.cancel();
     _toastTimer?.cancel();
+    _feedbackTimer?.cancel();
+    _seekAccumTimer?.cancel();
+    _feedback.dispose();
     _hideTimer?.cancel();
     _episodeScroll.dispose();
     _epgTimer?.cancel();
@@ -1295,11 +1338,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.channelUp): () => _zap(-1),
         const SingleActivator(LogicalKeyboardKey.channelDown): () => _zap(1),
         const SingleActivator(LogicalKeyboardKey.keyS): () {
-          if (_showSkip) _skipIntro();
+          if (_showSkip) {
+            _skipIntro();
+          } else if (_showCredits) {
+            _skipCredits();
+          }
         },
       };
 
   // ------------------------------------------------------ picture & sound
+
+  /// Icon + level-bar feedback for volume/brightness (no emoji toasts).
+  void _flashLevel(IconData icon, String label, double fraction) {
+    _showFeedback(_Feedback(icon: icon, label: label, level: fraction.clamp(0.0, 1.0), align: Alignment.center),
+        hold: const Duration(milliseconds: 900));
+  }
 
   void _flash(String text) {
     _toastTimer?.cancel();
@@ -1318,7 +1371,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
     if (!mounted) return;
     if (flash) {
-      _flash('☀  ${_brightness >= 0 ? '+' : ''}${_brightness.round()}');
+      _flashLevel(Icons.brightness_6_rounded, '${_brightness >= 0 ? '+' : ''}${_brightness.round()}', (_brightness + 60) / 120);
     } else {
       setState(() {});
     }
@@ -1378,7 +1431,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (!mounted) return;
     if (flash) {
-      _flash('${_volume == 0 ? '🔇' : '🔊'}  ${_volume.round()}%');
+      _flashLevel(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, '${_volume.round()}%', _volume / 100);
     } else {
       setState(() {});
     }
@@ -1659,7 +1712,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _onSurfaceTap,
-                    onDoubleTap: _desktop ? () => _toggleFullscreen() : null,
+                    onDoubleTapDown: (d) => _doubleTapPos = d.localPosition,
+                    onDoubleTap: () {
+                      if (_anyPanel) return;
+                      final w = MediaQuery.sizeOf(context).width;
+                      final x = _doubleTapPos?.dx ?? w / 2;
+                      if (!current.isLive && x < w / 3) {
+                        _doubleTapSeek(-1);
+                      } else if (!current.isLive && x > w * 2 / 3) {
+                        _doubleTapSeek(1);
+                      } else if (_desktop) {
+                        _toggleFullscreen();
+                      } else {
+                        _togglePlayback();
+                        _poke();
+                      }
+                    },
                     child: const SizedBox.expand(),
                   ),
                   ),
@@ -1677,6 +1745,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           )
                         : const SizedBox.shrink(),
                   ),
+                  // Transient feedback: play/pause pulse, seek ripple, level bars.
+                  IgnorePointer(child: _FeedbackLayer(_feedback)),
                   IgnorePointer(
                     ignoring: !showUi || showEnding,
                     child: AnimatedOpacity(
@@ -1709,21 +1779,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               key: ValueKey(('next', nextEpisode.id)),
                               stream: player.stream.position.map(_secondsUntilEnd).distinct(),
                               initialData: _secondsUntilEnd(player.state.position),
-                              builder: (context, snapshot) => _UpNextCard(
-                                next: nextEpisode,
-                                secondsLeft: snapshot.data ?? 0,
-                                onPlay: _playNext,
-                                onCancel: () => setState(() => _autoplayCancelled = true),
-                              ),
+                              builder: (context, snapshot) {
+                                final durMs = player.state.duration.inMilliseconds;
+                                final windowSec = _creditsStartMs != null && durMs > _creditsStartMs!
+                                    ? ((durMs - _creditsStartMs!) / 1000).ceil()
+                                    : 15;
+                                return _UpNextCard(
+                                  next: nextEpisode,
+                                  secondsLeft: snapshot.data ?? 0,
+                                  windowSeconds: windowSec,
+                                  onPlay: _playNext,
+                                  onCancel: () => setState(() => _autoplayCancelled = true),
+                                );
+                              },
                             )
-                          : _showSkip && !_anyPanel
+                          : _showCredits && !_anyPanel && !showEnding
                               ? _OverlayButton(
-                                  key: const ValueKey('skip'),
+                                  key: const ValueKey('credits'),
                                   icon: Icons.fast_forward_rounded,
-                                  label: s.ar ? 'تخطي المقدمة' : 'Skip intro',
-                                  onTap: _skipIntro,
+                                  label: s.ar ? 'تخطي التتر' : 'Skip credits',
+                                  onTap: _skipCredits,
                                 )
-                              : const SizedBox.shrink(),
+                              : _showSkip && !_anyPanel
+                                  ? _OverlayButton(
+                                      key: const ValueKey('skip'),
+                                      icon: Icons.fast_forward_rounded,
+                                      label: s.ar ? 'تخطي المقدمة' : 'Skip intro',
+                                      onTap: _skipIntro,
+                                    )
+                                  : const SizedBox.shrink(),
                     ),
                   ),
                   if (_panel)
@@ -1755,31 +1839,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (_episodesOpen) _episodesDrawer(context, s),
                   if (_channelsOpen) _channelsDrawer(context, s),
                   if (showEnding && !_anyPanel) _episodeEnding(s, nextEpisode),
-                  if (_adjustIntro)
-                    Positioned(
-                      right: 40,
-                      bottom: showUi ? 220 : 130,
-                      child: Material(
-                        color: mediaPalette.surface.withValues(alpha: 0.95),
-                        borderRadius: BorderRadius.circular(14),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Text(s.ar ? 'التتر خلص هنا؟' : 'Intro ends here?',
-                                style: const TextStyle(fontWeight: FontWeight.w700)),
-                            const SizedBox(width: 10),
-                            TextButton(onPressed: () => _nudgeIntro(-10), child: const Text('−10s')),
-                            TextButton(onPressed: () => _nudgeIntro(-3), child: const Text('−3s')),
-                            TextButton(onPressed: () => _nudgeIntro(3), child: const Text('+3s')),
-                            TextButton(onPressed: () => _nudgeIntro(10), child: const Text('+10s')),
-                            FilledButton(
-                              onPressed: () => setState(() => _adjustIntro = false),
-                              child: Text(s.ar ? 'تمام ✓' : 'Done ✓'),
-                            ),
-                          ]),
-                        ),
-                      ),
-                    ),
                   if (current.isLive && _live.recovering)
                     Align(
                       alignment: const Alignment(0, -0.8),
@@ -1926,41 +1985,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
 
-      // ---------------- center transport
-      Center(
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (!r.isLive) _btn(Icons.replay_10_rounded, () => _seekBy(-10), size: 44),
-          const SizedBox(width: 28),
-          StreamBuilder<bool>(
-            stream: player.stream.playing,
-            initialData: player.state.playing,
-            // Frosted round play / pause (blur limited to this small circle).
-            builder: (_, snap) => ClipOval(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                child: Material(
-              color: const Color(0x40FFFFFF),
-              shape: const CircleBorder(side: BorderSide(color: Color(0x33FFFFFF))),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () {
-                  _togglePlayback();
-                  _poke();
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Icon(macIcon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                      size: 58, color: kOnMedia),
+      // ---------------- center transport (touch / compact only;
+      // desktop gets transient feedback instead, Netflix-style)
+      if (!_desktop)
+        Center(
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (!r.isLive) _btn(Icons.replay_10_rounded, () => _seekBy(-10), size: 44,
+                tip: s.ar ? 'رجوع 10 ثواني' : 'Back 10 seconds'),
+            const SizedBox(width: 28),
+            StreamBuilder<bool>(
+              stream: player.stream.playing,
+              initialData: player.state.playing,
+              builder: (_, snap) => ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: Material(
+                    color: const Color(0x40FFFFFF),
+                    shape: const CircleBorder(side: BorderSide(color: Color(0x33FFFFFF))),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        _togglePlayback();
+                        _poke();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Icon(macIcon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                            size: 58, color: kOnMedia),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 28),
-          if (!r.isLive) _btn(Icons.forward_10_rounded, () => _seekBy(10), size: 44),
-        ]),
-      ),
+            const SizedBox(width: 28),
+            if (!r.isLive) _btn(Icons.forward_10_rounded, () => _seekBy(10), size: 44,
+                tip: s.ar ? 'تقديم 10 ثواني' : 'Forward 10 seconds'),
+          ]),
+        ),
 
       // ---------------- bottom gradient + scrubber + bar
       Positioned(
@@ -1979,54 +2041,100 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (r.isLive) _liveStrip(s) else _scrubber(),
             const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (r.isEpisode && r.queue.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: _ready ? () {
-                    _playNext();
-                    _poke();
-                  } : null,
-                  icon: const Icon(Icons.skip_next_rounded),
-                  label: Text(s.nextEpisode),
+            LayoutBuilder(builder: (context, box) {
+              final compact = box.maxWidth < 760;
+              return Row(children: [
+                // ---- bottom-left: transport + volume + time
+                StreamBuilder<bool>(
+                  stream: player.stream.playing,
+                  initialData: player.state.playing,
+                  builder: (_, snap) => _btn(
+                    (snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    _togglePlayback,
+                    size: 34,
+                    tip: '${(snap.data ?? false) ? (s.ar ? 'إيقاف مؤقت' : 'Pause') : (s.ar ? 'تشغيل' : 'Play')} (Space)',
+                  ),
                 ),
-              if (r.isEpisode && r.seriesId != null)
-                TextButton.icon(
-                  onPressed: () {
-                    _openEpisodes();
-                    _poke();
-                  },
-                  icon: const Icon(Icons.video_library_rounded),
-                  label: Text(s.ar ? 'الحلقات' : 'Episodes'),
-                  style: TextButton.styleFrom(foregroundColor: kOnMedia),
+                if (!r.isLive) ...[
+                  _btn(Icons.replay_10_rounded, () => _seekBy(-10),
+                      tip: '${s.ar ? 'رجوع 10 ثواني' : 'Back 10 seconds'} (J)'),
+                  _btn(Icons.forward_10_rounded, () => _seekBy(10),
+                      tip: '${s.ar ? 'تقديم 10 ثواني' : 'Forward 10 seconds'} (L)'),
+                ],
+                if (r.isLive && r.channels.length > 1) ...[
+                  _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
+                      tip: s.ar ? 'القناة السابقة' : 'Previous channel'),
+                  _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1),
+                      tip: s.ar ? 'القناة التالية' : 'Next channel'),
+                ],
+                _VolumeControl(
+                  volume: _volume,
+                  expandAlways: !_desktop,
+                  muteTip: '${_volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')} (M)',
+                  onMute: () { _toggleMute(); _poke(); },
+                  onChanged: (v) { _setVolume(v, flash: false); _poke(); },
                 ),
-              if (r.isLive && r.channels.length > 1) ...[
-                _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
-                    tip: s.ar ? 'القناة السابقة' : 'Previous channel'),
-                _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1),
-                    tip: s.ar ? 'القناة التالية' : 'Next channel'),
-                _btn(Icons.format_list_bulleted_rounded, () => setState(() {
-                      _channelsOpen = !_channelsOpen;
-                      _panel = false;
+                if (!r.isLive && !compact)
+                  StreamBuilder<int>(
+                    stream: player.stream.position.map((d) => d.inSeconds).distinct(),
+                    initialData: player.state.position.inSeconds,
+                    builder: (_, snap) {
+                      final pos = Duration(seconds: snap.data ?? 0);
+                      final rem = player.state.duration - pos;
+                      return Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 10),
+                        child: Text(
+                          '${_clock(pos)} / -${_clock(rem.isNegative ? Duration.zero : rem)}',
+                          style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                      );
+                    },
+                  ),
+                const Spacer(),
+                // ---- bottom-right: episodes, audio/subs, speed, PiP, fullscreen
+                if (r.isEpisode && r.queue.isNotEmpty && !compact)
+                  FilledButton.icon(
+                    onPressed: _ready ? () { _playNext(); _poke(); } : null,
+                    icon: const Icon(Icons.skip_next_rounded),
+                    label: Text(s.nextEpisode),
+                  ),
+                if (r.isEpisode && r.seriesId != null)
+                  _btn(Icons.video_library_rounded, () { _openEpisodes(); _poke(); },
+                      tip: s.ar ? 'الحلقات' : 'Episodes',
+                      color: _episodesOpen ? kAccent : null),
+                if (r.isLive && r.channels.length > 1)
+                  _btn(Icons.format_list_bulleted_rounded, () => setState(() {
+                        _channelsOpen = !_channelsOpen;
+                        _panel = false;
+                      }),
+                      tip: '${s.ar ? 'القنوات' : 'Channels'} (C)', color: _channelsOpen ? kAccent : null),
+                if (r.isLive && _previousChannel != null)
+                  _btn(Icons.history_rounded, _recallChannel,
+                      tip: '${s.ar ? 'القناة اللي فاتت' : 'Last channel'} (⌫)'),
+                _btn(Icons.subtitles_outlined, () => setState(() {
+                      _panel = !_panel;
+                      _episodesOpen = false;
+                      _channelsOpen = false;
                     }),
-                    tip: s.ar ? 'القنوات' : 'Channels', color: _channelsOpen ? kAccent : null),
-              ],
-              if (r.isLive && _previousChannel != null)
-                _btn(Icons.history_rounded, _recallChannel, tip: s.ar ? 'القناة اللي فاتت' : 'Last channel'),
-              _btn(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                  _toggleMute,
-                  tip: _volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')),
-              _btn(Icons.tune_rounded, () => setState(() {
-                    _panel = !_panel;
-                    _episodesOpen = false;
-                    _channelsOpen = false;
-                  }),
-                  tip: s.ar ? 'إعدادات التشغيل' : 'Playback settings',
-                  color: _panel ? kAccent : null),
-              if (_desktop || Platform.isAndroid)
-                _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, () => _toggleFullscreen(),
-                    tip: _fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen'), size: 32),
-            ]),
+                    tip: s.ar ? 'الصوت والترجمة والإعدادات' : 'Audio, subtitles & settings',
+                    color: _panel ? kAccent : null),
+                if (!r.isLive)
+                  _SpeedButton(
+                    speed: _speed,
+                    ar: s.ar,
+                    onSpeed: (v) { _setSpeed(v); _poke(); },
+                  ),
+                if (_desktop)
+                  _btn(Icons.picture_in_picture_alt_rounded, () => _togglePip(),
+                      tip: '${s.ar ? 'صورة داخل صورة' : 'Picture in picture'} (P)',
+                      color: _pip ? kAccent : null),
+                if (_desktop || Platform.isAndroid)
+                  _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+                      () => _toggleFullscreen(),
+                      tip: '${_fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen')} (F)',
+                      size: 32),
+              ]);
+            }),
           ]),
         ),
       ),
@@ -2043,13 +2151,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final pos = (snap.data ?? Duration.zero).inMilliseconds.toDouble();
         final value = durMs <= 0 ? 0.0 : (_dragValue ?? (pos / durMs)).clamp(0.0, 1.0);
         final buffer = durMs <= 0 ? 0.0 : (player.state.buffer.inMilliseconds / durMs).clamp(0.0, 1.0);
-        final shownPos = Duration(milliseconds: (value * durMs).round());
-        final remaining = dur - shownPos;
+        // Elapsed/remaining live in the bottom-left cluster now.
         return Row(children: [
-          SizedBox(
-            width: 70,
-            child: Text(_clock(shownPos), style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600)),
-          ),
           Expanded(
             child: LayoutBuilder(builder: (context, box) => MouseRegion(
               onHover: (e) => _onScrubHover(sliderFraction(e.localPosition.dx, box.maxWidth)),
@@ -2089,12 +2192,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   _scrubBubble(_dragValue ?? _hoverFraction!, durMs, box.maxWidth),
               ]),
             )),
-          ),
-          SizedBox(
-            width: 78,
-            child: Text('-${_clock(remaining.isNegative ? Duration.zero : remaining)}',
-                textAlign: TextAlign.end,
-                style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
         ]);
       },
@@ -2390,12 +2487,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
 class _UpNextCard extends StatelessWidget {
   final PlayRequest next;
   final int secondsLeft;
+  final int windowSeconds;
   final VoidCallback onPlay;
   final VoidCallback onCancel;
 
   const _UpNextCard({
     required this.next,
     required this.secondsLeft,
+    this.windowSeconds = 15,
     required this.onPlay,
     required this.onCancel,
   });
@@ -2403,38 +2502,82 @@ class _UpNextCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    final fraction = windowSeconds <= 0 ? 0.0 : (secondsLeft / windowSeconds).clamp(0.0, 1.0);
     return Material(
       color: mediaPalette.surface.withValues(alpha: 0.96),
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(16),
       elevation: 8,
+      clipBehavior: Clip.antiAlias,
       child: Directionality(
         textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
         child: SizedBox(
-          width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 340.0),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(s.ar ? 'الحلقة الجاية خلال $secondsLeft ث' : 'Next episode in ${secondsLeft}s',
-                    style: TextStyle(color: kAccent, fontWeight: FontWeight.w700)),
-                Text(next.subtitle ?? next.title,
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 4, children: [
-                  FilledButton.icon(
-                    onPressed: onPlay,
-                    icon: Icon(macIcon(Icons.play_arrow_rounded)),
-                    label: Text(s.ar ? 'تشغيل الآن' : 'Play now'),
+          width: (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 360.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Episode still with the countdown ring over it.
+              Stack(children: [
+                AspectRatio(
+                  aspectRatio: 16 / 7,
+                  child: NetImage(next.image, decodeWidth: 360),
+                ),
+                PositionedDirectional(
+                  top: 10,
+                  end: 10,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Stack(alignment: Alignment.center, children: [
+                      const SizedBox.expand(
+                        child: CircularProgressIndicator(
+                          value: 1,
+                          strokeWidth: 3.5,
+                          color: Color(0x40FFFFFF),
+                        ),
+                      ),
+                      SizedBox.expand(
+                        child: CircularProgressIndicator(
+                          value: fraction,
+                          strokeWidth: 3.5,
+                          color: kAccent,
+                        ),
+                      ),
+                      Text('$secondsLeft',
+                          style: const TextStyle(
+                              color: kOnMedia, fontSize: 15, fontWeight: FontWeight.w800)),
+                    ]),
                   ),
-                  TextButton(
-                    onPressed: onCancel,
-                    child: Text(s.ar ? 'إلغاء التشغيل التلقائي' : 'Cancel autoplay'),
-                  ),
-                ]),
-              ],
-            ),
+                ),
+              ]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s.ar ? 'الحلقة الجاية' : 'Up next',
+                        style: TextStyle(color: kAccent, fontSize: 12.5, fontWeight: FontWeight.w800)),
+                    Text(next.subtitle ?? next.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                      FilledButton.icon(
+                        onPressed: onPlay,
+                        icon: Icon(macIcon(Icons.play_arrow_rounded)),
+                        label: Text(s.ar ? 'تشغيل الآن' : 'Play now'),
+                      ),
+                      TextButton(
+                        onPressed: onCancel,
+                        child: Text(s.ar ? 'إلغاء التشغيل التلقائي' : 'Cancel autoplay'),
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2727,6 +2870,233 @@ class _QualityChip extends StatelessWidget {
             Text(label, style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w700, fontSize: 12.5)),
             const Icon(Icons.arrow_drop_down_rounded, color: kOnMedia, size: 18),
           ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// One transient feedback event (play pulse, seek ripple, level bar).
+class _Feedback {
+  final IconData icon;
+  final String? label;
+  final double? level; // 0..1 bar under the icon
+  final Alignment align;
+  final bool ripple;
+  const _Feedback({required this.icon, this.label, this.level, this.align = Alignment.center, this.ripple = false});
+}
+
+/// Netflix-style transient feedback. Listens to a ValueNotifier so it
+/// rebuilds alone; respects reduced-motion (no scale/ripple animation).
+class _FeedbackLayer extends StatelessWidget {
+  final ValueNotifier<_Feedback?> feedback;
+  const _FeedbackLayer(this.feedback);
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return ValueListenableBuilder<_Feedback?>(
+      valueListenable: feedback,
+      builder: (context, f, _) {
+        if (f == null) return const SizedBox.shrink();
+        final core = Container(
+          padding: EdgeInsets.symmetric(horizontal: f.level != null ? 22 : 18, vertical: 16),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.45),
+            shape: f.level != null || f.label != null ? BoxShape.rectangle : BoxShape.circle,
+            borderRadius: f.level != null || f.label != null ? BorderRadius.circular(18) : null,
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(macIcon(f.icon), size: 52, color: kOnMedia),
+            if (f.label != null) ...[
+              const SizedBox(height: 4),
+              Text(f.label!,
+                  style: const TextStyle(color: kOnMedia, fontSize: 17, fontWeight: FontWeight.w800)),
+            ],
+            if (f.level != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: 130,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: f.level,
+                    minHeight: 5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.25),
+                    color: kAccent,
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        );
+        return Align(
+          alignment: f.align,
+          child: reduced
+              ? core
+              : TweenAnimationBuilder<double>(
+                  // Keyed by identity so repeated seeks re-pulse.
+                  key: ValueKey(identityHashCode(f)),
+                  tween: Tween(begin: 0.0, end: 1.0),
+                  duration: const Duration(milliseconds: 420),
+                  curve: Curves.easeOut,
+                  builder: (_, v, child) => Opacity(
+                    opacity: v < 0.25 ? v / 0.25 : 1 - ((v - 0.25) / 0.75) * 0.35,
+                    child: Transform.scale(scale: 0.82 + 0.18 * v, child: child),
+                  ),
+                  child: f.ripple
+                      ? Stack(alignment: Alignment.center, children: [
+                          TweenAnimationBuilder<double>(
+                            key: ValueKey(('ripple', identityHashCode(f))),
+                            tween: Tween(begin: 0.0, end: 1.0),
+                            duration: const Duration(milliseconds: 550),
+                            curve: Curves.easeOut,
+                            builder: (_, v, __) => Container(
+                              width: 90 + 130 * v,
+                              height: 90 + 130 * v,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.35 * (1 - v)), width: 2),
+                              ),
+                            ),
+                          ),
+                          core,
+                        ])
+                      : core,
+                ),
+        );
+      },
+    );
+  }
+}
+
+/// Volume icon with a hover-expanding slider (always expanded on touch).
+class _VolumeControl extends StatefulWidget {
+  final double volume;
+  final bool expandAlways;
+  final String muteTip;
+  final VoidCallback onMute;
+  final ValueChanged<double> onChanged;
+  const _VolumeControl({
+    required this.volume,
+    required this.expandAlways,
+    required this.muteTip,
+    required this.onMute,
+    required this.onChanged,
+  });
+
+  @override
+  State<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeControlState extends State<_VolumeControl> {
+  bool _hover = false;
+  // Local value so dragging is smooth without rebuilding the player;
+  // external changes (keys, mute) sync in when not dragging.
+  late double _value = widget.volume.clamp(0, 100).toDouble();
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(_VolumeControl old) {
+    super.didUpdateWidget(old);
+    if (!_dragging) _value = widget.volume.clamp(0, 100).toDouble();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final expanded = widget.expandAlways || _hover;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        IconButton(
+          tooltip: widget.muteTip,
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.white.withValues(alpha: 0.08),
+            foregroundColor: kOnMedia,
+            minimumSize: const Size(44, 44),
+          ),
+          onPressed: widget.onMute,
+          iconSize: 28,
+          icon: Icon(macIcon(widget.volume == 0
+              ? Icons.volume_off_rounded
+              : widget.volume < 50
+                  ? Icons.volume_down_rounded
+                  : Icons.volume_up_rounded), color: kOnMedia),
+        ),
+        AnimatedContainer(
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          width: expanded ? 96 : 0,
+          child: expanded
+              ? SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3.5,
+                    activeTrackColor: kAccent,
+                    inactiveTrackColor: const Color(0x40FFFFFF),
+                    thumbColor: kOnMedia,
+                    overlayColor: kAccent.withValues(alpha: 0.2),
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                  ),
+                  child: Slider(
+                    value: _value,
+                    max: 100,
+                    onChangeStart: (_) => _dragging = true,
+                    onChangeEnd: (_) => _dragging = false,
+                    onChanged: (v) {
+                      setState(() => _value = v);
+                      widget.onChanged(v);
+                    },
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Playback-speed button + menu (bottom-right cluster).
+class _SpeedButton extends StatelessWidget {
+  final double speed;
+  final bool ar;
+  final ValueChanged<double> onSpeed;
+  const _SpeedButton({required this.speed, required this.ar, required this.onSpeed});
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<double>(
+      tooltip: ar ? 'سرعة التشغيل' : 'Playback speed',
+      initialValue: speed,
+      onSelected: onSpeed,
+      color: mediaPalette.surface,
+      itemBuilder: (_) => [
+        for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+          PopupMenuItem(
+            value: v,
+            child: Row(children: [
+              Icon(v == speed ? Icons.radio_button_checked : Icons.radio_button_off,
+                  size: 17, color: v == speed ? kAccent : kOnMediaMuted),
+              const SizedBox(width: 10),
+              Text(v == 1.0 ? (ar ? 'عادية (1×)' : 'Normal (1×)') : '$v×'),
+            ]),
+          ),
+      ],
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(
+          speed == 1.0 ? '1×' : '$speed×',
+          style: TextStyle(
+              color: speed == 1.0 ? kOnMedia : kAccent, fontSize: 15, fontWeight: FontWeight.w800),
         ),
       ),
     );
