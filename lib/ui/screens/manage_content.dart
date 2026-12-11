@@ -54,7 +54,7 @@ class _ManageContentScreenState extends State<ManageContentScreen> {
     final cats = app.catalog.categories(kind);
     final hidden = app.prefs.hiddenSections;
     if (cats.isEmpty) {
-      return Center(child: Text(s.noResults, style: const TextStyle(color: kMuted)));
+      return Center(child: Text(s.noResults, style: TextStyle(color: kMuted)));
     }
     return ReorderableListView.builder(
       padding: const EdgeInsets.fromLTRB(Space.l, Space.m, Space.l, Space.xxxl),
@@ -77,7 +77,7 @@ class _ManageContentScreenState extends State<ManageContentScreen> {
           child: ListTile(
             leading: ReorderableDragStartListener(
               index: i,
-              child: const Icon(Icons.drag_indicator_rounded, color: kMuted),
+              child: Icon(Icons.drag_indicator_rounded, color: kMuted),
             ),
             title: Opacity(
               opacity: visible ? 1 : 0.45,

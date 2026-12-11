@@ -287,9 +287,9 @@ class _LiveScreenState extends State<LiveScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
-                Text(s.items(_sel == _allId ? _allTotal : list.length), style: const TextStyle(color: kMuted)),
+                Text(s.items(_sel == _allId ? _allTotal : list.length), style: TextStyle(color: kMuted)),
                 if (_sel == _allId && _allHasMore)
-                  Text(s.ar ? 'تم تحميل ${list.length}' : '${list.length} loaded', style: const TextStyle(color: kMuted, fontSize: 12)),
+                  Text(s.ar ? 'تم تحميل ${list.length}' : '${list.length} loaded', style: TextStyle(color: kMuted, fontSize: 12)),
                 OutlinedButton.icon(
                   onPressed: list.isEmpty
                       ? null

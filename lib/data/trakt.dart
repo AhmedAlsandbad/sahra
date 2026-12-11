@@ -12,6 +12,22 @@ import 'models.dart';
 import '../core/db.dart';
 import '../core/normalize.dart';
 
+/// A paused resume point from Trakt. [tmdb] is the movie's TMDB id, or the
+/// show's for an episode.
+class TraktPlayback {
+  final int tmdb;
+  final int? season;
+  final int? episode;
+  final double progress; // 0-100
+  final int pausedAt; // epoch ms
+  final int? runtimeMs;
+
+  const TraktPlayback({required this.tmdb, this.season, this.episode, required this.progress,
+      required this.pausedAt, this.runtimeMs});
+
+  bool get isEpisode => season != null;
+}
+
 class DeviceCode {
   final String deviceCode;
   final String userCode;
@@ -80,7 +96,9 @@ class TraktService {
     _watchedSnapshot = null;
     _movieIndexSnapshot = null;
     _movieWatchIndex.clear();
-    for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at']) {
+    _playback = null;
+    for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at',
+        'trakt_playback', 'trakt_playback_at', 'trakt_watchlist_seen']) {
       db.setKv(k, null);
     }
   }
@@ -547,6 +565,143 @@ class TraktService {
   }
 
   Set<String> watchedEpisodes(String? tmdb) => watchedEpisodeTimes(tmdb).keys.toSet();
+
+  // ---------- playback (resume points) ----------
+
+  Future<bool>? _playbackInFlight;
+  List<TraktPlayback>? _playback;
+
+  /// Fetches paused playback (resume points saved by any device that
+  /// scrobbles to this Trakt account) and caches it. At most every 10 minutes
+  /// unless [force].
+  Future<bool> refreshPlayback({bool force = false}) {
+    if (!connected) return Future.value(false);
+    final pending = _playbackInFlight;
+    if (pending != null) return pending;
+    final at = int.tryParse(db.getKv('trakt_playback_at') ?? '') ?? 0;
+    if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(minutes: 10).inMilliseconds &&
+        db.getKv('trakt_playback') != null) return Future.value(true);
+    final task = _refreshPlaybackOnce();
+    _playbackInFlight = task;
+    task.whenComplete(() {
+      if (identical(_playbackInFlight, task)) _playbackInFlight = null;
+    }).ignore();
+    return task;
+  }
+
+  Future<bool> _refreshPlaybackOnce() async {
+    final generation = _accountGeneration;
+    try {
+      await _ensureFresh();
+      var r = await _getReq('/sync/playback?extended=full', auth: true);
+      if (r.statusCode == 401 && await _refresh()) {
+        r = await _getReq('/sync/playback?extended=full', auth: true);
+      }
+      if (generation != _accountGeneration || !connected || r.statusCode != 200) return false;
+      if (jsonDecode(r.body) is! List) return false;
+      db.setKv('trakt_playback', r.body);
+      db.setKv('trakt_playback_at', '${DateTime.now().millisecondsSinceEpoch}');
+      _playback = parsePlayback(r.body);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  List<TraktPlayback> get playback {
+    if (!connected) return const [];
+    final cached = _playback;
+    if (cached != null) return cached;
+    final raw = db.getKv('trakt_playback');
+    return _playback = raw == null ? const [] : parsePlayback(raw);
+  }
+
+  /// Parses a `/sync/playback` response; skips rows without a TMDB id.
+  static List<TraktPlayback> parsePlayback(String body) {
+    final out = <TraktPlayback>[];
+    dynamic json;
+    try {
+      json = jsonDecode(body);
+    } catch (_) {
+      return out;
+    }
+    if (json is! List) return out;
+    for (final row in json.whereType<Map>()) {
+      final progress = row['progress'];
+      final pausedAt = DateTime.tryParse('${row['paused_at'] ?? ''}')?.millisecondsSinceEpoch;
+      if (progress is! num || pausedAt == null) continue;
+      int? runtimeMs(dynamic o) {
+        final m = o is Map ? toInt(o['runtime']) : null;
+        return m != null && m > 0 ? m * 60000 : null;
+      }
+      int? tmdbOf(dynamic o) {
+        final ids = o is Map ? o['ids'] : null;
+        final id = ids is Map ? toInt(ids['tmdb']) : null;
+        return id != null && id > 0 ? id : null;
+      }
+      if (row['type'] == 'movie') {
+        final id = tmdbOf(row['movie']);
+        if (id == null) continue;
+        out.add(TraktPlayback(tmdb: id, progress: progress.toDouble(), pausedAt: pausedAt,
+            runtimeMs: runtimeMs(row['movie'])));
+      } else if (row['type'] == 'episode') {
+        final id = tmdbOf(row['show']);
+        final ep = row['episode'];
+        final season = ep is Map ? toInt(ep['season']) : null;
+        final number = ep is Map ? toInt(ep['number']) : null;
+        if (id == null || season == null || number == null) continue;
+        out.add(TraktPlayback(tmdb: id, season: season, episode: number, progress: progress.toDouble(),
+            pausedAt: pausedAt, runtimeMs: runtimeMs(ep) ?? runtimeMs(row['show'])));
+      }
+    }
+    return out;
+  }
+
+  TraktPlayback? moviePlayback(String? tmdb) {
+    final id = int.tryParse(tmdb ?? '');
+    if (id == null || id <= 0) return null;
+    TraktPlayback? best;
+    for (final p in playback) {
+      if (p.isEpisode || p.tmdb != id) continue;
+      if (best == null || p.pausedAt > best.pausedAt) best = p;
+    }
+    return best;
+  }
+
+  /// Resume points of one show, keyed `season:episode`.
+  Map<String, TraktPlayback> episodePlayback(String? showTmdb) {
+    final id = int.tryParse(showTmdb ?? '');
+    if (id == null || id <= 0) return const {};
+    final out = <String, TraktPlayback>{};
+    for (final p in playback) {
+      if (!p.isEpisode || p.tmdb != id) continue;
+      final key = '${p.season}:${p.episode}';
+      final old = out[key];
+      if (old == null || p.pausedAt > old.pausedAt) out[key] = p;
+    }
+    return out;
+  }
+
+  /// Adds or removes a movie/show on the Trakt watchlist (mirrors My List).
+  Future<bool> setWatchlisted({required bool show, String? tmdb, required String title, String? year,
+      required bool on}) async {
+    if (!connected) return false;
+    try {
+      await _ensureFresh();
+      final type = show ? 'show' : 'movie';
+      final ids = await _resolve(type, 'list:$type:$title:${year ?? ''}', tmdb, title, year);
+      if (ids == null) return false;
+      final path = on ? '/sync/watchlist' : '/sync/watchlist/remove';
+      final body = {show ? 'shows' : 'movies': [ids]};
+      var r = await _post(path, body, auth: true);
+      if (r.statusCode == 401 && await _refresh()) r = await _post(path, body, auth: true);
+      final ok = r.statusCode == 200 || r.statusCode == 201;
+      if (ok) db.setKv('trakt_watchlist_at', '0');
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
 
   // ---------- scrobble ----------
 

@@ -63,7 +63,8 @@ fi
 ICON_SET=macos/Runner/Assets.xcassets/AppIcon.appiconset
 if [[ -d "$ICON_SET" ]]; then
   for n in 16 32 64 128 256 512 1024; do
-    cp "tool/icons/app_icon_${n}.png" "$ICON_SET/app_icon_${n}.png"
+    # Mac set: 824 px body on a 1024 canvas with a soft shadow, like other macOS icons.
+    cp "tool/icons/mac/app_icon_${n}.png" "$ICON_SET/app_icon_${n}.png"
   done
 fi
 if [[ -f windows/runner/resources/app_icon.ico ]]; then

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/strings.dart';
+import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../data/tmdb.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
 import 'details_common.dart';
+import '../widgets/stream_preview.dart';
 import '../widgets/smooth_scroll.dart';
 
 class MovieDetailsScreen extends StatefulWidget {
@@ -21,12 +23,14 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   final _sc = SmoothScrollController();
   @override
   void dispose() {
+    _preview.dispose();
     app.traktTick.removeListener(_onTraktChanged);
     _sc.dispose();
     super.dispose();
   }
 
   final app = AppState.instance;
+  late final _preview = DetailPreview(isCurrent: () => mounted && (ModalRoute.of(context)?.isCurrent ?? false));
   Map<String, dynamic>? _details;
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
@@ -75,6 +79,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     if (!mounted) return;
     _onTraktChanged();
     setState(() => _loading = false);
+    _schedulePreview();
 
     final tmdb = await app.tmdb.fetch(
       type: 'movie',
@@ -91,6 +96,20 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
           .where((m) => m.id != widget.item.id)
           .toList();
     });
+  }
+
+  void _schedulePreview() {
+    final data = _details?['movie_data'] is Map ? Map<String, dynamic>.from(_details!['movie_data'] as Map) : null;
+    final ext = toStr(data?['container_extension']) ?? widget.item.ext ?? 'mp4';
+    final runtime = (toInt(_info['duration_secs']) ?? 0) ~/ 60;
+    _preview.schedule(app.api.movieUrl(widget.item.id, ext), previewStart(runtime > 0 ? runtime : null),
+        allowed: app.titlePreviewAllowed);
+  }
+
+  Future<void> _playWith(Future<void> Function() play) async {
+    await _preview.stopBeforePlay(app.maxConnections());
+    if (!mounted) return;
+    await play();
   }
 
   @override
@@ -130,21 +149,22 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   hd: _tmdb?.backdrop,
                   poster: poster,
                   logo: _tmdb?.logo,
+                  video: HeaderPreviewVideo(preview: _preview.player),
                   meta: meta,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? toStr(info['description']),
                   actions: [
                     PlayButton(
                       label: canResume ? s.resume : s.play,
                       progress: canResume ? saved!.fraction : null,
-                      onPressed: () => _selected.id == it.id
+                      onPressed: () => _playWith(() => _selected.id == it.id
                           ? playMovie(context, it, _details, ask: false)
-                          : playMovie(context, _selected, null),
+                          : playMovie(context, _selected, null)),
                     ),
                     if (canResume)
                       SecondaryButton(
                         icon: Icons.replay_rounded,
                         label: s.startOver,
-                        onPressed: () => playMovie(context, it, _details, fromStart: true),
+                        onPressed: () => _playWith(() => playMovie(context, it, _details, fromStart: true)),
                       ),
                     if (saved?.watched ?? false)
                       Padding(
@@ -166,7 +186,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                       icon: _fav ? Icons.check_rounded : Icons.add_rounded,
                       label: _fav ? s.removeFav : s.addFav,
                       onPressed: () => setState(
-                          () => _fav = app.catalog.toggleFavorite(MediaKind.movie, it.id)),
+                          () => _fav = app.toggleMyList(MediaKind.movie, it.id)),
                     ),
                   ],
                   below: _versions.length > 1
@@ -181,7 +201,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                         ])
                       : canResume
                       ? Text(s.minutesLeft(saved!.minutesLeft),
-                          style: const TextStyle(color: Colors.white70))
+                          style: TextStyle(color: kMuted))
                       : null,
                 ),
               ),

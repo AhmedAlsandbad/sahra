@@ -29,6 +29,8 @@ dependencies:
   url_launcher: ^6.3.0
   window_manager: ^0.4.3
   local_notifier: ^0.1.6
+  # Apple's glyph font for the Mac icon set (see lib/ui/widgets/mac_icons.dart).
+  cupertino_icons: ^1.0.8
 
 dev_dependencies:
   flutter_test:

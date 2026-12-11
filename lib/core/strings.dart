@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 class S {
   final bool ar;
   const S._(this.ar);
+  const S.lang(this.ar);
 
   static S of(BuildContext context) =>
       S._(Localizations.localeOf(context).languageCode == 'ar');

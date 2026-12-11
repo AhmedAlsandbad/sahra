@@ -267,7 +267,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
-                Text(s.items(total), style: const TextStyle(color: kMuted)),
+                Text(s.items(total), style: TextStyle(color: kMuted)),
                 SizedBox(
                   width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(

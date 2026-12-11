@@ -13,7 +13,10 @@ class ArtBackdrop extends StatefulWidget {
   final String? fallback;
   final String? poster;
 
-  const ArtBackdrop({super.key, this.hd, this.fallback, this.poster});
+  /// Optional silent preview drawn over the artwork, under the scrims.
+  final Widget? video;
+
+  const ArtBackdrop({super.key, this.hd, this.fallback, this.poster, this.video});
 
   @override
   State<ArtBackdrop> createState() => _ArtBackdropState();
@@ -93,6 +96,7 @@ class _ArtBackdropState extends State<ArtBackdrop> {
                 )
               else
                 ColoredBox(color: kSurface),
+              if (widget.video case final video?) video,
               // side fade behind the text
               DecoratedBox(
                 decoration: BoxDecoration(

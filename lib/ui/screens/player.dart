@@ -31,6 +31,7 @@ import '../widgets/rating_dialog.dart';
 import '../widgets/stream_preview.dart';
 import '../widgets/ui_kit.dart';
 import '../play_request.dart';
+import '../widgets/mac_icons.dart';
 
 class PlayerScreen extends StatefulWidget {
   final PlayRequest request;
@@ -1028,7 +1029,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           onPressed: f,
           iconSize: size,
           style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
-          icon: Icon(i, color: kText),
+          icon: Icon(macIcon(i), color: kOnMedia),
         );
     return Listener(
       onPointerSignal: (e) {
@@ -1081,7 +1082,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Text(current.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 13)),
+                  style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w700, fontSize: 13)),
             ),
             Positioned(
               top: 4,
@@ -1126,7 +1127,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   builder: (_, snap) {
                     final rem = player.state.duration - (snap.data ?? Duration.zero);
                     return Text('-${fmtClock(rem.isNegative ? 0 : rem.inMilliseconds)}',
-                        style: const TextStyle(color: kText, fontSize: 12, fontWeight: FontWeight.w700));
+                        style: const TextStyle(color: kOnMedia, fontSize: 12, fontWeight: FontWeight.w700));
                   },
                 ),
               ),
@@ -1653,11 +1654,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                         decoration: BoxDecoration(
-                          color: kSurface.withValues(alpha: 0.85),
+                          color: mediaPalette.surface.withValues(alpha: 0.85),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(_toast!,
-                            style: const TextStyle(color: kText, fontSize: 20, fontWeight: FontWeight.w700)),
+                            style: const TextStyle(color: kOnMedia, fontSize: 20, fontWeight: FontWeight.w700)),
                       ),
                     ),
                   // Skip intro / up next stay visible even when the chrome hides.
@@ -1722,7 +1723,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       right: 40,
                       bottom: showUi ? 220 : 130,
                       child: Material(
-                        color: kSurface.withValues(alpha: 0.95),
+                        color: mediaPalette.surface.withValues(alpha: 0.95),
                         borderRadius: BorderRadius.circular(14),
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -1776,7 +1777,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ? (s.ar ? 'خلصت آخر حلقة متاحة' : 'Last available episode finished')
                       : (s.ar ? 'الحلقة خلصت' : 'Episode finished'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: kText, fontSize: 24, fontWeight: FontWeight.w700),
+                  style: const TextStyle(color: kOnMedia, fontSize: 24, fontWeight: FontWeight.w700),
                 ),
                 if (next?.subtitle case final subtitle?)
                   Padding(
@@ -1814,7 +1815,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         tooltip: tip,
         style: IconButton.styleFrom(
           backgroundColor: Colors.white.withValues(alpha: 0.08),
-          foregroundColor: kText,
+          foregroundColor: kOnMedia,
           disabledBackgroundColor: Colors.transparent,
           minimumSize: const Size(44, 44),
         ),
@@ -1825,7 +1826,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 _poke();
               },
         iconSize: size,
-        icon: Icon(icon, color: color ?? kText),
+        icon: Icon(macIcon(icon), color: color ?? kOnMedia),
       );
 
   Widget _chromeLayer(BuildContext context, S s) {
@@ -1859,7 +1860,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Text(r.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: kText, fontSize: 19, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(color: kOnMedia, fontSize: 19, fontWeight: FontWeight.w700)),
                   ),
                   if (_variants.length > 1) ...[
                     const SizedBox(width: 10),
@@ -1911,8 +1912,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 },
                 child: Padding(
                   padding: const EdgeInsets.all(14),
-                  child: Icon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 58, color: kText),
+                  child: Icon(macIcon((snap.data ?? false) ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                      size: 58, color: kOnMedia),
                 ),
               ),
             ),
@@ -1960,7 +1961,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   },
                   icon: const Icon(Icons.video_library_rounded),
                   label: Text(s.ar ? 'الحلقات' : 'Episodes'),
-                  style: TextButton.styleFrom(foregroundColor: kText),
+                  style: TextButton.styleFrom(foregroundColor: kOnMedia),
                 ),
               if (r.isLive && r.channels.length > 1) ...[
                 _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
@@ -2010,7 +2011,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return Row(children: [
           SizedBox(
             width: 70,
-            child: Text(_clock(shownPos), style: const TextStyle(color: kText, fontSize: 13.5, fontWeight: FontWeight.w600)),
+            child: Text(_clock(shownPos), style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
           Expanded(
             child: LayoutBuilder(builder: (context, box) => MouseRegion(
@@ -2056,7 +2057,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             width: 78,
             child: Text('-${_clock(remaining.isNegative ? Duration.zero : remaining)}',
                 textAlign: TextAlign.end,
-                style: const TextStyle(color: kText, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                style: const TextStyle(color: kOnMedia, fontSize: 13.5, fontWeight: FontWeight.w600)),
           ),
         ]);
       },
@@ -2081,7 +2082,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final x = 16 + f * (width - 32);
     final left = (x - w / 2).clamp(-60.0, width - w + 60 < -60 ? -60.0 : width - w + 60);
     final label = Text(_clock(Duration(milliseconds: (f * durMs).round())),
-        style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w700));
+        style: const TextStyle(color: kOnMedia, fontSize: 13, fontWeight: FontWeight.w700));
     return Positioned(
       left: left,
       bottom: 34,
@@ -2147,12 +2148,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(color: const Color(0xFFE5243B), borderRadius: BorderRadius.circular(6)),
-              child: Text(s.ar ? 'مباشر' : 'LIVE', style: const TextStyle(color: kText, fontSize: 11, fontWeight: FontWeight.w700)),
+              child: Text(s.ar ? 'مباشر' : 'LIVE', style: const TextStyle(color: kOnMedia, fontSize: 11, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(width: 8),
             Expanded(child: Text(currentProgram?.title ?? current.title,
               maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kText, fontWeight: FontWeight.w700))),
+              style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w700))),
           ]),
           if (nextProgram != null) ...[
             const SizedBox(height: 3),
@@ -2178,7 +2179,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       right: 0,
       width: (MediaQuery.sizeOf(context).width * 0.92).clamp(0.0, 380.0),
       child: Material(
-        color: kSurface.withValues(alpha: 0.97),
+        color: mediaPalette.surface.withValues(alpha: 0.97),
         child: Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
@@ -2205,7 +2206,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(children: [
-                        SizedBox(width: 30, child: Text('${i + 1}', style: const TextStyle(color: kMuted, fontSize: 12))),
+                        SizedBox(width: 30, child: Text('${i + 1}', style: const TextStyle(color: kOnMediaMuted, fontSize: 12))),
                         SizedBox(width: 56, height: 40, child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 64)),
                         const SizedBox(width: 12),
                         Expanded(
@@ -2214,7 +2215,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               overflow: TextOverflow.ellipsis,
                               textDirection: TextDirection.rtl,
                               textAlign: TextAlign.left,
-                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : kText)),
+                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : kOnMedia)),
                         ),
                       ]),
                     ),
@@ -2241,7 +2242,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       end: 0,
       width: narrow ? MediaQuery.sizeOf(context).width * 0.92 : 430,
       child: Material(
-        color: kSurface.withValues(alpha: 0.97),
+        color: mediaPalette.surface.withValues(alpha: 0.97),
         child: Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
@@ -2252,7 +2253,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 DropdownButton<int>(
                   value: season,
                   underline: const SizedBox.shrink(),
-                  dropdownColor: kSurface2,
+                  dropdownColor: mediaPalette.surface2,
                   items: [for (final n in seasons) DropdownMenuItem(value: n, child: Text('${s.season} $n'))],
                   onChanged: (v) {
                     setState(() => _episodesSeason = v);
@@ -2271,7 +2272,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text(_episodesFailed ? (s.ar ? 'تعذّر تحميل الحلقات.' : 'Could not load episodes.')
                     : (s.ar ? 'لم يرسل المزود حلقات لهذا المسلسل.' : 'The provider returned no episodes.'),
-                  textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                  textAlign: TextAlign.center, style: const TextStyle(color: kOnMediaMuted)),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(onPressed: () => _loadEpisodes(current.seriesId!),
                     icon: const Icon(Icons.refresh_rounded), label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
@@ -2321,14 +2322,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontWeight: FontWeight.w700, color: isCur ? kAccent : kText)),
+                                    fontWeight: FontWeight.w700, color: isCur ? kAccent : kOnMedia)),
                             if (!isCur && frac > 0 && !(p?.watched ?? false))
-                              Text(s.resume, style: const TextStyle(color: kMuted, fontSize: 12)),
+                              Text(s.resume, style: const TextStyle(color: kOnMediaMuted, fontSize: 12)),
                             if (isCur)
                               Text(s.ar ? 'قيد المشاهدة' : 'Now playing', style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w700)),
                             if (e.durationSecs != null)
                               Text(s.minutes((e.durationSecs! / 60).round()),
-                                  style: const TextStyle(color: kMuted, fontSize: 12)),
+                                  style: const TextStyle(color: kOnMediaMuted, fontSize: 12)),
                           ]),
                         ),
                         if (p?.watched ?? false)
@@ -2366,7 +2367,7 @@ class _UpNextCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Material(
-      color: kSurface.withValues(alpha: 0.96),
+      color: mediaPalette.surface.withValues(alpha: 0.96),
       borderRadius: BorderRadius.circular(14),
       elevation: 8,
       child: Directionality(
@@ -2387,7 +2388,7 @@ class _UpNextCard extends StatelessWidget {
                 Wrap(spacing: 8, runSpacing: 4, children: [
                   FilledButton.icon(
                     onPressed: onPlay,
-                    icon: const Icon(Icons.play_arrow_rounded),
+                    icon: Icon(macIcon(Icons.play_arrow_rounded)),
                     label: Text(s.ar ? 'تشغيل الآن' : 'Play now'),
                   ),
                   TextButton(
@@ -2421,7 +2422,7 @@ class _OverlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: primary ? Colors.white : kSurface2.withValues(alpha: 0.85),
+      color: primary ? Colors.white : mediaPalette.surface2.withValues(alpha: 0.85),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -2435,11 +2436,11 @@ class _OverlayButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, color: primary ? kInk : kText),
+              Icon(macIcon(icon), color: primary ? kInk : kOnMedia),
               SizedBox(width: 10),
               Text(label,
                   style: TextStyle(
-                    color: primary ? kInk : kText,
+                    color: primary ? kInk : kOnMedia,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   )),
@@ -2506,7 +2507,7 @@ class _ControlsPanel extends StatelessWidget {
 
     Widget label(String t) => Padding(
           padding: EdgeInsets.only(top: 14, bottom: 6),
-          child: Text(t, style: TextStyle(color: kMuted, fontSize: 13, fontWeight: FontWeight.w700)),
+          child: Text(t, style: TextStyle(color: kOnMediaMuted, fontSize: 13, fontWeight: FontWeight.w700)),
         );
 
     Widget option(String text, bool selected, VoidCallback onTap) => InkWell(
@@ -2516,7 +2517,7 @@ class _ControlsPanel extends StatelessWidget {
             padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6),
             child: Row(children: [
               Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                  size: 18, color: selected ? kAccent : kMuted),
+                  size: 18, color: selected ? kAccent : kOnMediaMuted),
               SizedBox(width: 10),
               Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis)),
             ]),
@@ -2529,9 +2530,9 @@ class _ControlsPanel extends StatelessWidget {
         width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 320.0),
         padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
-          color: kSurface.withValues(alpha: 0.95),
+          color: mediaPalette.surface.withValues(alpha: 0.95),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: kStroke),
+          border: Border.all(color: mediaPalette.stroke),
           boxShadow: [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
         ),
         child: ListView(
@@ -2634,7 +2635,7 @@ class _ControlsPanel extends StatelessWidget {
                 ]),
                 label(ar ? 'حجم الترجمة' : 'Subtitle size'),
                 Row(children: [
-                  const Icon(Icons.text_fields_rounded, size: 20, color: kMuted),
+                  const Icon(Icons.text_fields_rounded, size: 20, color: kOnMediaMuted),
                   Expanded(
                     child: Slider(
                       value: subScale.clamp(0.5, 2.5).toDouble(),
@@ -2686,8 +2687,8 @@ class _QualityChip extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(label, style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 12.5)),
-            const Icon(Icons.arrow_drop_down_rounded, color: kText, size: 18),
+            Text(label, style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w700, fontSize: 12.5)),
+            const Icon(Icons.arrow_drop_down_rounded, color: kOnMedia, size: 18),
           ]),
         ),
       ),

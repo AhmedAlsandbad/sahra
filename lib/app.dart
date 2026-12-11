@@ -23,6 +23,8 @@ import 'ui/screens/login.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 import 'ui/widgets/account_switcher.dart';
+import 'ui/widgets/mac_icons.dart';
+import 'ui/widgets/shortcuts_sheet.dart';
 
 class SahraApp extends StatelessWidget {
   /// Section to open first ('home', 'series', 'movies', 'live', 'search',
@@ -160,6 +162,13 @@ class MacMenuBar extends StatelessWidget {
               provided(PlatformProvidedMenuItemType.arrangeWindowsInFront),
           ]),
         ]),
+        PlatformMenu(label: ar ? 'مساعدة' : 'Help', menus: [
+          PlatformMenuItem(
+            label: ar ? 'اختصارات الكيبورد' : 'Keyboard Shortcuts',
+            shortcut: const SingleActivator(LogicalKeyboardKey.slash, meta: true),
+            onSelected: () => send(AppCommand.shortcuts),
+          ),
+        ]),
       ],
       child: child,
     );
@@ -210,9 +219,14 @@ class _ShellState extends State<Shell> {
           _go(_Tab.movies);
         case AppCommand.goLive:
           _go(_Tab.live);
+        case AppCommand.shortcuts:
+          unawaited(showShortcutsSheet(context));
         default:
           break;
       }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(maybeShowFirstRunTips(context));
     });
   }
 
@@ -289,6 +303,7 @@ class _ShellState extends State<Shell> {
         SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.slash, control: true): () => unawaited(showShortcutsSheet(context)),
         for (final (i, t) in [(0, _Tab.home), (1, _Tab.series), (2, _Tab.movies), (3, _Tab.live)])
           SingleActivator(_digitKeys[i], control: true): () => _go(t),
       },
@@ -325,7 +340,7 @@ class _ShellState extends State<Shell> {
                           ),
                           for (final t in [_Tab.series, _Tab.movies, _Tab.settings])
                             ListTile(
-                              leading: Icon(_meta(t, s).$1),
+                              leading: Icon(macIcon(_meta(t, s).$1)),
                               title: Text(_meta(t, s).$3),
                               onTap: () { Navigator.pop(sheetContext); _select(t); },
                             ),
@@ -347,12 +362,12 @@ class _ShellState extends State<Shell> {
                 destinations: [
                   for (final t in tabs)
                     NavigationDestination(
-                      icon: Icon(_meta(t, s).$1),
-                      selectedIcon: Icon(_meta(t, s).$2, color: kAccent),
+                      icon: Icon(macIcon(_meta(t, s).$1)),
+                      selectedIcon: Icon(macIcon(_meta(t, s).$2), color: kAccent),
                       label: _meta(t, s).$3,
                     ),
                   NavigationDestination(
-                    icon: const Icon(Icons.more_horiz_rounded),
+                    icon: Icon(macIcon(Icons.more_horiz_rounded)),
                     label: s.ar ? 'المزيد' : 'More',
                   ),
                 ],
@@ -450,7 +465,7 @@ class _TopNav extends StatelessWidget {
                         ),
                 ),
                 const SizedBox(width: 10),
-                Text(s.appName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: kText)),
+                Text(s.appName, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: kText)),
               ]),
             ),
           ),
@@ -517,10 +532,10 @@ class _RoundAction extends StatelessWidget {
           height: 42,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: active ? kAccent : Colors.white.withValues(alpha: 0.08),
-            border: Border.all(color: active ? kAccent : Colors.white.withValues(alpha: 0.14)),
+            color: active ? kAccent : kFg.withValues(alpha: 0.08),
+            border: Border.all(color: active ? kAccent : kFg.withValues(alpha: 0.14)),
           ),
-          child: Icon(icon, size: 22, color: active ? kOnAccent : kText),
+          child: Icon(macIcon(icon), size: 22, color: active ? kOnAccent : kText),
         ),
       ),
     );
@@ -555,7 +570,7 @@ class _NavLinkState extends State<_NavLink> {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
           decoration: BoxDecoration(
-            color: a ? kAccent.withValues(alpha: 0.12) : (_hover ? Colors.white.withValues(alpha: 0.05) : Colors.transparent),
+            color: a ? kAccent.withValues(alpha: 0.12) : (_hover ? kFg.withValues(alpha: 0.05) : Colors.transparent),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [

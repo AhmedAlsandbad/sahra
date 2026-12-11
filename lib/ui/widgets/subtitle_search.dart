@@ -115,7 +115,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel> {
           else if (results != null && results.isEmpty)
             Padding(
               padding: const EdgeInsets.all(Space.xxl),
-              child: Text(s.noResults, textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+              child: Text(s.noResults, textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
             )
           else if (results != null)
             Flexible(
@@ -148,7 +148,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel> {
                     ),
                     trailing: _downloading == r.fileId
                         ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.download_rounded, color: kMuted),
+                        : Icon(Icons.download_rounded, color: kMuted),
                     onTap: _downloading == null ? () => _pick(r) : null,
                   );
                 },

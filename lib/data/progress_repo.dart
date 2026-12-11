@@ -17,6 +17,25 @@ bool shouldImportTraktWatch(ProgressEntry? existing, int watchedAt) =>
     existing == null ||
     (!existing.watched && (existing.queued || existing.updatedAt < watchedAt));
 
+/// Where to resume from a resume point saved on another device, as
+/// `(positionMs, durationMs)`, or null when local progress should stay.
+/// Remote wins only when it is clearly newer (a minute's grace absorbs this
+/// device's own scrobble), not finished, and actually moves the position.
+(int, int)? remoteResumePosition(ProgressEntry? local, {required double progress, required int pausedAt,
+    int? runtimeMs}) {
+  if (progress <= 0 || progress >= ProgressRepo.watchedThreshold * 100) return null;
+  if (local != null) {
+    if (local.watched) return null;
+    if (!local.queued && local.updatedAt + 60000 >= pausedAt) return null;
+  }
+  final duration = local != null && local.durationMs > 1 ? local.durationMs : (runtimeMs ?? 0);
+  if (duration <= 0) return null;
+  final position = (duration * progress / 100).round();
+  if (position < ProgressRepo.minResumeMs) return null;
+  if (local != null && !local.queued && (local.positionMs - position).abs() < 15000) return null;
+  return (position, duration);
+}
+
 /// Local watch-progress store. Every write is synchronous and durable.
 class ProgressRepo {
   final Db db;

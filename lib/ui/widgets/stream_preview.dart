@@ -23,8 +23,9 @@ class PreviewPlayer {
   VideoController? get controller => _controller;
   bool get isOpen => _player != null;
 
-  /// Opens [url] muted. Live streams play; VOD stays paused for seeking.
-  Future<void> open(String url, {bool live = false}) async {
+  /// Opens [url] muted. Live streams play; VOD stays paused for seeking,
+  /// unless [start] is given: then it plays from there (a silent preview).
+  Future<void> open(String url, {bool live = false, Duration? start}) async {
     _touch();
     if (_url == url && _player != null) return _opening ?? Future.value();
     await close();
@@ -49,6 +50,7 @@ class PreviewPlayer {
           'demuxer-readahead-secs': '2',
           'scale': 'bilinear',
           'dscale': 'bilinear',
+          if (start != null) 'start': '${start.inSeconds}',
         }.entries) {
           try {
             await native.setProperty(e.key, e.value);
@@ -56,7 +58,7 @@ class PreviewPlayer {
         }
       } catch (_) {}
       if (_player != p) return;
-      await p.open(Media(url), play: live);
+      await p.open(Media(url), play: live || start != null);
       if (_player != p) return;
       ready.value = true;
     }();
@@ -124,6 +126,94 @@ class PreviewVideo extends StatelessWidget {
         final c = preview.controller;
         if (!ready || c == null) return placeholder;
         return Video(controller: c, controls: NoVideoControls, fill: Colors.black);
+      },
+    );
+  }
+}
+
+/// A silent Netflix-style preview for a title page: starts a short muted
+/// clip of the title itself after a pause, plays it once, and stops when the
+/// page is covered or the user presses Play.
+class DetailPreview {
+  DetailPreview({required this.isCurrent, this.length = const Duration(seconds: 75)});
+
+  /// Whether the page is the visible route; checked every second.
+  final bool Function() isCurrent;
+  final Duration length;
+  final PreviewPlayer player = PreviewPlayer(idle: const Duration(minutes: 10));
+  Timer? _start;
+  Timer? _end;
+  Timer? _watch;
+  bool _started = false;
+
+  /// Plays [url] from [at] after [delay] if [allowed] still says yes then.
+  /// Only the first call per page does anything.
+  void schedule(String url, Duration at, {required Future<bool> Function() allowed,
+      Duration delay = const Duration(milliseconds: 2500)}) {
+    if (_started) return;
+    _started = true;
+    _start = Timer(delay, () async {
+      if (!isCurrent() || !await allowed() || !isCurrent()) return;
+      _watch = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!isCurrent()) unawaited(stop());
+      });
+      _end = Timer(length, () => unawaited(stop()));
+      await player.open(url, start: at);
+    });
+  }
+
+  /// Stops the clip. On a one-connection account, waits a moment after a
+  /// running clip so the provider frees the slot before playback starts.
+  Future<void> stopBeforePlay(Future<int> maxConnections) async {
+    final wasOpen = player.isOpen;
+    await stop();
+    if (wasOpen && await maxConnections < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    }
+  }
+
+  Future<void> stop() async {
+    _start?.cancel();
+    _end?.cancel();
+    _watch?.cancel();
+    await player.close();
+  }
+
+  void dispose() {
+    _start?.cancel();
+    _end?.cancel();
+    _watch?.cancel();
+    player.dispose();
+  }
+}
+
+/// Where a preview clip should start: a fifth of the way in, kept between
+/// 5 and 20 minutes, or 8 minutes when the length is unknown.
+Duration previewStart(int? runtimeMinutes) {
+  if (runtimeMinutes == null || runtimeMinutes <= 0) return const Duration(minutes: 8);
+  final minutes = (runtimeMinutes * 0.2).clamp(5.0, 20.0);
+  final capped = runtimeMinutes > 10 ? minutes.clamp(0.0, runtimeMinutes - 5.0) : 1.0;
+  return Duration(seconds: (capped * 60).round());
+}
+
+/// A header video that fades in over the artwork once its first frame is up.
+class HeaderPreviewVideo extends StatelessWidget {
+  final PreviewPlayer preview;
+  const HeaderPreviewVideo({super.key, required this.preview});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: preview.ready,
+      builder: (context, ready, _) {
+        final c = preview.controller;
+        return AnimatedOpacity(
+          opacity: ready && c != null ? 1 : 0,
+          duration: const Duration(milliseconds: 700),
+          child: ready && c != null
+              ? IgnorePointer(child: Video(controller: c, controls: NoVideoControls, fit: BoxFit.cover, fill: Colors.transparent))
+              : const SizedBox.expand(),
+        );
       },
     );
   }

@@ -64,9 +64,7 @@ class _HomeBodyState extends State<_HomeBody> {
     // Keep the Trakt watchlist row fresh (at most every 30 minutes).
     final trakt = AppState.instance.trakt;
     if (trakt.connected && trakt.watchlistStale) {
-      trakt.refreshWatchlist().then((ok) {
-        if (ok) AppState.instance.traktTick.value++;
-      });
+      unawaited(AppState.instance.syncTraktWatchlist());
     }
   }
 
@@ -658,7 +656,7 @@ class _HeroBannerState extends State<HeroBanner> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
-                          color: kText, shadows: const [Shadow(blurRadius: 24, color: Colors.black54)])),
+                          color: kText, shadows: Palette.current.isDark ? const [Shadow(blurRadius: 24, color: Colors.black54)] : null)),
                 const SizedBox(height: Space.m),
                 MetaLine(items: [
                   if (it.hasRating) MetaItem.rating(it.rating),
@@ -682,7 +680,7 @@ class _HeroBannerState extends State<HeroBanner> {
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: kText,
-                        foregroundColor: kInk,
+                        foregroundColor: kBg,
                         minimumSize: const Size(132, 50),
                       ),
                       onPressed: _starting ? null : _playFeatured,

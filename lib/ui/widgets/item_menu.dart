@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
+import 'mac_icons.dart';
 
 enum _ItemAction { play, details, myList, watched, hideCategory }
 
@@ -20,7 +21,7 @@ Future<void> showItemMenu(BuildContext context, Offset at, MediaItem item) async
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
   PopupMenuItem<_ItemAction> entry(_ItemAction a, IconData icon, String label) => PopupMenuItem(
         value: a,
-        child: Row(children: [Icon(icon, size: 20, color: kMuted), const SizedBox(width: 12), Text(label)]),
+        child: Row(children: [Icon(macIcon(icon), size: 20, color: kMuted), const SizedBox(width: 12), Text(label)]),
       );
   final action = await showMenu<_ItemAction>(
     context: context,
@@ -48,7 +49,7 @@ Future<void> showItemMenu(BuildContext context, Offset at, MediaItem item) async
     case _ItemAction.details:
       openItem(context, app.catalog.item(item.kind, item.id) ?? item);
     case _ItemAction.myList:
-      app.catalog.toggleFavorite(item.kind, item.id);
+      app.toggleMyList(item.kind, item.id);
       app.bumpProgress();
     case _ItemAction.watched:
       final key = movieKey(item.id);

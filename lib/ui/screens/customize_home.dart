@@ -150,7 +150,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
                 color: kSurface2,
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 child: ListTile(
-                  leading: const Icon(Icons.drag_indicator_rounded, color: kMuted),
+                  leading: Icon(Icons.drag_indicator_rounded, color: kMuted),
                   title: Text(_label(s, id), maxLines: 1, overflow: TextOverflow.ellipsis),
                   trailing: IconButton(
                     icon: const Icon(Icons.remove_circle_outline_rounded),
@@ -220,7 +220,7 @@ class _CustomizeHomeScreenState extends State<CustomizeHomeScreen> {
               value: visible,
               activeColor: kAccent,
               title: Text(cat.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(kindLabel(kind), style: const TextStyle(color: kMuted, fontSize: 12)),
+              subtitle: Text(kindLabel(kind), style: TextStyle(color: kMuted, fontSize: 12)),
               onChanged: (v) => setState(() {
                 app.prefs.setHidden(kind.key, cat.id, !v);
                 _hidden = app.prefs.hiddenSections;
