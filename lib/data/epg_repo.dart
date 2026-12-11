@@ -26,10 +26,30 @@ class EpgRepo {
 
   static const maxAge = Duration(hours: 4);
 
-  bool _fresh(int id) {
-    final r = db.raw.select('SELECT fetched_at FROM epg_fetch WHERE stream_id = ?', [id]);
-    if (r.isEmpty) return false;
-    return DateTime.now().millisecondsSinceEpoch - (r.first['fetched_at'] as int) < maxAge.inMilliseconds;
+  // Memo for the cards' "what's on now" lookups: ChannelCard/LiveNowCard call
+  // forChannel(id, now, now + 1min) inside build(), so scrolling used to run
+  // a SQLite SELECT per card per rebuild. Short windows are cached per
+  // channel for the current minute bucket; hits are re-filtered against the
+  // exact window, so a programme that has ended never lingers. The bucket
+  // roll bounds staleness to a minute even when a background-isolate refresh
+  // (which can't see this cache) rewrites the table.
+  final Map<int, List<EpgProgram>> _nowCache = {};
+  int _nowCacheBucket = -1;
+
+  /// Drops the now/next memo. Call after an EPG refresh completes on another
+  /// isolate (the guide does) so cards pick up fresh data immediately.
+  void invalidateCache() => _nowCache.clear();
+
+  /// The subset of [ids] whose cached EPG is still fresh, in one query.
+  Set<int> _freshIds(List<int> ids) {
+    if (ids.isEmpty) return const {};
+    final cutoff = DateTime.now().millisecondsSinceEpoch - maxAge.inMilliseconds;
+    final rows = db.raw.select(
+      'SELECT stream_id FROM epg_fetch WHERE fetched_at > ? '
+      'AND stream_id IN (${List.filled(ids.length, '?').join(',')})',
+      [cutoff, ...ids],
+    );
+    return {for (final r in rows) r['stream_id'] as int};
   }
 
   void _retrySoon(int id) {
@@ -40,6 +60,7 @@ class EpgRepo {
   }
 
   void _store(int id, List<EpgEntry> list) {
+    _nowCache.remove(id);
     if (list.isEmpty &&
         db.raw.select('SELECT 1 FROM epg WHERE stream_id = ? LIMIT 1', [id]).isNotEmpty) {
       _retrySoon(id);
@@ -71,7 +92,8 @@ class EpgRepo {
 
   /// Makes sure the given channels have fresh EPG, a few requests at a time.
   Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6}) async {
-    final todo = ids.where((id) => !_fresh(id)).toList();
+    final fresh = _freshIds(ids);
+    final todo = ids.where((id) => !fresh.contains(id)).toList();
     var i = 0;
     Future<void> worker() async {
       while (i < todo.length) {
@@ -97,13 +119,50 @@ class EpgRepo {
     await Future.wait([for (var w = 0; w < concurrency; w++) worker()]);
   }
 
-  List<EpgProgram> forChannel(int id, DateTime from, DateTime to) => db.raw
+  List<EpgProgram> forChannel(int id, DateTime from, DateTime to) {
+    // Short "what's on now" windows (the cards) go through the minute memo;
+    // wide windows (guide timeline, tests) always query.
+    if (to.difference(from) <= const Duration(minutes: 2)) {
+      final bucket = from.millisecondsSinceEpoch ~/ Duration.millisecondsPerMinute;
+      if (bucket != _nowCacheBucket) {
+        _nowCache.clear();
+        _nowCacheBucket = bucket;
+      }
+      final hit = _nowCache[id];
+      if (hit != null) {
+        return hit.where((p) => p.end.isAfter(from) && p.start.isBefore(to)).toList();
+      }
+      final result = _queryChannel(id, from, to);
+      if (_nowCache.length > 2000) _nowCache.clear();
+      _nowCache[id] = result;
+      return result;
+    }
+    return _queryChannel(id, from, to);
+  }
+
+  List<EpgProgram> _queryChannel(int id, DateTime from, DateTime to) => db.raw
       .select(
         'SELECT * FROM epg WHERE stream_id = ? AND stop > ? AND start < ? ORDER BY start',
         [id, from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
       )
       .map(_row)
       .toList();
+
+  /// Programmes for many channels in ONE query (the guide page), keyed by
+  /// channel id; every requested id gets an entry, empty when no data.
+  Map<int, List<EpgProgram>> forChannels(List<int> ids, DateTime from, DateTime to) {
+    final result = <int, List<EpgProgram>>{for (final id in ids) id: <EpgProgram>[]};
+    if (ids.isEmpty) return result;
+    final rows = db.raw.select(
+      'SELECT * FROM epg WHERE stream_id IN (${List.filled(ids.length, '?').join(',')}) '
+      'AND stop > ? AND start < ? ORDER BY stream_id, start',
+      [...ids, from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
+    );
+    for (final r in rows) {
+      result[r['stream_id'] as int]?.add(_row(r));
+    }
+    return result;
+  }
 
   /// Programmes on the given channels whose (normalised) title contains any
   /// of [terms], from now on.

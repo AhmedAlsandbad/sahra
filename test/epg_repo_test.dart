@@ -40,4 +40,49 @@ void main() {
     expect(next - DateTime.now().millisecondsSinceEpoch, inInclusiveRange(240000, 310000));
     db.raw.dispose();
   });
+
+  void seed(Db db, int id, DateTime start, DateTime stop, String title) {
+    db.raw.execute(
+        'INSERT OR REPLACE INTO epg(stream_id, start, stop, title, descr, norm) VALUES(?, ?, ?, ?, NULL, ?)',
+        [id, start.millisecondsSinceEpoch, stop.millisecondsSinceEpoch, title, title.toLowerCase()]);
+  }
+
+  test('forChannels batches a page in one query, matching per-channel results', () {
+    final db = Db.open(':memory:');
+    final epg = EpgRepo(db);
+    final base = DateTime(2026, 12, 11, 20);
+    seed(db, 1, base, base.add(const Duration(hours: 1)), 'One A');
+    seed(db, 1, base.add(const Duration(hours: 1)), base.add(const Duration(hours: 2)), 'One B');
+    seed(db, 2, base.subtract(const Duration(hours: 1)), base.add(const Duration(minutes: 30)), 'Two A');
+    seed(db, 2, base.add(const Duration(hours: 5)), base.add(const Duration(hours: 6)), 'Two Late');
+    final from = base, to = base.add(const Duration(hours: 3));
+    final batch = epg.forChannels([1, 2, 3], from, to);
+    expect(batch.keys, containsAll([1, 2, 3]));
+    expect(batch[3], isEmpty);
+    for (final id in [1, 2]) {
+      expect(batch[id]!.map((p) => p.title), epg.forChannel(id, from, to).map((p) => p.title));
+    }
+    expect(epg.forChannels(const [], from, to), isEmpty);
+    db.raw.dispose();
+  });
+
+  test('now/next memo: hit within the minute, invalidated explicitly, never past stop', () {
+    final db = Db.open(':memory:');
+    final epg = EpgRepo(db);
+    // Align inside a minute so both lookups share a bucket.
+    final t = DateTime(2026, 12, 11, 20, 15, 10);
+    seed(db, 7, t.subtract(const Duration(minutes: 10)), t.add(const Duration(seconds: 20)), 'Ending Soon');
+    final first = epg.forChannel(7, t, t.add(const Duration(minutes: 1)));
+    expect(first.single.title, 'Ending Soon');
+    // Rewrite the row behind the repo's back: same-minute lookup is a memo
+    // hit (old title), and past the stop time the programme drops out.
+    seed(db, 7, t.subtract(const Duration(minutes: 10)), t.add(const Duration(hours: 1)), 'Replaced');
+    expect(epg.forChannel(7, t, t.add(const Duration(minutes: 1))).single.title, 'Ending Soon');
+    final afterStop = t.add(const Duration(seconds: 30));
+    expect(epg.forChannel(7, afterStop, afterStop.add(const Duration(minutes: 1))), isEmpty);
+    // Explicit invalidation (guide does this after a background refresh).
+    epg.invalidateCache();
+    expect(epg.forChannel(7, t, t.add(const Duration(minutes: 1))).single.title, 'Replaced');
+    db.raw.dispose();
+  });
 }
