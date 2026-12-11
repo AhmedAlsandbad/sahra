@@ -33,6 +33,8 @@ class _Slot {
   final Player player;
   final VideoController controller;
   MediaItem? channel;
+  // mpv tuning; the first open waits for it, like the main player.
+  Future<void> configured = Future.value();
   // Auto-reconnect state for this tile.
   final LiveReconnectPolicy policy = LiveReconnectPolicy();
   final List<StreamSubscription<dynamic>> subs = [];
@@ -53,12 +55,17 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   final List<_Slot> _slots = [];
   int _focus = 0;
   bool _fullscreen = false;
+  // True while a tile is expanded into the full player on top of us:
+  // tiles pause instead of decoding behind it.
+  bool _covered = false;
   Timer? _watchdog;
 
   @override
   void initState() {
     super.initState();
     _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkStalls());
+    // Defer catalog refresh while tiles are playing, like the main player.
+    app.playbackStarted();
     MacBridge.keepAwake(this, true); // macOS: no display sleep while watching
     for (final ch in widget.initial.take(_max)) {
       _addSlot(ch);
@@ -83,16 +90,21 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         slot.policy.onPosition(pos, DateTime.now());
         if (was != slot.policy.recovering && mounted) setState(() {});
       }));
-    _configure(p);
+    slot.configured = _configure(p);
     if (ch != null) _play(slot, ch);
     return slot;
   }
 
   Future<void> _configure(Player p) async {
+    // A tile is a quarter of the window at most, and there can be four of
+    // them: cap each one's cache well below the main player's, so four
+    // live streams don't buffer like four full-screen players.
     const props = {
       'cache': 'yes',
-      'cache-secs': '30',
-      'demuxer-readahead-secs': '20',
+      'cache-secs': '10',
+      'demuxer-max-bytes': '32MiB',
+      'demuxer-max-back-bytes': '8MiB',
+      'demuxer-readahead-secs': '5',
       'network-timeout': '20',
       'hwdec': 'auto-safe',
       'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
@@ -112,13 +124,24 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     slot.retry?.cancel();
     slot.policy.start(DateTime.now());
     app.prefs.addRecentLive(ch.id);
-    slot.player.open(Media(app.api.liveUrl(ch.id)));
-    _applyAudio();
+    unawaited(() async {
+      // Tuning first, then open, like the main player: opening first would
+      // buffer at mpv defaults until the properties land.
+      await slot.configured;
+      if (!mounted || slot.channel != ch || !_slots.contains(slot)) return;
+      try {
+        await slot.player.open(Media(app.api.liveUrl(ch.id)));
+      } catch (_) {}
+      // Track selection is per file, so re-apply it once the file is open.
+      if (mounted && slot.channel == ch) _applyAudio();
+    }());
   }
 
   /// A tile's stream dropped, ended or stalled: reopen it with backoff.
   void _slotFailure(_Slot slot) {
-    if (!mounted || slot.channel == null || !_slots.contains(slot)) return;
+    // While covered the tiles are paused on purpose; the stall watchdog
+    // re-checks them after resume instead of reconnecting behind the player.
+    if (!mounted || _covered || slot.channel == null || !_slots.contains(slot)) return;
     final delay = slot.policy.onFailure(DateTime.now());
     if (delay == null) return;
     slot.retry?.cancel();
@@ -129,23 +152,80 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   void _reopen(_Slot slot) {
     slot.retry?.cancel();
     final ch = slot.channel;
-    if (!mounted || ch == null || !_slots.contains(slot)) return;
-    slot.player.open(Media(app.api.liveUrl(ch.id)));
-    _applyAudio();
+    if (!mounted || _covered || ch == null || !_slots.contains(slot)) return;
     slot.policy.onReopened(DateTime.now());
+    unawaited(() async {
+      try {
+        await slot.player.open(Media(app.api.liveUrl(ch.id)));
+      } catch (_) {}
+      if (mounted && slot.channel == ch) _applyAudio();
+    }());
     setState(() {});
   }
 
   void _checkStalls() {
     final now = DateTime.now();
     for (final slot in List.of(_slots)) {
-      if (slot.channel != null && slot.policy.isStalled(now, wantsPlayback: true)) _slotFailure(slot);
+      if (slot.channel != null && slot.policy.isStalled(now, wantsPlayback: !_covered)) _slotFailure(slot);
     }
   }
 
+  /// Only the focused tile makes sound. The others don't just mute: with
+  /// no audio or subtitle track selected, mpv doesn't decode them at all.
   void _applyAudio() {
     for (var i = 0; i < _slots.length; i++) {
-      _slots[i].player.setVolume(i == _focus ? 100 : 0);
+      final focused = i == _focus;
+      final p = _slots[i].player;
+      unawaited(() async {
+        try {
+          await p.setVolume(focused ? 100 : 0);
+        } catch (_) {}
+        try {
+          final dynamic native = p.platform;
+          await native.setProperty('aid', focused ? 'auto' : 'no');
+          await native.setProperty('sid', focused ? 'auto' : 'no');
+        } catch (_) {}
+      }());
+    }
+  }
+
+  /// Expands a tile into the full player. Tiles pause while it is on top
+  /// instead of decoding (and holding provider connections at full rate)
+  /// behind it, and resume when it closes.
+  Future<void> _expand(_Slot slot) async {
+    final ch = slot.channel;
+    if (ch == null || _covered) return;
+    _covered = true;
+    for (final s in _slots) {
+      s.retry?.cancel();
+      unawaited(() async {
+        try {
+          await s.player.pause();
+        } catch (_) {}
+      }());
+    }
+    try {
+      await playLive(context, ch, list: widget.pool);
+    } finally {
+      _covered = false;
+      if (mounted) {
+        for (final s in _slots) {
+          if (s.channel == null) continue;
+          // Restart the stall clock: paused time is not a stall.
+          s.policy.resumed(DateTime.now());
+          if (s.policy.waiting) {
+            // A reconnect was pending when we covered; run it now.
+            _reopen(s);
+          } else {
+            unawaited(() async {
+              try {
+                await s.player.play();
+              } catch (_) {}
+            }());
+          }
+        }
+        _applyAudio();
+      }
     }
   }
 
@@ -227,6 +307,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       } catch (_) {}
     }
     _watchdog?.cancel();
+    app.playbackFinished();
     MacBridge.keepAwake(this, false);
     for (final s in _slots) {
       s.cancel();
@@ -318,7 +399,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         _focus = i;
         _applyAudio();
       }),
-      onDoubleTap: slot.channel == null ? null : () => playLive(context, slot.channel!, list: widget.pool),
+      onDoubleTap: slot.channel == null ? null : () => _expand(slot),
       child: Container(
         margin: const EdgeInsets.all(2),
         decoration: BoxDecoration(
@@ -362,7 +443,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                 ),
                 const Spacer(),
                 _iconBtn(Icons.swap_horiz_rounded, () => _pick(i)),
-                _iconBtn(Icons.open_in_full_rounded, () => playLive(context, slot.channel!, list: widget.pool)),
+                _iconBtn(Icons.open_in_full_rounded, () => _expand(slot)),
                 _iconBtn(Icons.close_rounded, () => _remove(i)),
               ]),
             ),
