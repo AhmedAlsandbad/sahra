@@ -21,6 +21,10 @@ class Db {
     d.execute('PRAGMA synchronous=NORMAL');
     d.execute('PRAGMA busy_timeout=10000');
     d.execute('PRAGMA temp_store=MEMORY');
+    // 64 MiB page cache + memory-mapped reads: catalog queries and the sync
+    // rewrite touch far more than SQLite's 2 MiB default cache.
+    d.execute('PRAGMA cache_size=-64000');
+    d.execute('PRAGMA mmap_size=268435456');
   }
 
   /// Sort expressions shared with CatalogRepo's ORDER BY clauses. The

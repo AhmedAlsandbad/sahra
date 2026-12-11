@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show SocketException;
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/json_isolate.dart';
@@ -55,16 +56,21 @@ class XtreamApi {
         ...extra,
       });
 
-  Future<dynamic> _get(Map<String, String> query,
+  Future<List<int>> _getBytes(Map<String, String> query,
       {Duration timeout = const Duration(seconds: 90)}) async {
     final res = await _client.get(_uri(query), headers: _headers).timeout(timeout);
     if (res.statusCode != 200) {
       throw XtreamException('HTTP ${res.statusCode}');
     }
+    return res.bodyBytes;
+  }
+
+  Future<dynamic> _get(Map<String, String> query,
+      {Duration timeout = const Duration(seconds: 90)}) async {
     // Decode straight from the response bytes (no intermediate String and
     // trimmed copy); large responses decode off the calling isolate.
     // Empty / whitespace-only bodies yield null, as before.
-    return decodeJsonBytesAsync(res.bodyBytes);
+    return decodeJsonBytesAsync(await _getBytes(query, timeout: timeout));
   }
 
   /// Validates credentials. Returns the `user_info` map.
@@ -80,10 +86,18 @@ class XtreamApi {
     return info;
   }
 
-  Future<List<dynamic>> list(String action) async {
-    final j = await _get({'action': action});
-    if (j is List) return j;
-    if (j is Map && j.values.every((value) => value is Map)) return j.values.toList();
+  Future<List<dynamic>> list(String action) async => (await listHashed(action)).list;
+
+  /// Like [list], plus the SHA-256 of the raw response body, so callers can
+  /// skip reprocessing a section the provider returned byte-for-byte.
+  Future<({List<dynamic> list, String hash})> listHashed(String action) async {
+    final bytes = await _getBytes({'action': action});
+    final hash = sha256.convert(bytes).toString();
+    final j = await decodeJsonBytesAsync(bytes);
+    if (j is List) return (list: j, hash: hash);
+    if (j is Map && j.values.every((value) => value is Map)) {
+      return (list: j.values.toList(), hash: hash);
+    }
     throw XtreamException('Invalid provider response for $action');
   }
 

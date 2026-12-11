@@ -55,22 +55,36 @@ class CatalogSync {
 
   CatalogSync(this.dbPath, this.account, {XtreamApi? api}) : _api = api;
 
+  /// Bump when the derived-column logic (title/dkey/q/norm) or row mapping
+  /// changes: stored section hashes are keyed by it, so a bump forces one
+  /// full rewrite instead of skipping sections built by the old logic.
+  static const _derivedVersion = 1;
+
+  static String _hashKey(String kind) => 'sync_hash_v$_derivedVersion\_$kind';
+
   /// Returns the number of indexed items.
   Future<int> run() async {
     final api = _api ?? XtreamApi(account);
-    // Category lists are small: fetch them together.
-    final categories = await Future.wait([
-      api.list('get_live_categories'),
-      api.list('get_vod_categories'),
-      api.list('get_series_categories'),
+    // Fetch all three sections concurrently; each reduces its decoded list
+    // to compact rows as soon as it lands, so decoded JSON is freed section
+    // by section instead of all three lists living until the write. The
+    // raw-body hashes let unchanged sections skip the rewrite entirely —
+    // providers often return a byte-identical catalog for days.
+    Future<_Section> section(
+        String kind, String catAction, String streamAction, _Section Function(List<dynamic>) reduce) async {
+      final fetched = await Future.wait([api.listHashed(catAction), api.listHashed(streamAction)]);
+      final reduced = reduce(fetched[1].list);
+      return _Section(reduced.providerEmpty, reduced.rows,
+          kind: kind,
+          categories: fetched[0].list,
+          hash: '${fetched[0].hash}.${fetched[1].hash}');
+    }
+
+    final sections = await Future.wait([
+      section('live', 'get_live_categories', 'get_live_streams', _liveRows),
+      section('movie', 'get_vod_categories', 'get_vod_streams', _movieRows),
+      section('series', 'get_series_categories', 'get_series', _seriesRows),
     ]);
-    // Stream lists can be tens of MB of JSON on large providers. Fetch them
-    // one at a time and reduce each to compact rows before the next
-    // download, so only one decoded list is alive at once (and the derived
-    // columns are computed before the write transaction starts).
-    final live = _liveRows(await api.list('get_live_streams'));
-    final movies = _movieRows(await api.list('get_vod_streams'));
-    final series = _seriesRows(await api.list('get_series'));
 
     final d = sqlite3.open(dbPath);
     Db.configure(d);
@@ -82,18 +96,40 @@ class CatalogSync {
         for (final row in d.select('SELECT kind, COUNT(*) AS n FROM items GROUP BY kind'))
           row['kind'] as String: row['n'] as int,
       };
-      for (final entry in [('live', live), ('movie', movies), ('series', series)]) {
-        if ((previous[entry.$1] ?? 0) > 0 && entry.$2.providerEmpty) {
+      for (final s in sections) {
+        if ((previous[s.kind] ?? 0) > 0 && s.providerEmpty) {
           throw XtreamException('Provider returned an empty section; the existing library was preserved');
         }
       }
+      String? storedHash(String kind) {
+        final r = d.select('SELECT v FROM kv WHERE k = ?', [_hashKey(kind)]);
+        return r.isEmpty ? null : r.first['v'] as String?;
+      }
+
+      // A section is rewritten only when its payload changed. The row-count
+      // guard covers a library wiped outside sync (hash present, items gone).
+      final changed = [
+        for (final s in sections)
+          if (storedHash(s.kind) != s.hash || ((previous[s.kind] ?? 0) == 0 && s.rows.isNotEmpty)) s,
+      ];
+      count = sections
+          .where((s) => !changed.contains(s))
+          .fold(0, (sum, s) => sum + (previous[s.kind] ?? 0));
+      if (changed.isEmpty) {
+        d.execute('COMMIT');
+        return count;
+      }
+      final kinds = [for (final s in changed) s.kind];
+      final marks = List.filled(kinds.length, '?').join(', ');
       // Keep artwork when a temporary provider response omits it.
       d.execute('CREATE TEMP TABLE previous_art(kind TEXT, id INTEGER, icon TEXT, backdrop TEXT, PRIMARY KEY(kind, id))');
-      d.execute('INSERT INTO previous_art SELECT kind, id, icon, backdrop FROM items '
-          "WHERE COALESCE(icon, '') != '' OR COALESCE(backdrop, '') != ''");
-      d.execute('DELETE FROM categories');
-      d.execute('DELETE FROM items');
-      d.execute('DELETE FROM search');
+      d.execute(
+          'INSERT INTO previous_art SELECT kind, id, icon, backdrop FROM items '
+          "WHERE kind IN ($marks) AND (COALESCE(icon, '') != '' OR COALESCE(backdrop, '') != '')",
+          kinds);
+      d.execute('DELETE FROM categories WHERE kind IN ($marks)', kinds);
+      d.execute('DELETE FROM items WHERE kind IN ($marks)', kinds);
+      d.execute('DELETE FROM search WHERE kind IN ($marks)', kinds);
 
       final cat = d.prepare(
           'INSERT OR REPLACE INTO categories(kind, id, name, sort) VALUES(?, ?, ?, ?)');
@@ -114,12 +150,9 @@ class CatalogSync {
         }
       }
 
-      cats('live', categories[0]);
-      cats('movie', categories[1]);
-      cats('series', categories[2]);
-
-      for (final section in [live, movies, series]) {
-        for (final row in section.rows) {
+      for (final s in changed) {
+        cats(s.kind, s.categories);
+        for (final row in s.rows) {
           item.execute(row);
           // row: kind, id, ..., norm (last column).
           idx.execute([row.last, row[0], row[1]]);
@@ -131,16 +164,28 @@ class CatalogSync {
       item.dispose();
       idx.dispose();
 
-      d.execute("UPDATE items SET icon = (SELECT p.icon FROM previous_art p "
+      d.execute(
+          "UPDATE items SET icon = (SELECT p.icon FROM previous_art p "
           "WHERE p.kind = items.kind AND p.id = items.id) "
-          "WHERE (icon IS NULL OR icon = '') AND EXISTS "
-          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.icon IS NOT NULL AND p.icon != '')");
-      d.execute("UPDATE items SET backdrop = (SELECT p.backdrop FROM previous_art p "
+          "WHERE kind IN ($marks) AND (icon IS NULL OR icon = '') AND EXISTS "
+          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.icon IS NOT NULL AND p.icon != '')",
+          kinds);
+      d.execute(
+          "UPDATE items SET backdrop = (SELECT p.backdrop FROM previous_art p "
           "WHERE p.kind = items.kind AND p.id = items.id) "
-          "WHERE (backdrop IS NULL OR backdrop = '') AND EXISTS "
-          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.backdrop IS NOT NULL AND p.backdrop != '')");
+          "WHERE kind IN ($marks) AND (backdrop IS NULL OR backdrop = '') AND EXISTS "
+          "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.backdrop IS NOT NULL AND p.backdrop != '')",
+          kinds);
       d.execute('DROP TABLE previous_art');
 
+      // Record the new section hashes in the same transaction as the
+      // rewrite, so a crash can't leave a hash claiming data that isn't there.
+      for (final s in changed) {
+        d.execute(
+          'INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+          [_hashKey(s.kind), s.hash],
+        );
+      }
       d.execute('INSERT INTO search(search) VALUES(\'optimize\')');
       d.execute('COMMIT');
     } catch (e) {
@@ -258,8 +303,13 @@ class CatalogSync {
 
 /// A stream list reduced to `items` rows. [providerEmpty] reports whether
 /// the provider's list itself was empty (before skipping malformed entries).
+/// [hash] covers the raw category + stream bodies for the section.
 class _Section {
   final bool providerEmpty;
   final List<List<Object?>> rows;
-  const _Section(this.providerEmpty, this.rows);
+  final String kind;
+  final List<dynamic> categories;
+  final String hash;
+  const _Section(this.providerEmpty, this.rows,
+      {this.kind = '', this.categories = const [], this.hash = ''});
 }

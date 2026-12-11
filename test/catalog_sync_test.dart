@@ -69,4 +69,59 @@ void main() {
       await directory.delete(recursive: true);
     }
   });
+
+  test('unchanged sections are not rewritten; a changed section rewrites alone', () async {
+    final directory = await Directory.systemTemp.createTemp('sahra-catalog-test-');
+    final dbPath = '${directory.path}/test.db';
+    try {
+      const account = Account(server: 'https://example.test', username: 'test', password: 'test');
+      var movieName = 'Movie';
+      final client = MockClient((request) async {
+        final action = request.url.queryParameters['action'];
+        final data = switch (action) {
+          'get_live_streams' => [{'stream_id': 1, 'name': 'Channel'}],
+          'get_vod_streams' => [{'stream_id': 2, 'name': movieName}],
+          'get_series' => [{'series_id': 3, 'name': 'Series'}],
+          _ => [],
+        };
+        return http.Response(jsonEncode(data), 200);
+      });
+      final sync = CatalogSync(dbPath, account, api: XtreamApi(account, client));
+      expect(await sync.run(), 3);
+
+      // Markers a rewrite would erase (plot is not in the provider payload).
+      var db = Db.open(dbPath);
+      db.raw.execute("UPDATE items SET plot = 'marker'");
+      final rowids = {
+        for (final r in db.raw.select('SELECT kind, rowid FROM items')) r['kind'] as String: r['rowid'],
+      };
+      db.raw.dispose();
+
+      // Identical payload: no item writes at all.
+      expect(await sync.run(), 3);
+      db = Db.open(dbPath);
+      expect(db.raw.select("SELECT COUNT(*) AS n FROM items WHERE plot = 'marker'").first['n'], 3);
+      expect(
+        {for (final r in db.raw.select('SELECT kind, rowid FROM items')) r['kind'] as String: r['rowid']},
+        rowids,
+      );
+      db.raw.dispose();
+
+      // Only the movie section changed: it rewrites, live/series stay put.
+      movieName = 'Movie 2';
+      expect(await sync.run(), 3);
+      db = Db.open(dbPath);
+      final catalog = CatalogRepo(db);
+      expect(catalog.item(MediaKind.movie, 2)?.name, 'Movie 2');
+      expect(
+        db.raw.select("SELECT kind FROM items WHERE plot = 'marker' ORDER BY kind")
+            .map((r) => r['kind'])
+            .toList(),
+        ['live', 'series'],
+      );
+      db.raw.dispose();
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
 }
