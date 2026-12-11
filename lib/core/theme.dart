@@ -314,8 +314,16 @@ ThemeData _buildTheme(Palette p) {
     ),
   );
 
+  // Material's titleMedium/titleSmall/labelLarge default to w500, which is
+  // not bundled (400/600/700 only); pin them to Regular so resolution is
+  // identical on every platform instead of nearest-match dependent.
+  final textTheme = base.textTheme.apply(bodyColor: p.text, displayColor: p.text);
   return base.copyWith(
-    textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.text),
+    textTheme: textTheme.copyWith(
+      titleMedium: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w400),
+      titleSmall: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w400),
+      labelLarge: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w400),
+    ),
   );
 }
 
