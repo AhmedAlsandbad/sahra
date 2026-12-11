@@ -490,9 +490,8 @@ class _TopNav extends StatelessWidget {
             ),
           ),
           const _SyncDot(),
-          _RoundAction(
-            icon: Icons.search_rounded,
-            tooltip: '${s.search}  (Ctrl K)',
+          _SearchPill(
+            label: s.ar ? 'ابحث…' : 'Search',
             active: selected == _Tab.search,
             onTap: () => onSelect(_Tab.search),
           ),
@@ -515,6 +514,56 @@ class _TopNav extends StatelessWidget {
             onTap: () => onSelect(_Tab.settings),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Labeled search entry in the top bar (Netflix/UHF style): icon, "Search…"
+/// and the ⌘K / Ctrl K hint on roomy windows.
+class _SearchPill extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  const _SearchPill({required this.label, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final showHint = MediaQuery.sizeOf(context).width >= 1000;
+    final hint = (!kIsWeb && Platform.isMacOS) ? '⌘K' : 'Ctrl K';
+    final fg = active ? kOnAccent : kText;
+    return Tooltip(
+      message: '$label  ($hint)',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(21),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(21),
+            color: active ? kAccent : kFg.withValues(alpha: 0.08),
+            border: Border.all(color: active ? kAccent : kFg.withValues(alpha: 0.14)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(macIcon(Icons.search_rounded), size: 20, color: fg),
+            const SizedBox(width: 8),
+            Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 14)),
+            if (showHint) ...[
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  color: kFg.withValues(alpha: active ? 0.18 : 0.10),
+                ),
+                child: Text(hint,
+                    style: TextStyle(color: fg.withValues(alpha: 0.75), fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ]),
+        ),
       ),
     );
   }
