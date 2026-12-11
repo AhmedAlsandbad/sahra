@@ -199,7 +199,7 @@ class _HomeBodyState extends State<_HomeBody> {
     _catalogRows.clear();
 
     final art = app.db.raw
-        .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop IS NOT NULL "
+        .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop LIKE 'http%' "
             'ORDER BY added DESC LIMIT 60')
         .map(MediaItem.fromRow);
     var featured = dedupeItems(art, limit: 6);

@@ -56,6 +56,23 @@ class _ArtBackdropState extends State<ArtBackdrop> {
     final showBackdrop = useHd || (fallback != null && fallback != poster);
     final ambient = fallback ?? poster;
 
+    // Apple TV style: wash the background in the poster's own colour.
+    final Widget wash = AnimatedContainer(
+      duration: const Duration(milliseconds: 500),
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: AlignmentDirectional.centerEnd.resolve(dir).add(const Alignment(-0.25, -0.2)),
+          radius: 1.3,
+          colors: [
+            (_tint ?? Palette.current.glow).withValues(alpha: 0.95),
+            Color.lerp(_tint ?? Palette.current.glow, bg, 0.6)!,
+            bg,
+          ],
+          stops: const [0, 0.55, 1],
+        ),
+      ),
+    );
+
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
@@ -73,24 +90,12 @@ class _ArtBackdropState extends State<ArtBackdrop> {
             ).createShader(rect),
             child: Stack(fit: StackFit.expand, children: [
               if (showBackdrop)
-                NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280)
+                // A dead provider link falls back to the poster-colour wash
+                // instead of a film glyph in the middle of the billboard.
+                NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280,
+                    fallback: wash)
               else if (ambient != null)
-                // Apple TV style: wash the background in the poster's own colour.
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 500),
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: AlignmentDirectional.centerEnd.resolve(dir).add(const Alignment(-0.25, -0.2)),
-                      radius: 1.3,
-                      colors: [
-                        (_tint ?? Palette.current.glow).withValues(alpha: 0.95),
-                        Color.lerp(_tint ?? Palette.current.glow, bg, 0.6)!,
-                        bg,
-                      ],
-                      stops: const [0, 0.55, 1],
-                    ),
-                  ),
-                )
+                wash
               else
                 ColoredBox(color: kSurface),
               // side fade behind the text
