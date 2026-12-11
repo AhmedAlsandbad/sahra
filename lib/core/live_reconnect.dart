@@ -27,6 +27,7 @@ class LiveReconnectPolicy {
   DateTime? _lastProgressAt;
   Duration? _lastPosition;
   DateTime? _healthySince;
+  DateTime? _stallSuppressedUntil;
 
   /// Reconnect attempts since playback was last healthy for
   /// [healthyResetAfter].
@@ -58,6 +59,7 @@ class LiveReconnectPolicy {
     _healthySince = null;
     _lastPosition = null;
     _lastProgressAt = now;
+    _stallSuppressedUntil = null;
   }
 
   /// Reports a failure. Returns the delay before the next attempt, or null
@@ -97,12 +99,31 @@ class LiveReconnectPolicy {
     _lastProgressAt = now;
   }
 
+  /// An audio/subtitle switch can freeze position for a few seconds while
+  /// mpv rebuffers; that is not a stall. Suppress stall verdicts for
+  /// [duration] (call again when the switch completes). If the stream is
+  /// still frozen when the window ends, the next watchdog tick reports it.
+  void suppressStall(DateTime now, {Duration duration = const Duration(seconds: 3)}) {
+    final until = now.add(duration);
+    if (_stallSuppressedUntil == null || until.isAfter(_stallSuppressedUntil!)) {
+      _stallSuppressedUntil = until;
+    }
+  }
+
   /// True when the stream should be playing but hasn't moved for
   /// [stallTimeout]. Never true while paused by the user or while a
   /// reconnect is pending.
   bool isStalled(DateTime now, {required bool wantsPlayback}) {
     final last = _lastProgressAt;
     if (_waiting || !wantsPlayback || last == null) return false;
-    return now.difference(last) > stallTimeout;
+    final suppressedUntil = _stallSuppressedUntil;
+    if (suppressedUntil != null && now.isBefore(suppressedUntil)) {
+      // Slide the clock so a stream frozen since before the switch is
+      // reported right after the window, not a full timeout later.
+      final floor = suppressedUntil.subtract(stallTimeout);
+      if (last.isBefore(floor)) _lastProgressAt = floor;
+      return false;
+    }
+    return now.difference(_lastProgressAt!) > stallTimeout;
   }
 }
