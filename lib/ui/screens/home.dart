@@ -648,7 +648,7 @@ class _HeroBannerState extends State<HeroBanner> {
                 if (_tmdb?.logo != null)
                   ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: compact ? 78 : 130, maxWidth: compact ? size.width * 0.7 : 420),
-                    child: NetImage(_tmdb!.logo, fit: BoxFit.contain,
+                    child: NetImage(_tmdb!.logo, fit: BoxFit.contain, decodeWidth: 440,
                         alignment: AlignmentDirectional.centerStart.resolve(Directionality.of(context))),
                   )
                 else

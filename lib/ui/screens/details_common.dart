@@ -91,6 +91,7 @@ class DetailHeader extends StatelessWidget {
                     constraints: BoxConstraints(maxHeight: compact ? 80 : 140, maxWidth: compact ? size.width - 40 : 440),
                     child: NetImage(logo,
                         fit: BoxFit.contain,
+                        decodeWidth: 440,
                         alignment: AlignmentDirectional.centerStart.resolve(dir)),
                   )
                 else

@@ -102,8 +102,19 @@ class PosterCard extends StatelessWidget {
   final VoidCallback onTap;
   final double? progress;
   final String? badge;
+
+  /// Logical-pixel decode width for the poster; NetImage scales it by the
+  /// device pixel ratio. Cards display at ~160-180pt, so the default covers
+  /// the usual slots without decoding a 2x bitmap. Pass a larger value only
+  /// where a card is genuinely displayed wider than this.
+  final double decodeWidth;
   PosterCard(
-      {super.key, required this.item, required this.onTap, this.progress, this.badge});
+      {super.key,
+      required this.item,
+      required this.onTap,
+      this.progress,
+      this.badge,
+      this.decodeWidth = 170});
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +134,7 @@ class PosterCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: 300, fallbackText: item.title),
+                  NetImage(item.image, decodeWidth: decodeWidth, fallbackText: item.title),
                   const Positioned.fill(
                     child: IgnorePointer(
                       child: DecoratedBox(
