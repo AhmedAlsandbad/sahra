@@ -18,7 +18,7 @@ void main() {
         .select("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'items'")
         .map((r) => r['name'] as String)
         .toSet();
-    expect(indexes, containsAll(['items_name_sort', 'items_rating_sort']));
+    expect(indexes, containsAll(['items_name_sort', 'items_rating_sort', 'items_tmdb', 'items_dkey']));
 
     String plan(String orderBy) => raw
         .select("EXPLAIN QUERY PLAN SELECT id FROM items WHERE kind = 'movie' ORDER BY $orderBy")
@@ -26,6 +26,15 @@ void main() {
         .join('\n');
     expect(plan(Db.nameSortExpr), contains('items_name_sort'));
     expect(plan('${Db.ratingSortExpr} DESC, added DESC'), contains('items_rating_sort'));
+
+    // The Trakt matching lookups (CatalogRepo.findByRef / itemByTmdb) must
+    // use the point-lookup indexes instead of scanning items.
+    String lookupPlan(String where) => raw
+        .select("EXPLAIN QUERY PLAN SELECT id FROM items WHERE kind = 'movie' AND $where")
+        .map((r) => '${r['detail']}')
+        .join('\n');
+    expect(lookupPlan("tmdb = '123'"), contains('items_tmdb'));
+    expect(lookupPlan("dkey = 'movie|123'"), contains('items_dkey'));
     raw.dispose();
   });
 }

@@ -123,11 +123,25 @@ class Db {
     // EXISTS makes this a one-time build for existing installs.
     d.execute('CREATE INDEX IF NOT EXISTS items_name_sort ON items(kind, $nameSortExpr)');
     d.execute('CREATE INDEX IF NOT EXISTS items_rating_sort ON items(kind, $ratingSortExpr DESC, added DESC)');
+    // Point lookups by TMDB id / dedupe key (CatalogRepo.findByRef,
+    // itemByTmdb) run once per Trakt watchlist/playback entry on the UI
+    // thread; without these each one scans the whole items table. The tmdb
+    // index is partial because most rows have no TMDB id. dkey is a
+    // migrated column, so both live here rather than in _schema.
+    d.execute('CREATE INDEX IF NOT EXISTS items_tmdb ON items(kind, tmdb) WHERE tmdb IS NOT NULL');
+    d.execute('CREATE INDEX IF NOT EXISTS items_dkey ON items(kind, dkey)');
   }
 
   String? getKv(String k) {
     final r = raw.select('SELECT v FROM kv WHERE k = ?', [k]);
     return r.isEmpty ? null : r.first['v'] as String?;
+  }
+
+  /// Existence check that doesn't load the value — some kv values are large
+  /// cached JSON snapshots. Equivalent to `getKv(k) != null` because setKv
+  /// deletes the row instead of storing a null.
+  bool hasKv(String k) {
+    return raw.select('SELECT 1 FROM kv WHERE k = ? LIMIT 1', [k]).isNotEmpty;
   }
 
   void setKv(String k, String? v) {
