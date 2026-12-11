@@ -37,7 +37,7 @@ List<(String title, List<ShortcutRow> rows)> shortcutGroups(S s) {
       ([['M']], t('كتم الصوت', 'Mute')),
       ([['F']], t('ملء الشاشة', 'Full screen')),
       ([['N']], t('الحلقة الجاية', 'Next episode')),
-      ([['S']], t('تخطي المقدمة لما يظهر الزر', 'Skip intro when the button shows')),
+      ([['S']], t('تخطي المقدمة أو التتر لما يظهر الزر', 'Skip intro or credits when the button shows')),
       ([['P']], t('صورة داخل صورة', 'Picture in picture')),
       ([['Z']], t('تغيير مقاس الصورة', 'Change picture fit')),
       ([['B'], ['⇧', 'B']], t('إضاءة أعلى أو أوطى', 'Brightness up or down')),
