@@ -71,6 +71,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final navigatorKey = GlobalKey<NavigatorState>();
 
   Timer? _catalogRefreshTimer;
+  Timer? _reminderTimer;
   int _activePlayers = 0;
   Future<void>? _catalogSyncDone;
 
@@ -185,6 +186,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }, onError: (_) {}));
     }
     _scheduleCatalogRefresh();
+    armReminders();
     if (trakt.connected) {
       unawaited(syncTraktWatched());
       unawaited(syncTraktWatchlist());
@@ -540,6 +542,55 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _applyTheme() {
     Palette.current = Palette.resolve(themeId, WidgetsBinding.instance.platformDispatcher.platformBrightness);
+  }
+
+  /// Programme reminders (guide bell): there is no OS scheduler in the app,
+  /// so a light in-app timer checks while Sahra runs, plus a check on
+  /// launch/foreground. A reminder fires once, up to 2 minutes before the
+  /// programme starts; one missed by more than 30 minutes (app was closed)
+  /// is retired silently instead of notifying late.
+  void armReminders() {
+    _reminderTimer?.cancel();
+    _checkReminders();
+    _reminderTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkReminders());
+  }
+
+  void _checkReminders() {
+    List<Map<String, dynamic>> list;
+    try {
+      list = prefs.reminders;
+    } catch (_) {
+      return; // prefs not bound yet
+    }
+    if (list.isEmpty) return;
+    final now = DateTime.now();
+    var changed = false;
+    for (final r in list) {
+      if (r['done'] == true) continue;
+      final startMs = (r['start'] as num?)?.toInt();
+      if (startMs == null) continue;
+      final start = DateTime.fromMillisecondsSinceEpoch(startMs);
+      if (start.isAfter(now.add(const Duration(minutes: 2)))) continue;
+      r['done'] = true;
+      changed = true;
+      if (start.isBefore(now.subtract(const Duration(minutes: 30)))) continue;
+      if (!(Platform.isMacOS || Platform.isWindows)) continue;
+      final ar = locale.languageCode == 'ar';
+      final channel = '${r['channelTitle'] ?? ''}';
+      try {
+        final n = LocalNotification(
+          title: ar ? 'بيبدأ دلوقتي' : 'Starting now',
+          body: channel.isEmpty ? '${r['title']}' : '${r['title']} · $channel',
+        );
+        unawaited(n.show());
+      } catch (_) {}
+    }
+    if (changed) prefs.reminders = list;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkReminders();
   }
 
   @override

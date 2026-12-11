@@ -91,8 +91,9 @@ class EpgRepo {
   }
 
   /// Makes sure the given channels have fresh EPG, a few requests at a time.
-  Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6}) async {
-    final fresh = _freshIds(ids);
+  /// [force] refetches even fresh channels (the guide's Refresh action).
+  Future<void> ensure(XtreamApi api, List<int> ids, {int concurrency = 6, bool force = false}) async {
+    final fresh = force ? const <int>{} : _freshIds(ids);
     final todo = ids.where((id) => !fresh.contains(id)).toList();
     var i = 0;
     Future<void> worker() async {
@@ -164,6 +165,17 @@ class EpgRepo {
     return result;
   }
 
+  /// When any of [ids] last got guide data, for the guide's empty state.
+  DateTime? lastFetched(List<int> ids) {
+    if (ids.isEmpty) return null;
+    final r = db.raw.select(
+      'SELECT MAX(fetched_at) AS m FROM epg_fetch WHERE stream_id IN (${List.filled(ids.length, '?').join(',')})',
+      ids,
+    );
+    final m = r.isEmpty ? null : r.first['m'];
+    return m is int ? DateTime.fromMillisecondsSinceEpoch(m) : null;
+  }
+
   /// Programmes on the given channels whose (normalised) title contains any
   /// of [terms], from now on.
   List<EpgProgram> search(List<int> channels, List<String> terms, {Duration horizon = const Duration(days: 7)}) {
@@ -190,12 +202,12 @@ class EpgRepo {
 
 /// Fetches EPG for [ids] on a background isolate (JSON parsing of hundreds
 /// of channels never touches the UI thread).
-Future<void> refreshEpgInBackground(String dbPath, Account account, List<int> ids) {
+Future<void> refreshEpgInBackground(String dbPath, Account account, List<int> ids, {bool force = false}) {
   if (ids.isEmpty) return Future.value();
   return Isolate.run(() async {
     final db = Db.open(dbPath);
     try {
-      await EpgRepo(db).ensure(XtreamApi(account), ids);
+      await EpgRepo(db).ensure(XtreamApi(account), ids, force: force);
     } finally {
       db.raw.dispose();
     }

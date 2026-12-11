@@ -107,12 +107,21 @@ class Prefs {
 
   bool hasReminder(String key) => reminders.any((r) => r['key'] == key);
 
-  void toggleReminder(String key, String title, DateTime start, int channelId) {
+  Set<String> get reminderKeys => {for (final r in reminders) '${r['key']}'};
+
+  void toggleReminder(String key, String title, DateTime start, int channelId, {String? channelTitle}) {
     final list = reminders;
     if (list.any((r) => r['key'] == key)) {
       list.removeWhere((r) => r['key'] == key);
     } else {
-      list.add({'key': key, 'title': title, 'start': start.millisecondsSinceEpoch, 'channel': channelId, 'done': false});
+      list.add({
+        'key': key,
+        'title': title,
+        'start': start.millisecondsSinceEpoch,
+        'channel': channelId,
+        if (channelTitle != null) 'channelTitle': channelTitle,
+        'done': false,
+      });
     }
     // Drop reminders older than a day.
     final cutoff = DateTime.now().subtract(const Duration(days: 1)).millisecondsSinceEpoch;

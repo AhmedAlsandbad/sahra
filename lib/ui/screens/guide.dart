@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/epg_repo.dart';
@@ -30,16 +31,29 @@ class _GuideScreenState extends State<GuideScreen> {
   static const _pxPerMin = 4.4;
   static const _pageSize = 100;
 
-  late final DateTime _from;
-  late final DateTime _to;
+  int _dayOffset = 0; // 0 = today, 1 = tomorrow
+  late DateTime _from;
+  DateTime get _to => _from.add(const Duration(hours: 9));
   late List<MediaItem> _channels;
   // Whole page's programmes, loaded in one batch query per page (never a
   // SELECT per row inside itemBuilder).
   Map<int, List<EpgProgram>> _programs = const {};
+  Set<String> _reminderKeys = const {};
+  String _filter = '';
   int _page = 0;
   int _loadGeneration = 0;
   bool _loading = true;
-  int get _pageCount => (widget.channels.length + _pageSize - 1) ~/ _pageSize;
+
+  List<MediaItem> get _visible {
+    final f = normalizeForSearch(_filter);
+    if (f.isEmpty) return widget.channels;
+    return widget.channels.where((c) => c.norm.contains(f)).toList();
+  }
+
+  int get _pageCount => (_visible.length + _pageSize - 1) ~/ _pageSize;
+  bool get _emptyEpg => !_loading && _channels.isNotEmpty && _programs.values.every((p) => p.isEmpty);
+
+  static String reminderKey(int channelId, EpgProgram p) => 'epg:$channelId:${p.start.millisecondsSinceEpoch}';
 
   // Hover a channel for a moment to see it playing, muted, in a corner tile.
   final PreviewPlayer _preview = PreviewPlayer(idle: const Duration(minutes: 3));
@@ -57,10 +71,9 @@ class _GuideScreenState extends State<GuideScreen> {
   void initState() {
     super.initState();
     _channels = widget.channels.take(_pageSize).toList();
-    final now = DateTime.now();
-    _from = DateTime(now.year, now.month, now.day, now.hour, now.minute < 30 ? 0 : 30)
-        .subtract(const Duration(minutes: 30));
-    _to = _from.add(const Duration(hours: 9));
+    _from = _windowStart(0);
+    _reminderKeys = app.prefs.reminderKeys;
+    _reloadPrograms();
     _vLeft.addListener(() => _sync(_vLeft, _vRight));
     _vRight.addListener(() => _sync(_vRight, _vLeft));
     _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
@@ -115,36 +128,234 @@ class _GuideScreenState extends State<GuideScreen> {
     _syncing = false;
   }
 
-  Future<void> _load() async {
+  /// The 9-hour window for [dayOffset]: today starts half an hour before
+  /// the current half-hour; tomorrow is the same clock time +24h, so the
+  /// evening stays in view when you plan ahead at night.
+  DateTime _windowStart(int dayOffset) {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day, now.hour, now.minute < 30 ? 0 : 30)
+        .subtract(const Duration(minutes: 30))
+        .add(Duration(days: dayOffset));
+  }
+
+  void _reloadPrograms() {
+    _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
+  }
+
+  Future<void> _load({bool force = false}) async {
     final generation = ++_loadGeneration;
     final channels = List<MediaItem>.of(_channels);
     final acc = app.account;
     if (acc != null) {
       try {
-        await refreshEpgInBackground(app.db.path, acc, channels.map((c) => c.id).toList());
+        await refreshEpgInBackground(app.db.path, acc, channels.map((c) => c.id).toList(), force: force);
       } catch (_) {}
     }
     if (mounted && generation == _loadGeneration) {
       // Refresh ran on another isolate; drop the cards' now/next memo too.
       app.epg.invalidateCache();
       setState(() {
-        _programs = app.epg.forChannels(channels.map((c) => c.id).toList(), _from, _to);
         _loading = false;
+        _reloadPrograms();
       });
     }
+  }
+
+  void _setDay(int offset) {
+    if (offset == _dayOffset) return;
+    setState(() {
+      _dayOffset = offset;
+      _from = _windowStart(offset);
+      _loading = true;
+      _reloadPrograms();
+    });
+    if (_h.hasClients) _h.jumpTo(0);
+    _load();
+  }
+
+  void _goNow() {
+    if (_dayOffset != 0) _setDay(0);
+    final now = DateTime.now();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_h.hasClients) {
+        _h.animateTo((_x(now) - 120).clamp(0, _h.position.maxScrollExtent),
+            duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic);
+      }
+    });
+  }
+
+  void _setFilter(String v) {
+    setState(() {
+      _filter = v;
+      _page = 0;
+      _channels = _visible.take(_pageSize).toList();
+      _reloadPrograms();
+    });
+    if (_vLeft.hasClients) _vLeft.jumpTo(0);
+    if (_vRight.hasClients) _vRight.jumpTo(0);
   }
 
   void _goToPage(int page) {
     if (page < 0 || page >= _pageCount || page == _page) return;
     setState(() {
       _page = page;
-      _channels = widget.channels.skip(page * _pageSize).take(_pageSize).toList();
-      _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
+      _channels = _visible.skip(page * _pageSize).take(_pageSize).toList();
       _loading = true;
+      _reloadPrograms();
     });
     if (_vLeft.hasClients) _vLeft.jumpTo(0);
     if (_vRight.hasClients) _vRight.jumpTo(0);
     _load();
+  }
+
+  void _toggleReminder(MediaItem ch, EpgProgram p) {
+    app.prefs.toggleReminder(reminderKey(ch.id, p), p.title, p.start, ch.id, channelTitle: ch.title);
+    app.armReminders();
+    setState(() => _reminderKeys = app.prefs.reminderKeys);
+  }
+
+  /// Tap a programme: live plays straight away; past/future opens details
+  /// with a reminder toggle (future) and a watch-channel action.
+  void _tapProgram(MediaItem ch, EpgProgram p) {
+    if (p.isLiveAt(DateTime.now())) {
+      _play(ch);
+      return;
+    }
+    final s = S.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final now = DateTime.now();
+          final future = p.start.isAfter(now);
+          final reminded = _reminderKeys.contains(reminderKey(ch.id, p));
+          final mins = p.end.difference(p.start).inMinutes;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Container(
+                    width: 52,
+                    height: 44,
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: kInk,
+                      borderRadius: BorderRadius.circular(Radii.s),
+                      border: Border.all(color: kStroke),
+                    ),
+                    child: NetImage(ch.image, fit: BoxFit.contain, decodeWidth: 104, fallbackText: null),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      BidiText(p.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      BidiText(ch.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted)),
+                    ]),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: future ? kSurface2 : kInk,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: kStroke),
+                    ),
+                    child: Text(
+                      future
+                          ? (s.ar ? 'يبدأ ${_startsIn(p.start, now, ar: true)}' : 'Starts ${_startsIn(p.start, now, ar: false)}')
+                          : (s.ar ? 'انتهى' : 'Ended'),
+                      style: TextStyle(color: future ? kAccent : kMuted, fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Icon(Icons.schedule_rounded, size: 17, color: kMuted),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${_dateLabel(p.start, ar: s.ar)} · ${_hm(p.start)} – ${_hm(p.end)} · ${s.ar ? '$mins دقيقة' : '$mins min'}',
+                    style: TextStyle(color: kMuted, fontSize: 13),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 140),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      (p.description == null || p.description!.isEmpty)
+                          ? (s.ar ? 'مفيش وصف للبرنامج ده من المزوّد.' : 'No description from the provider.')
+                          : p.description!,
+                      style: const TextStyle(fontSize: 14, height: 1.55),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Row(children: [
+                  if (future) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          _toggleReminder(ch, p);
+                          setSheetState(() {});
+                        },
+                        icon: Icon(reminded ? Icons.notifications_active_rounded : Icons.notifications_none_rounded),
+                        label: Text(reminded
+                            ? (s.ar ? 'التذكير شغال' : 'Reminder on')
+                            : (s.ar ? 'فكّرني' : 'Remind me')),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        _play(ch);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(s.ar ? 'شاهد القناة' : 'Watch channel'),
+                    ),
+                  ),
+                ]),
+                if (future)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      s.ar
+                          ? 'هنبعتلك إشعار قبل ما يبدأ، طول ما سهرة شغالة.'
+                          : "We'll notify you before it starts, while Sahra is running.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                  ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _startsIn(DateTime start, DateTime now, {required bool ar}) {
+    final d = start.difference(now);
+    if (d.inMinutes < 60) return ar ? 'بعد ${d.inMinutes} دقيقة' : 'in ${d.inMinutes} min';
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    if (ar) return m == 0 ? 'بعد $h ساعة' : 'بعد $h ساعة و$m دقيقة';
+    return m == 0 ? 'in ${h}h' : 'in ${h}h ${m}m';
+  }
+
+  String _dateLabel(DateTime t, {required bool ar}) {
+    const arDays = ['الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+    const enDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final day = (ar ? arDays : enDays)[t.weekday - 1];
+    return '$day ${t.day}/${t.month}';
   }
 
   @override
@@ -197,14 +408,26 @@ class _GuideScreenState extends State<GuideScreen> {
               child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: kAccent)),
             ),
           IconButton(
+            tooltip: s.ar ? 'حدّث الدليل' : 'Refresh guide',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _loading
+                ? null
+                : () {
+                    setState(() => _loading = true);
+                    _load(force: true);
+                  },
+          ),
+          IconButton(
             tooltip: s.ar ? 'دلوقتي' : 'Now',
             icon: const Icon(Icons.schedule_rounded),
-            onPressed: () => _h.hasClients ? _h.animateTo((_x(now) - 120).clamp(0, _h.position.maxScrollExtent),
-                duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic) : null,
+            onPressed: _goNow,
           ),
         ],
       ),
-      body: Stack(children: [
+      body: Column(children: [
+        _toolbar(s, compact),
+        if (_emptyEpg) _emptyBanner(s),
+        Expanded(child: Stack(children: [
         Positioned.fill(child: Directionality(
         // Time always flows left → right.
         textDirection: TextDirection.ltr,
@@ -316,14 +539,15 @@ class _GuideScreenState extends State<GuideScreen> {
                               from: _from,
                               to: _to,
                               now: now,
-                              onTap: () => _play(_channels[i]),
+                              reminderKeys: _reminderKeys,
+                              onTapProgram: (p) => _tapProgram(_channels[i], p),
                             ),
                           ),
                         ),
                       ),
                     ]),
                     // now line, with the time in a pill on the ruler
-                    Positioned(
+                    if (_dayOffset == 0) Positioned(
                       left: _x(now) - 1,
                       top: _headH - 8,
                       bottom: 0,
@@ -337,7 +561,7 @@ class _GuideScreenState extends State<GuideScreen> {
                         ),
                       ),
                     ),
-                    Positioned(
+                    if (_dayOffset == 0) Positioned(
                       left: _x(now) - 26,
                       top: _headH - 22,
                       child: IgnorePointer(
@@ -375,6 +599,87 @@ class _GuideScreenState extends State<GuideScreen> {
                     onTap: () => _play(_previewChannel!),
                   ),
           ),
+        ),
+        ])),
+      ]),
+    );
+  }
+
+  Widget _toolbar(S s, bool compact) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 4, compact ? 12 : 20, 10),
+      child: Row(children: [
+        ChoiceChip(
+          label: Text(s.ar ? 'النهاردة' : 'Today'),
+          selected: _dayOffset == 0,
+          onSelected: (_) => _setDay(0),
+        ),
+        const SizedBox(width: 8),
+        ChoiceChip(
+          label: Text(s.ar ? 'بكرة' : 'Tomorrow'),
+          selected: _dayOffset == 1,
+          onSelected: (_) => _setDay(1),
+        ),
+        const SizedBox(width: 12),
+        Text(_dateLabel(_from, ar: s.ar), style: TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
+        const Spacer(),
+        SizedBox(
+          width: compact ? 150 : 240,
+          child: TextField(
+            onChanged: _setFilter,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: s.ar ? 'دوّر على قناة…' : 'Find a channel…',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _emptyBanner(S s) {
+    final updated = app.epg.lastFetched(_channels.map((c) => c.id).toList());
+    return Container(
+      margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(Radii.m),
+        border: Border.all(color: kStroke),
+      ),
+      child: Row(children: [
+        Icon(Icons.event_busy_rounded, color: kMuted),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              s.ar ? 'مفيش بيانات دليل للقنوات دي في الفترة دي' : 'No guide data for these channels in this window',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              [
+                s.ar
+                    ? 'المزوّد ممكن ما يكونش بيبعت EPG للقنوات دي، أو لسه بيتحمّل.'
+                    : 'Your provider may not send EPG for these channels, or it is still loading.',
+                if (updated != null)
+                  s.ar ? 'آخر تحديث ${_hm(updated)}' : 'Last updated ${_hm(updated)}',
+              ].join(' · '),
+              style: TextStyle(color: kMuted, fontSize: 12.5),
+            ),
+          ]),
+        ),
+        const SizedBox(width: 12),
+        OutlinedButton.icon(
+          onPressed: _loading
+              ? null
+              : () {
+                  setState(() => _loading = true);
+                  _load(force: true);
+                },
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: Text(s.ar ? 'حدّث الدليل' : 'Refresh guide'),
         ),
       ]),
     );
@@ -467,7 +772,8 @@ class _ProgramRow extends StatelessWidget {
   final DateTime from;
   final DateTime to;
   final DateTime now;
-  final VoidCallback onTap;
+  final Set<String> reminderKeys;
+  final void Function(EpgProgram) onTapProgram;
 
   const _ProgramRow({
     required this.channel,
@@ -476,7 +782,8 @@ class _ProgramRow extends StatelessWidget {
     required this.from,
     required this.to,
     required this.now,
-    required this.onTap,
+    required this.reminderKeys,
+    required this.onTapProgram,
   });
 
   String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -484,12 +791,12 @@ class _ProgramRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (programs.isEmpty) {
+      // Quiet row: the single empty-state banner explains it once.
       return Container(
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kStroke))),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 12),
-        child: Text(S.of(context).ar ? 'مفيش دليل برامج للقناة دي' : 'No guide data',
-            style: TextStyle(color: kMuted, fontSize: 12)),
+        child: Text('—', style: TextStyle(color: kMuted.withValues(alpha: 0.5), fontSize: 12)),
       );
     }
     return Container(
@@ -505,9 +812,14 @@ class _ProgramRow extends StatelessWidget {
               message: p.description ?? p.title,
               waitDuration: const Duration(milliseconds: 600),
               child: InkWell(
-                onTap: onTap,
+                onTap: () => onTapProgram(p),
                 borderRadius: BorderRadius.circular(8),
-                child: _ProgramCell(program: p, now: now, hm: _hm),
+                child: _ProgramCell(
+                  program: p,
+                  now: now,
+                  hm: _hm,
+                  reminded: reminderKeys.contains(_GuideScreenState.reminderKey(channel.id, p)),
+                ),
               ),
             ),
           ),
@@ -522,7 +834,8 @@ class _ProgramCell extends StatelessWidget {
   final EpgProgram program;
   final DateTime now;
   final String Function(DateTime) hm;
-  const _ProgramCell({required this.program, required this.now, required this.hm});
+  final bool reminded;
+  const _ProgramCell({required this.program, required this.now, required this.hm, this.reminded = false});
 
   @override
   Widget build(BuildContext context) {
@@ -557,13 +870,21 @@ class _ProgramCell extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              BidiText(p.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: live ? FontWeight.w700 : FontWeight.w600,
-                      color: past ? kText.withValues(alpha: 0.5) : kText)),
+              Row(children: [
+                if (reminded) ...[
+                  Icon(Icons.notifications_active_rounded, size: 14, color: kAccent),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(
+                  child: BidiText(p.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: live ? FontWeight.w700 : FontWeight.w600,
+                          color: past ? kText.withValues(alpha: 0.5) : kText)),
+                ),
+              ]),
               const SizedBox(height: 2),
               Text('${hm(p.start)} – ${hm(p.end)}',
                   maxLines: 1,
