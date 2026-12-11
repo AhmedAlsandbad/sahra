@@ -16,6 +16,7 @@ import '../../state/prefs.dart';
 import '../launcher.dart';
 import '../widgets/backdrop.dart';
 import '../widgets/ui_kit.dart';
+import 'browse.dart';
 import 'customize_home.dart';
 import 'multiview.dart';
 import '../widgets/cached_image.dart';
@@ -186,6 +187,102 @@ class _HomeBodyState extends State<_HomeBody> {
             case final m?)
           if (seenWl.add('${m.kind.key}:${m.id}')) m,
     ].take(30).toList();
+    _featured = _curateHero();
+  }
+
+  /// Netflix-style billboard curation: score a wide candidate pool instead
+  /// of taking the six most recent. Rating and recency dominate; TMDB art
+  /// (logo/backdrop), plot/genre metadata and quality break ties. Titles
+  /// already watched sink, titles in progress are left to Continue, and
+  /// one franchise gets one slot. Falls back to recent titles when the
+  /// pool is thin (new playlist, no backdrops yet).
+  List<MediaItem> _curateHero() {
+    final pool = <String, MediaItem>{};
+    void addAll(Iterable<MediaItem> items) {
+      for (final m in items) {
+        pool['${m.kind.key}:${m.id}'] = m;
+      }
+    }
+
+    addAll(app.db.raw
+        .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop LIKE 'http%' "
+            'ORDER BY added DESC LIMIT 120')
+        .map(MediaItem.fromRow));
+    addAll(app.db.raw
+        .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop LIKE 'http%' "
+            'AND rating > 0 AND rating < 10 ORDER BY rating DESC, added DESC LIMIT 60')
+        .map(MediaItem.fromRow));
+    if (pool.isEmpty) {
+      return dedupeItems(app.catalog.recent(MediaKind.series, limit: 30), limit: 6);
+    }
+
+    final watched = <String>{};
+    final inProgress = <String>{};
+    for (final r in app.db.raw.select(
+        'SELECT kind, item_id, series_id, watched FROM progress WHERE watched = 1 OR position_ms >= 30000')) {
+      final key = r['kind'] == 'movie' ? 'movie:${r['item_id']}' : 'series:${r['series_id']}';
+      ((r['watched'] as int? ?? 0) == 1 ? watched : inProgress).add(key);
+    }
+
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final thisYear = DateTime.now().year;
+    double score(MediaItem m) {
+      var s = 0.0;
+      if (m.hasRating) s += pow(m.rating / 10, 1.5).toDouble() * 45;
+      if (m.added > 0) {
+        final ageDays = max(0, nowSec - m.added) / 86400;
+        s += 30 * exp(-ageDays / 45);
+      }
+      if (m.tmdb != null && m.tmdb!.isNotEmpty) s += 8; // logo + HD backdrop likely
+      if (m.plot != null && m.plot!.isNotEmpty) s += 4;
+      if (m.genre != null && m.genre!.isNotEmpty) s += 2;
+      if (m.quality >= 3) s += 4;
+      if (m.quality >= 4) s += 3;
+      final year = int.tryParse(m.year ?? '');
+      if (year != null && year >= thisYear - 1) {
+        s += 5;
+      } else if (year != null && year >= thisYear - 3) {
+        s += 2;
+      }
+      final key = '${m.kind.key}:${m.id}';
+      if (watched.contains(key)) s -= 60;
+      if (inProgress.contains(key)) s -= 100;
+      return s;
+    }
+
+    String franchise(MediaItem m) {
+      var base = m.dedupeKey.split('|').first;
+      final stripped = base.replaceAll(RegExp(r'\s+(\d+|ii|iii|iv|v|vi|vii|viii|ix|x)$'), '');
+      if (stripped.length >= 3) base = stripped;
+      return base;
+    }
+
+    final ranked = dedupeItems(pool.values).toList()
+      ..sort((a, b) => score(b).compareTo(score(a)));
+    final out = <MediaItem>[];
+    final seenFranchise = <String>{};
+    for (final m in ranked) {
+      if (out.length >= 6) break;
+      if (!seenFranchise.add(franchise(m))) continue;
+      out.add(m);
+    }
+    // Keep the billboard mixed: if one kind swept the board, swap the last
+    // slot for the best title of the other kind.
+    if (out.length == 6 && out.every((m) => m.kind == out.first.kind)) {
+      final other = ranked.where((m) => m.kind != out.first.kind && !out.contains(m)).firstOrNull;
+      if (other != null) out[5] = other;
+    }
+    if (out.length < 6) {
+      final have = {for (final m in out) '${m.kind.key}:${m.id}'};
+      for (final m in dedupeItems([
+        ...app.catalog.recent(MediaKind.series, limit: 30),
+        ...app.catalog.recent(MediaKind.movie, limit: 30),
+      ])) {
+        if (out.length >= 6) break;
+        if (have.add('${m.kind.key}:${m.id}')) out.add(m);
+      }
+    }
+    return out;
   }
 
   /// Catalog-derived rows only change after a sync or a layout edit, so they
@@ -196,14 +293,6 @@ class _HomeBodyState extends State<_HomeBody> {
     _version = v;
     _catalogRows.clear();
 
-    final art = app.db.raw
-        .select("SELECT * FROM items WHERE kind IN ('series','movie') AND backdrop LIKE 'http%' "
-            'ORDER BY added DESC LIMIT 60')
-        .map(MediaItem.fromRow);
-    var featured = dedupeItems(art, limit: 6);
-    if (featured.isEmpty) featured = dedupeItems(app.catalog.recent(MediaKind.series, limit: 30), limit: 6);
-    _featured = featured;
-
     _rows = HomeRows.current(app);
     _multiviews = [
       for (final m in app.prefs.savedMultiviews)
@@ -212,7 +301,7 @@ class _HomeBodyState extends State<_HomeBody> {
     for (final id in _rows) {
       switch (id) {
         case 'top10':
-          _catalogRows[id] = dedupeItems(app.catalog.recent(MediaKind.series, limit: 40), limit: 10);
+          _catalogRows[id] = _top10();
         case 'new_series':
           _catalogRows[id] = dedupeItems(app.catalog.recent(MediaKind.series, limit: 80), limit: 30);
         case 'new_movies':
@@ -230,6 +319,41 @@ class _HomeBodyState extends State<_HomeBody> {
     }
   }
 
+  /// A real Top 10: movies and series together, ranked by rating tempered
+  /// by recency, so a fresh 8.5 beats a stale 9.2 and an unrated upload
+  /// doesn't chart on arrival alone. Titles under 6.5 only fill slots when
+  /// the playlist has too few rated titles to chart ten.
+  List<MediaItem> _top10() {
+    final pool = <String, MediaItem>{};
+    for (final kind in [MediaKind.movie, MediaKind.series]) {
+      for (final m in [
+        ...app.catalog.recent(kind, limit: 80),
+        ...app.catalog.items(kind, sort: SortMode.rating, limit: 80).where((m) => m.hasRating),
+      ]) {
+        pool['${m.kind.key}:${m.id}'] = m;
+      }
+    }
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    double score(MediaItem m) {
+      final ageDays = m.added > 0 ? max(0, nowSec - m.added) / 86400 : 365.0;
+      final recency = 0.55 + 0.45 * exp(-ageDays / 90);
+      final rating = m.hasRating ? m.rating : 5.0;
+      return pow(rating, 1.6).toDouble() * recency;
+    }
+
+    final ranked = dedupeItems(pool.values).toList()
+      ..sort((a, b) => score(b).compareTo(score(a)));
+    final charted = ranked.where((m) => m.hasRating && m.rating >= 6.5).take(10).toList();
+    if (charted.length < 10) {
+      final have = {for (final m in charted) '${m.kind.key}:${m.id}'};
+      for (final m in ranked) {
+        if (charted.length >= 10) break;
+        if (have.add('${m.kind.key}:${m.id}')) charted.add(m);
+      }
+    }
+    return charted;
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
@@ -240,6 +364,42 @@ class _HomeBodyState extends State<_HomeBody> {
     final resumeSeries = _rows.contains('continue')
         ? {for (final entry in _cont) entry.seriesId}
         : const <int?>{};
+
+    // Cross-row dedupe: a title appears in one shelf only. Continue keeps
+    // everything it has; then Watching, My List, Trakt watchlist and
+    // Because claim theirs before Top 10 and the catalog rows, whatever
+    // order the user arranged the shelves in. Only visible rows claim.
+    final claimed = <String>{
+      if (_rows.contains('continue'))
+        for (final e in _cont)
+          e.kind == 'movie' ? 'movie:${e.itemId}' : 'series:${e.seriesId}',
+    };
+    List<MediaItem> claim(List<MediaItem> items) => [
+          for (final m in items)
+            if (claimed.add('${m.kind.key}:${m.id}')) m,
+        ];
+    final watching = _rows.contains('watching')
+        ? _watching.where((row) => !resumeSeries.contains(row.$1.id)).toList()
+        : const <(MediaItem, SeriesProgress)>[];
+    for (final row in watching) {
+      claimed.add('series:${row.$1.id}');
+    }
+    final visible = <String, List<MediaItem>>{};
+    if (_rows.contains('mylist')) visible['mylist'] = claim(_favs);
+    if (_rows.contains('trakt_watchlist')) visible['trakt_watchlist'] = claim(_watchlist);
+    if (_rows.contains('because')) visible['because'] = claim(_because);
+    if (_rows.contains('top10')) visible['top10'] = claim(_catalogRows['top10'] ?? const []);
+    for (final id in _rows) {
+      if (_catalogRows.containsKey(id) && !visible.containsKey(id)) {
+        visible[id] = claim(_catalogRows[id]!);
+      }
+    }
+
+    void seeAll(MediaKind kind, {String? categoryId, SortMode? sort}) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => BrowseScreen(kind: kind, initialCategoryId: categoryId, initialSort: sort),
+      ));
+    }
 
     Widget rowFor(String id) {
       switch (id) {
@@ -257,7 +417,6 @@ class _HomeBodyState extends State<_HomeBody> {
             ),
           );
         case 'watching':
-          final watching = _watching.where((row) => !resumeSeries.contains(row.$1.id)).toList();
           return ShelfRow(
             title: s.watchingNow,
             count: watching.length,
@@ -290,12 +449,12 @@ class _HomeBodyState extends State<_HomeBody> {
             builder: (c, i) => LiveNowCard(item: recent[i], onTap: () => playLive(c, recent[i], list: recent)),
           );
         case 'trakt_watchlist':
-          return _posterRow(HomeRows.label(app, s, id), _watchlist);
+          return _posterRow(HomeRows.label(app, s, id), visible[id] ?? const []);
         case 'because':
           final t = _becauseTitle;
           return _posterRow(
               t == null ? HomeRows.label(app, s, id) : (s.ar ? 'علشان اتفرجت على $t' : 'Because you watched $t'),
-              _because);
+              visible[id] ?? const []);
         case 'multiviews':
           final views = _multiviews;
           return ShelfRow(
@@ -315,19 +474,49 @@ class _HomeBodyState extends State<_HomeBody> {
             },
           );
         case 'mylist':
-          final favs = _favs;
-          return _posterRow(s.favorites, favs);
+          return _posterRow(s.favorites, visible[id] ?? const []);
         case 'top10':
-          final top = _catalogRows[id] ?? const [];
+          final top = visible[id] ?? const [];
           return ShelfRow(
-            title: s.top10,
+            title: s.ar ? 'الأعلى تقييماً دلوقتي: Top 10' : 'Top 10 right now',
             count: top.length,
-            height: 230,
+            height: 272,
             itemWidth: 250,
-            builder: (c, i) => Top10Card(rank: i + 1, item: top[i], onTap: () => openItem(c, top[i])),
+            builder: (c, i) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: Top10Card(rank: i + 1, item: top[i], onTap: () => openItem(c, top[i]))),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: SizedBox(
+                    width: 145,
+                    child: BidiText(
+                      top[i].year == null ? top[i].title : '${top[i].title} · ${top[i].year}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TypeScale.caption.copyWith(color: kMuted, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           );
         default:
-          return _posterRow(HomeRows.label(app, s, id), _catalogRows[id] ?? const []);
+          final items = visible[id] ?? const [];
+          VoidCallback? onSeeAll;
+          switch (id) {
+            case 'new_series':
+              onSeeAll = () => seeAll(MediaKind.series);
+            case 'new_movies':
+              onSeeAll = () => seeAll(MediaKind.movie);
+            case 'top_rated':
+              onSeeAll = () => seeAll(MediaKind.movie, sort: SortMode.rating);
+            default:
+              final cat = HomeRows.parseCat(id);
+              if (cat != null) onSeeAll = () => seeAll(cat.$1, categoryId: cat.$2);
+          }
+          return _posterRow(HomeRows.label(app, s, id), items, onSeeAll: onSeeAll);
       }
     }
 
@@ -373,11 +562,65 @@ class _HomeBodyState extends State<_HomeBody> {
     );
   }
 
-  Widget _posterRow(String title, List<MediaItem> items) => ShelfRow(
-        title: title,
-        count: items.length,
-        builder: (c, i) => PosterCard(item: items[i], onTap: () => openItem(c, items[i])),
-      );
+  Widget _posterRow(String title, List<MediaItem> items, {VoidCallback? onSeeAll}) {
+    final s = S.of(context);
+    final showSeeAll = onSeeAll != null && items.isNotEmpty;
+    return ShelfRow(
+      title: title,
+      count: items.length + (showSeeAll ? 1 : 0),
+      builder: (c, i) {
+        if (i >= items.length) {
+          return _SeeAllTile(label: s.seeAll, onTap: onSeeAll!);
+        }
+        return PosterCard(item: items[i], onTap: () => openItem(c, items[i]));
+      },
+    );
+  }
+}
+
+/// End-of-shelf tile that opens the full browser for the row's scope.
+class _SeeAllTile extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  const _SeeAllTile({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    // Bottom inset matches the poster caption area, so the tile aligns
+    // with the poster art beside it.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 44),
+      child: Hoverable(
+        radius: BorderRadius.circular(Radii.m),
+        onTap: onTap,
+        child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: kSurface2,
+          borderRadius: BorderRadius.circular(Radii.m),
+          border: Border.all(color: kFg.withValues(alpha: 0.08)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: kAccent, width: 1.6),
+              ),
+              child: Icon(rtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+                  color: kAccent, size: 30),
+            ),
+            const SizedBox(height: Space.m),
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+        ),
+      ),
+    );
+  }
 }
 
 /// A saved multiview: the channel logos in their 2x2 layout and its name.
@@ -553,6 +796,7 @@ class HeroBanner extends StatefulWidget {
 class _HeroBannerState extends State<HeroBanner> {
   TmdbInfo? _tmdb;
   bool _starting = false;
+  late bool _fav = AppState.instance.catalog.isFavorite(widget.item.kind, widget.item.id);
 
   @override
   void initState() {
@@ -563,8 +807,9 @@ class _HeroBannerState extends State<HeroBanner> {
   @override
   void didUpdateWidget(HeroBanner old) {
     super.didUpdateWidget(old);
-    if (old.item.id != widget.item.id) {
+    if (old.item.id != widget.item.id || old.item.kind != widget.item.kind) {
       _tmdb = null;
+      _fav = AppState.instance.catalog.isFavorite(widget.item.kind, widget.item.id);
       _load();
     }
   }
@@ -626,7 +871,9 @@ class _HeroBannerState extends State<HeroBanner> {
     final genres = (_tmdb?.genres ?? const <String>[]).isNotEmpty
         ? _tmdb!.genres.take(3).join(' · ')
         : (it.genre?.split(RegExp(r'[,/،]')).map((g) => g.trim()).where((g) => g.isNotEmpty).take(3).join(' · '));
-    final quality = it.kind == MediaKind.movie ? qualityLabel(it.quality) : null;
+    // Movies always carry a quality label; series only when the provider
+    // name actually claims FHD/4K, so the badge means something.
+    final quality = (it.kind == MediaKind.movie || it.quality >= 3) ? qualityLabel(it.quality) : null;
 
     return SizedBox(
       height: h,
@@ -693,6 +940,14 @@ class _HeroBannerState extends State<HeroBanner> {
                       icon: Icons.info_outline_rounded,
                       label: s.moreInfo,
                       onPressed: () => openItem(context, it),
+                    ),
+                    GlassButton(
+                      icon: _fav ? Icons.check_rounded : Icons.add_rounded,
+                      label: _fav ? s.removeFav : s.addFav,
+                      onPressed: () {
+                        setState(() => _fav = AppState.instance.toggleMyList(it.kind, it.id));
+                        AppState.instance.bumpProgress();
+                      },
                     ),
                   ],
                 ),
