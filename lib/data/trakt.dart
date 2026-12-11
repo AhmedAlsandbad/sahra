@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'models.dart';
 
 import '../core/db.dart';
+import '../core/json_isolate.dart';
 import '../core/normalize.dart';
 
 /// A paused resume point from Trakt. [tmdb] is the movie's TMDB id, or the
@@ -78,6 +79,12 @@ class TraktService {
   Map<String, dynamic>? _watchedSnapshot;
   Map<String, dynamic>? _movieIndexSnapshot;
   final Map<int, int> _movieWatchIndex = {};
+  // Show rows by TMDB id (a show can appear more than once) and unambiguous
+  // title lookup: 'normalizedTitle|year' -> TMDB ids. Built once per
+  // snapshot alongside the movie index so per-title lookups never rescan
+  // (and re-normalize) every watched show.
+  final Map<int, List<Map>> _showRowsByTmdb = {};
+  final Map<String, Set<int>> _showIdsByTitleYear = {};
 
   String? get clientId => db.getKv('trakt_client_id');
   String? get clientSecret => db.getKv('trakt_client_secret');
@@ -96,6 +103,8 @@ class TraktService {
     _watchedSnapshot = null;
     _movieIndexSnapshot = null;
     _movieWatchIndex.clear();
+    _showRowsByTmdb.clear();
+    _showIdsByTitleYear.clear();
     _playback = null;
     for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at',
         'trakt_playback', 'trakt_playback_at', 'trakt_watchlist_seen']) {
@@ -441,7 +450,11 @@ class TraktService {
     if (pending != null) return pending;
     final at = int.tryParse(db.getKv('trakt_watched_at') ?? '') ?? 0;
     if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(hours: 6).inMilliseconds &&
-        db.getKv('trakt_watched_snapshot') != null) return Future.value(true);
+        db.getKv('trakt_watched_snapshot') != null) {
+      // Decode the cached snapshot off the UI thread now, so the first
+      // synchronous watchedSnapshot access doesn't pay for it in a frame.
+      return _warmWatchedSnapshot().then((_) => true);
+    }
     final task = _refreshWatchedOnce();
     _watchedInFlight = task;
     task.whenComplete(() {
@@ -464,17 +477,33 @@ class TraktService {
       final responses = await Future.wait([get('movies'), get('shows')]);
       if (generation != _accountGeneration || !connected ||
           responses.any((r) => r.statusCode != 200)) return false;
-      final movies = jsonDecode(responses[0].body);
-      final shows = jsonDecode(responses[1].body);
+      final movies = await decodeJsonAsync(responses[0].body);
+      final shows = await decodeJsonAsync(responses[1].body);
       if (movies is! List || shows is! List) return false;
       final snapshot = <String, dynamic>{'movies': movies, 'shows': shows};
-      db.setKv('trakt_watched_snapshot', jsonEncode(snapshot));
+      final encoded = await encodeJsonAsync(snapshot);
+      if (generation != _accountGeneration || !connected) return false;
+      db.setKv('trakt_watched_snapshot', encoded);
       db.setKv('trakt_watched_at', '${DateTime.now().millisecondsSinceEpoch}');
       _watchedSnapshot = snapshot;
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  Future<void> _warmWatchedSnapshot() async {
+    if (_watchedSnapshot != null || !connected) return;
+    final generation = _accountGeneration;
+    final raw = db.getKv('trakt_watched_snapshot');
+    if (raw == null) return;
+    try {
+      final parsed =
+          Map<String, dynamic>.from(await decodeJsonAsync(raw) as Map);
+      if (generation == _accountGeneration && connected) {
+        _watchedSnapshot ??= parsed;
+      }
+    } catch (_) {}
   }
 
   Map<String, dynamic>? get watchedSnapshot {
@@ -489,27 +518,52 @@ class TraktService {
     }
   }
 
+  /// Builds the movie/show lookup indexes once per snapshot identity.
+  void _ensureWatchIndexes(Map<String, dynamic> snapshot) {
+    if (identical(_movieIndexSnapshot, snapshot)) return;
+    _movieWatchIndex.clear();
+    _showRowsByTmdb.clear();
+    _showIdsByTitleYear.clear();
+    final movies = snapshot['movies'];
+    if (movies is List) {
+      for (final row in movies.whereType<Map>()) {
+        final movie = row['movie'];
+        final ids = movie is Map ? movie['ids'] : null;
+        final movieId = ids is Map ? toInt(ids['tmdb']) : null;
+        if (movieId != null && movieId > 0) {
+          _movieWatchIndex[movieId] =
+              DateTime.tryParse('${row['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+        }
+      }
+    }
+    final shows = snapshot['shows'];
+    if (shows is List) {
+      for (final row in shows.whereType<Map>()) {
+        final show = row['show'];
+        if (show is! Map) continue;
+        final ids = show['ids'];
+        final id = ids is Map ? toInt(ids['tmdb']) : null;
+        if (id == null || id <= 0) continue;
+        (_showRowsByTmdb[id] ??= []).add(row);
+        final year = toInt(show['year']);
+        final title = show['title'];
+        if (year != null && title is String) {
+          final normalized = normalizeForSearch(displayTitle(title));
+          if (normalized.isNotEmpty) {
+            (_showIdsByTitleYear['$normalized|$year'] ??= {}).add(id);
+          }
+        }
+      }
+    }
+    _movieIndexSnapshot = snapshot;
+  }
+
   int? movieWatchedAt(String? tmdb) {
     final id = int.tryParse(tmdb ?? '');
     if (id == null || id <= 0) return null;
     final snapshot = watchedSnapshot;
     if (snapshot == null) return null;
-    if (!identical(_movieIndexSnapshot, snapshot)) {
-      _movieWatchIndex.clear();
-      final movies = snapshot['movies'];
-      if (movies is List) {
-        for (final row in movies.whereType<Map>()) {
-          final movie = row['movie'];
-          final ids = movie is Map ? movie['ids'] : null;
-          final movieId = ids is Map ? toInt(ids['tmdb']) : null;
-          if (movieId != null && movieId > 0) {
-            _movieWatchIndex[movieId] =
-                DateTime.tryParse('${row['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
-          }
-        }
-      }
-      _movieIndexSnapshot = snapshot;
-    }
+    _ensureWatchIndexes(snapshot);
     return _movieWatchIndex[id];
   }
 
@@ -521,33 +575,25 @@ class TraktService {
     final expectedYear = int.tryParse(year ?? '');
     final normalized = normalizeForSearch(displayTitle(title));
     if (expectedYear == null || expectedYear < 1900 || normalized.isEmpty) return null;
-    final shows = watchedSnapshot?['shows'];
-    if (shows is! List) return null;
-    int? match;
-    for (final row in shows.whereType<Map>()) {
-      final show = row['show'];
-      if (show is! Map || toInt(show['year']) != expectedYear) continue;
-      final remoteTitle = show['title'];
-      if (remoteTitle is! String || normalizeForSearch(displayTitle(remoteTitle)) != normalized) continue;
-      final ids = show['ids'];
-      final id = ids is Map ? toInt(ids['tmdb']) : null;
-      if (id == null || id <= 0) continue;
-      if (match != null && match != id) return null;
-      match = id;
-    }
-    return match?.toString();
+    final snapshot = watchedSnapshot;
+    if (snapshot == null) return null;
+    _ensureWatchIndexes(snapshot);
+    final ids = _showIdsByTitleYear['$normalized|$expectedYear'];
+    if (ids == null || ids.length != 1) return null;
+    return ids.single.toString();
   }
 
   Map<String, int> watchedEpisodeTimes(String? tmdb) {
     final id = int.tryParse(tmdb ?? '');
     if (id == null || id <= 0) return const {};
-    final shows = watchedSnapshot?['shows'];
-    if (shows is! List) return const {};
+    final snapshot = watchedSnapshot;
+    if (snapshot == null) return const {};
+    _ensureWatchIndexes(snapshot);
+    final rows = _showRowsByTmdb[id];
+    if (rows == null) return const {};
     final result = <String, int>{};
-    for (final row in shows.whereType<Map>()) {
-      final show = row['show'];
-      final ids = show is Map ? show['ids'] : null;
-      if (ids is! Map || toInt(ids['tmdb']) != id || row['seasons'] is! List) continue;
+    for (final row in rows) {
+      if (row['seasons'] is! List) continue;
       final reset = DateTime.tryParse('${row['reset_at'] ?? ''}');
       for (final season in (row['seasons'] as List).whereType<Map>()) {
         final number = toInt(season['number']);

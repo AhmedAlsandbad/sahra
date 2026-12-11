@@ -319,14 +319,42 @@ class CatalogRepo {
 
   // ---------- details cache ----------
 
+  /// Parsed details kept in memory (most-recent last) so reopening a title
+  /// page doesn't re-decode what can be a few hundred KB of episode JSON on
+  /// the UI thread. Callers treat the maps as read-only.
+  final Map<String, Map<String, dynamic>> _detailsLru = {};
+  static const _detailsLruCap = 32;
+
+  void _rememberDetails(String key, Map<String, dynamic> value) {
+    _detailsLru.remove(key);
+    _detailsLru[key] = value;
+    while (_detailsLru.length > _detailsLruCap) {
+      _detailsLru.remove(_detailsLru.keys.first);
+    }
+  }
+
   Map<String, dynamic>? cachedDetails(String key) {
+    final hit = _detailsLru.remove(key);
+    if (hit != null) {
+      _detailsLru[key] = hit;
+      return hit;
+    }
     final r = db.raw.select('SELECT json FROM details WHERE key = ?', [key]);
     if (r.isEmpty) return null;
-    return Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+    try {
+      final parsed =
+          Map<String, dynamic>.from(jsonDecode(r.first['json'] as String) as Map);
+      _rememberDetails(key, parsed);
+      return parsed;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Returns fresh-enough cached details, otherwise fetches and stores them.
-  /// Falls back to stale cache when offline.
+  /// Falls back to stale cache when offline. A stale entry is only decoded
+  /// if the fetch fails (or returns something unusable) — the common
+  /// stale-then-refetch path never pays the decode.
   Future<Map<String, dynamic>> details(
     String key,
     Future<Map<String, dynamic>> Function() fetch, {
@@ -335,34 +363,90 @@ class CatalogRepo {
   }) async {
     final r = db.raw.select('SELECT json, fetched_at FROM details WHERE key = ?', [key]);
     final now = DateTime.now().millisecondsSinceEpoch;
-    final cached =
-        r.isEmpty ? null : Map<String, dynamic>.from(await decodeJsonAsync(r.first['json'] as String) as Map);
-    final canUseCache = cached != null && (cacheUsable == null || cacheUsable(cached));
-    if (canUseCache && now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds) {
-      return cached!;
+    final isFresh = r.isNotEmpty &&
+        now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds;
+
+    Map<String, dynamic>? cached;
+    var cacheLoaded = false;
+    Future<Map<String, dynamic>?> loadCached() async {
+      if (cacheLoaded) return cached;
+      cacheLoaded = true;
+      if (r.isEmpty) return null;
+      final hit = _detailsLru[key];
+      if (hit != null) return cached = hit;
+      try {
+        cached = Map<String, dynamic>.from(
+            await decodeJsonAsync(r.first['json'] as String) as Map);
+        _rememberDetails(key, cached!);
+      } catch (_) {
+        cached = null;
+      }
+      return cached;
+    }
+
+    bool usable(Map<String, dynamic>? value) =>
+        value != null && (cacheUsable == null || cacheUsable(value));
+
+    if (isFresh) {
+      final hit = await loadCached();
+      if (usable(hit)) return hit!;
     }
     try {
       final fresh = await fetch();
       // A temporarily empty or malformed provider response must not replace
       // a previously usable episode list.
-      if (canUseCache && cacheUsable != null && !cacheUsable(fresh)) return cached!;
+      if (cacheUsable != null && !cacheUsable(fresh)) {
+        final hit = await loadCached();
+        if (usable(hit)) return hit!;
+      }
       final encoded = await encodeJsonAsync(fresh);
       db.raw.execute(
         'INSERT INTO details(key, json, fetched_at) VALUES(?, ?, ?) '
         'ON CONFLICT(key) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at',
         [key, encoded, now],
       );
+      _rememberDetails(key, fresh);
+      _maybePruneDetails(now);
       return fresh;
     } catch (e) {
-      if (canUseCache) return cached!;
-
+      final hit = await loadCached();
+      if (usable(hit)) return hit!;
       rethrow;
     }
   }
 
+  /// Drops cached details not refreshed in 90 days; returns rows removed.
+  /// Nothing else ever deletes from `details`, so without this the table
+  /// (raw TMDB payloads included) grows for the life of the install.
+  int pruneDetails({int? nowMs}) {
+    final cutoff = (nowMs ?? DateTime.now().millisecondsSinceEpoch) -
+        const Duration(days: 90).inMilliseconds;
+    final count = db.raw
+        .select('SELECT COUNT(*) AS c FROM details WHERE fetched_at < ?', [cutoff])
+        .first['c'] as int;
+    if (count > 0) {
+      db.raw.execute('DELETE FROM details WHERE fetched_at < ?', [cutoff]);
+      _detailsLru.clear();
+    }
+    return count;
+  }
+
+  /// Weekly opportunistic prune, piggybacking on a successful fetch so it
+  /// never adds work to startup or a read path.
+  void _maybePruneDetails(int nowMs) {
+    final last = int.tryParse(db.getKv('details_pruned_at') ?? '') ?? 0;
+    if (nowMs - last < const Duration(days: 7).inMilliseconds) return;
+    db.setKv('details_pruned_at', '$nowMs');
+    pruneDetails(nowMs: nowMs);
+  }
+
   void clearAll() {
-    for (final t in ['categories', 'items', 'search', 'details', 'favorites', 'progress']) {
+    for (final t in [
+      'categories', 'items', 'search', 'details', 'favorites', 'progress',
+      'epg', 'epg_fetch',
+    ]) {
       db.raw.execute('DELETE FROM $t');
     }
+    _detailsLru.clear();
   }
 }
