@@ -57,6 +57,21 @@ class SearchScreenState extends State<SearchScreen> {
     _ctrl.selection = TextSelection(baseOffset: 0, extentOffset: _ctrl.text.length);
   }
 
+  /// Lands here from the command palette's "See all results": adopt the
+  /// palette query and run it as a full search.
+  void showQuery(String q) {
+    _ctrl.text = q;
+    _ctrl.selection = TextSelection.collapsed(offset: q.length);
+    _record(q);
+    _focus.requestFocus();
+    if (q.trim().isEmpty) {
+      _onChanged(q);
+    } else {
+      setState(() => _searching = _results.isEmpty);
+      _runSearch(q);
+    }
+  }
+
   void _runSearch(String q) {
     if (!mounted) return;
     final results = _app.catalog.search(q);

@@ -14,8 +14,12 @@ import 'core/theme.dart';
 import 'data/models.dart';
 import 'platform/mac_bridge.dart';
 import 'state/app_state.dart';
+import 'ui/launcher.dart';
 import 'ui/screens/browse.dart';
+import 'ui/screens/customize_home.dart';
+import 'ui/screens/guide.dart';
 import 'ui/widgets/app_background.dart';
+import 'ui/widgets/command_palette.dart';
 import 'ui/widgets/mac_title_bar.dart';
 import 'ui/screens/home.dart';
 import 'ui/screens/live.dart';
@@ -207,7 +211,7 @@ class _ShellState extends State<Shell> {
         case AppCommand.settings:
           _select(_Tab.settings);
         case AppCommand.search:
-          _select(_Tab.search);
+          _openPalette();
         case AppCommand.fullscreen:
           // The player handles its own full screen while it is open.
           if (!AppState.instance.isPlaying) unawaited(_toggleWindowFullScreen());
@@ -271,6 +275,67 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  bool _paletteOpen = false;
+
+  /// ⌘K / Ctrl+K: command palette overlay over the current screen. The
+  /// Search tab remains the full-results surface (Ctrl/⌘+F, bottom nav,
+  /// and the palette's "See all results" land there).
+  void _openPalette() {
+    final app = AppState.instance;
+    // Never cover the player; it has its own channel/episode drawers.
+    if (_paletteOpen || app.isPlaying || app.activeAccount == null) return;
+    _paletteOpen = true;
+    unawaited(showCommandPalette(
+      context,
+      onOpenItem: (item, query) {
+        if (query.trim().isNotEmpty) app.prefs.addRecentSearch(query);
+        openItem(context, item);
+      },
+      onSeeAll: (query) {
+        _select(_Tab.search);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _searchKey.currentState?.showQuery(query);
+        });
+      },
+      onAction: _paletteAction,
+    ).whenComplete(() => _paletteOpen = false));
+  }
+
+  void _paletteAction(PaletteAction action) {
+    final app = AppState.instance;
+    final s = S.of(context);
+    switch (action) {
+      case PaletteAction.home:
+        _go(_Tab.home);
+      case PaletteAction.live:
+        _go(_Tab.live);
+      case PaletteAction.movies:
+        _go(_Tab.movies);
+      case PaletteAction.series:
+        _go(_Tab.series);
+      case PaletteAction.settings:
+        _go(_Tab.settings);
+      case PaletteAction.guide:
+        final channels = app.catalog.livePage(limit: 200);
+        if (channels.isEmpty) {
+          _go(_Tab.live);
+        } else {
+          Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => GuideScreen(
+              title: s.ar ? 'دليل البرامج' : 'TV guide',
+              channels: channels,
+            ),
+          ));
+        }
+      case PaletteAction.customizeHome:
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const CustomizeHomeScreen()),
+        );
+      case PaletteAction.refreshLibrary:
+        unawaited(app.refreshCatalog());
+    }
+  }
+
   (IconData, IconData, String) _meta(_Tab t, S s) => switch (t) {
         _Tab.home => (Icons.home_outlined, Icons.home_rounded, s.home),
         _Tab.series => (Icons.video_library_outlined, Icons.video_library_rounded, s.series),
@@ -307,8 +372,8 @@ class _ShellState extends State<Shell> {
 
     return CallbackShortcuts(
       bindings: {
-        SingleActivator(LogicalKeyboardKey.keyK, control: true): () => _select(_Tab.search),
-        SingleActivator(LogicalKeyboardKey.keyK, meta: true): () => _select(_Tab.search),
+        SingleActivator(LogicalKeyboardKey.keyK, control: true): _openPalette,
+        SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openPalette,
         SingleActivator(LogicalKeyboardKey.keyF, control: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => _select(_Tab.search),
         SingleActivator(LogicalKeyboardKey.slash, control: true): () => unawaited(showShortcutsSheet(context)),
@@ -398,6 +463,7 @@ class _ShellState extends State<Shell> {
                     selected: _tab,
                     solid: _scrolled,
                     onSelect: _select,
+                    onSearch: _openPalette,
                     label: (t) => _meta(t, s).$3,
                   ),
                 ),
@@ -416,12 +482,14 @@ class _TopNav extends StatelessWidget {
   final _Tab selected;
   final bool solid;
   final ValueChanged<_Tab> onSelect;
+  final VoidCallback onSearch;
   final String Function(_Tab) label;
 
   const _TopNav({
     required this.selected,
     required this.solid,
     required this.onSelect,
+    required this.onSearch,
     required this.label,
   });
 
@@ -493,7 +561,7 @@ class _TopNav extends StatelessWidget {
           _SearchPill(
             label: s.ar ? 'ابحث…' : 'Search',
             active: selected == _Tab.search,
-            onTap: () => onSelect(_Tab.search),
+            onTap: onSearch,
           ),
           const SizedBox(width: 10),
           if (AppState.instance.activeAccount case final active?) ...[
