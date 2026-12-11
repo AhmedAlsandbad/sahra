@@ -145,4 +145,49 @@ void main() {
     expect(repo.browseIds(MediaKind.movie), [6, 5, 3, 2]);
     db.raw.dispose();
   });
+  _browseFilterTests();
+}
+
+void _browseFilterTests() {
+  test('browseIds filters compose: genre, decade, rating, 4K, unwatched', () {
+    final db = Db.open(':memory:');
+    void add(int id, String name, String genre, String year, double rating, int q, int added) {
+      db.raw.execute(
+        'INSERT INTO items(kind, id, name, category_id, rating, added, year, genre, title, dkey, q, norm) '
+        'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ['movie', id, name, 'c1', rating, added, year, genre, name, 'k$id|$year', q, normalizeForSearch(name)],
+      );
+    }
+
+    add(1, 'Alpha', 'Action, Drama', '2015', 8.4, 4, 500);
+    add(2, 'Beta', 'Action', '2018', 7.2, 2, 400);
+    add(3, 'Gamma', 'Comedy', '2016', 8.9, 4, 300);
+    add(4, 'Delta', 'Action / Thriller', '1999', 8.1, 4, 200);
+    add(5, 'Epsilon', 'Drama', '2012', 6.5, 4, 100);
+    // Alpha watched; series-style progress must not hide movies.
+    db.raw.execute(
+        "INSERT INTO progress(key, kind, item_id, title, watched, updated_at) VALUES('movie:1', 'movie', 1, 'Alpha', 1, 1)");
+
+    final repo = CatalogRepo(db);
+    List<int> ids(BrowseFilters f) => repo.browseIds(MediaKind.movie, filters: f);
+    expect(ids(const BrowseFilters(genres: {'Action'})), [1, 2, 4]);
+    expect(ids(const BrowseFilters(genres: {'Action', 'Comedy'})), [1, 2, 3, 4]);
+    expect(ids(const BrowseFilters(decade: 2010)), [1, 2, 3, 5]);
+    expect(ids(const BrowseFilters(minRating: 8)), [1, 3, 4]);
+    expect(ids(const BrowseFilters(fourKOnly: true)), [1, 3, 4, 5]);
+    expect(ids(const BrowseFilters(unwatchedOnly: true)), [2, 3, 4, 5]);
+    // Composition: Action + 2010s + 8+ + 4K + unwatched -> nothing (Alpha watched).
+    expect(
+        ids(const BrowseFilters(
+            genres: {'Action'}, decade: 2010, minRating: 8, fourKOnly: true, unwatchedOnly: true)),
+        isEmpty);
+    expect(ids(const BrowseFilters(genres: {'Action'}, decade: 2010, minRating: 7)), [1, 2]);
+    // Text filter still applies after dedupe on top of filters.
+    expect(repo.browseIds(MediaKind.movie, filter: 'beta', filters: const BrowseFilters(genres: {'Action'})), [2]);
+
+    final genres = repo.topGenres(MediaKind.movie);
+    expect(genres.first, ('Action', 3));
+    expect(genres.map((g) => g.$1), containsAll(['Drama', 'Comedy', 'Thriller']));
+    db.raw.dispose();
+  });
 }

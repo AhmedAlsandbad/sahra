@@ -37,6 +37,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
   SortMode _sort = SortMode.recent;
   String _folderFilter = '';
   String _itemFilter = '';
+  BrowseFilters _filters = const BrowseFilters();
+  List<(String, int)> _genres = const [];
+  // Poster density: S/M/L grid extent, persisted per playlist DB.
+  late String _density = app.db.getKv('browse_density') ?? 'M';
+  double get _extent => switch (_density) { 'S' => 140, 'L' => 220, _ => 180 };
   int _version = -1;
   bool _drawer = false;
   final _scroll = SmoothScrollController();
@@ -46,13 +51,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   // Normalized category names, rebuilt with [_cats] so the folder filter
   // doesn't re-normalize every name on every keystroke.
   Map<String, String> _catNorm = const {};
-  // Memo of the last item-filter result, keyed by source list + query.
-  List<MediaItem>? _filterSrc;
-  String _filterKey = '';
-  List<MediaItem> _filtered = const [];
-  // Folder contents as ordered, de-duplicated ids (null for "Recently
-  // added", which is small and kept in memory); grid items are loaded from
-  // them a page at a time as the user scrolls.
+  // Scope contents as ordered, de-duplicated ids; grid items are loaded
+  // from them a page at a time as the user scrolls. "Recently added" is
+  // a full paged scope too (all folders, chosen sort), not a capped list.
   static const _pageSize = 240;
   List<int>? _ids;
   int _next = 0;
@@ -89,20 +90,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
         .toList();
     _catNorm = {for (final c in _cats) c.id: normalizeForSearch(c.name)};
     _counts = app.catalog.categoryCounts(widget.kind);
+    _genres = app.catalog.topGenres(widget.kind);
     if (_sel != _allId && _sel != _recentId && !_cats.any((c) => c.id == _sel)) _sel = _recentId;
     _load();
   }
 
   void _load() {
-    if (_sel == _recentId) {
-      _ids = null;
-      _items = dedupeItems(app.catalog.recent(widget.kind, limit: 400), limit: 200);
-      return;
-    }
     final prefix = '${widget.kind.key}:';
     _ids = app.catalog.browseIds(
       widget.kind,
-      categoryId: _sel == _allId ? null : _sel,
+      // Recently added = every folder (hidden included, as before) in
+      // the chosen sort, paged like any other scope — no silent cap.
+      categoryId: (_sel == _allId || _sel == _recentId) ? null : _sel,
       hiddenCategoryIds: _sel == _allId
           ? [
               for (final h in app.prefs.hiddenSections)
@@ -111,10 +110,19 @@ class _BrowseScreenState extends State<BrowseScreen> {
           : const <String>[],
       sort: _sort,
       filter: _itemFilter,
+      filters: _filters,
     );
     _items = <MediaItem>[];
     _next = 0;
     _loadPage();
+  }
+
+  void _applyFilters(BrowseFilters f) {
+    setState(() {
+      _filters = f;
+      _load();
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _select(String id) {
@@ -135,21 +143,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
       if (!mounted) return;
       setState(() {
         _itemFilter = value;
-        // Paged folders filter in SQL; "Recently added" filters in memory.
-        if (_ids != null) _load();
+        _load();
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     });
-  }
-
-  List<MediaItem> _filteredItems(String f) {
-    if (f.isEmpty) return _items;
-    if (!identical(_filterSrc, _items) || _filterKey != f) {
-      _filterSrc = _items;
-      _filterKey = f;
-      _filtered = _items.where((m) => m.norm.contains(f)).toList();
-    }
-    return _filtered;
   }
 
   @override
@@ -251,8 +248,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final s = S.of(context);
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
-    final f = normalizeForSearch(_itemFilter);
-    final list = _ids == null ? _filteredItems(f) : _items;
+    final list = _items;
     final total = _ids?.length ?? list.length;
 
     return CustomScrollView(
@@ -280,18 +276,28 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     ),
                   ),
                 ),
-                if (_sel != _recentId)
-                  _SortMenu(
-                    value: _sort,
-                    live: false,
-                    onChanged: (v) {
-                      _sort = v;
-                      _select(_sel);
-                    },
-                  ),
+                _SortMenu(
+                  value: _sort,
+                  live: false,
+                  onChanged: (v) {
+                    _sort = v;
+                    _select(_sel);
+                  },
+                ),
+                _DensityToggle(
+                  value: _density,
+                  onChanged: (v) => setState(() {
+                    _density = v;
+                    app.db.setKv('browse_density', v);
+                  }),
+                ),
               ],
             ),
           ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, 2, side, 0),
+          sliver: SliverToBoxAdapter(child: _filterChips(s)),
         ),
         if (list.isEmpty)
           SliverFillRemaining(
@@ -299,15 +305,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
             child: EmptyState(
               icon: Icons.search_off_rounded,
               title: s.noResults,
-              message: s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.',
+              message: _filters.isEmpty
+                  ? (s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.')
+                  : (s.ar ? 'جرّب تخفف الفلاتر.' : 'Try loosening the filters.'),
             ),
           )
         else
           SliverPadding(
             padding: EdgeInsets.fromLTRB(side, 12, side, 48),
             sliver: SliverGrid.builder(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 180,
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: _extent,
                 mainAxisSpacing: 22,
                 crossAxisSpacing: 16,
                 childAspectRatio: 0.56,
@@ -326,6 +334,82 @@ class _BrowseScreenState extends State<BrowseScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _filterChips(S s) {
+    final f = _filters;
+    Widget chip(String label, bool selected, VoidCallback onTap) => FilterChip(
+          label: Text(label),
+          selected: selected,
+          onSelected: (_) => onTap(),
+          showCheckmark: false,
+          visualDensity: VisualDensity.compact,
+        );
+    final decades = [2020, 2010, 2000, 1990, 1980];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        if (!f.isEmpty) ...[
+          ActionChip(
+            avatar: const Icon(Icons.clear_rounded, size: 16),
+            label: Text(s.ar ? 'مسح الفلاتر (${f.activeCount})' : 'Clear filters (${f.activeCount})'),
+            onPressed: () => _applyFilters(const BrowseFilters()),
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: 8),
+        ],
+        for (final (name, _) in _genres) ...[
+          chip(name, f.genres.contains(name), () {
+            final g = Set<String>.of(f.genres);
+            g.contains(name) ? g.remove(name) : g.add(name);
+            _applyFilters(f.copyWith(genres: g));
+          }),
+          const SizedBox(width: 6),
+        ],
+        const SizedBox(width: 6),
+        for (final d in decades) ...[
+          chip('${d}s', f.decade == d,
+              () => _applyFilters(f.decade == d ? f.copyWith(clearDecade: true) : f.copyWith(decade: d))),
+          const SizedBox(width: 6),
+        ],
+        const SizedBox(width: 6),
+        chip('★ 7+', f.minRating == 7,
+            () => _applyFilters(f.minRating == 7 ? f.copyWith(clearRating: true) : f.copyWith(minRating: 7))),
+        const SizedBox(width: 6),
+        chip('★ 8+', f.minRating == 8,
+            () => _applyFilters(f.minRating == 8 ? f.copyWith(clearRating: true) : f.copyWith(minRating: 8))),
+        const SizedBox(width: 6),
+        chip(s.ar ? 'لسه ما اتشافش' : 'Unwatched', f.unwatchedOnly,
+            () => _applyFilters(f.copyWith(unwatchedOnly: !f.unwatchedOnly))),
+        const SizedBox(width: 6),
+        chip('4K', f.fourKOnly, () => _applyFilters(f.copyWith(fourKOnly: !f.fourKOnly))),
+      ]),
+    );
+  }
+}
+
+class _DensityToggle extends StatelessWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+  const _DensityToggle({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return Tooltip(
+      message: s.ar ? 'حجم الملصقات' : 'Poster size',
+      child: SegmentedButton<String>(
+      segments: const [
+        ButtonSegment(value: 'S', icon: Icon(Icons.grid_view_rounded, size: 16)),
+        ButtonSegment(value: 'M', icon: Icon(Icons.grid_view_rounded, size: 19)),
+        ButtonSegment(value: 'L', icon: Icon(Icons.grid_view_rounded, size: 22)),
+      ],
+      selected: {value},
+      onSelectionChanged: (v) => onChanged(v.first),
+      showSelectedIcon: false,
+        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+      ),
     );
   }
 }
