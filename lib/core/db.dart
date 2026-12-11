@@ -27,6 +27,7 @@ class Db {
   /// expression indexes below only help if these match exactly.
   static const nameSortExpr = 'COALESCE(title, name) COLLATE NOCASE';
   static const ratingSortExpr = 'CASE WHEN rating > 0 AND rating < 10 THEN rating ELSE 0 END';
+  static const yearSortExpr = "CAST(NULLIF(year, '') AS INTEGER)";
 
   static const _schema = <String>[
     '''CREATE TABLE IF NOT EXISTS kv(
@@ -123,6 +124,7 @@ class Db {
     // EXISTS makes this a one-time build for existing installs.
     d.execute('CREATE INDEX IF NOT EXISTS items_name_sort ON items(kind, $nameSortExpr)');
     d.execute('CREATE INDEX IF NOT EXISTS items_rating_sort ON items(kind, $ratingSortExpr DESC, added DESC)');
+    d.execute('CREATE INDEX IF NOT EXISTS items_year_sort ON items(kind, $yearSortExpr DESC, added DESC)');
   }
 
   String? getKv(String k) {
