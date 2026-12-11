@@ -27,6 +27,21 @@ class Prefs {
     _setList('recent_live', l.take(40).map((e) => '$e').toList());
   }
 
+  // ---- recent searches (newest first, deduped case-insensitively)
+  static const maxRecentSearches = 10;
+
+  List<String> get recentSearches => _list('recent_searches');
+
+  void addRecentSearch(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    final l = recentSearches.where((x) => x.toLowerCase() != q.toLowerCase()).toList()
+      ..insert(0, q);
+    _setList('recent_searches', l.take(maxRecentSearches).toList());
+  }
+
+  void clearRecentSearches() => db.setKv('recent_searches', null);
+
   // ---- hidden sections ("kind:categoryId")
   Set<String> get hiddenSections => _list('hidden_sections').toSet();
 
