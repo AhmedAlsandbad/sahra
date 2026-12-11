@@ -106,4 +106,43 @@ void main() {
     expect(page.first.plot, isNull);
     db.raw.dispose();
   });
+
+  test('browseIds representative is scope- and sort-dependent, cache invalidates on sync stamp', () {
+    final db = Db.open(':memory:');
+    void add(int id, String name, String title, String cat, String dkey, int q, int added, String year) {
+      db.raw.execute(
+        'INSERT INTO items(kind, id, name, category_id, rating, added, year, title, dkey, q, norm) '
+        'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ['movie', id, name, cat, 7.0, added, year, title, dkey, q, normalizeForSearch(name)],
+      );
+    }
+
+    // Alpha: best copy (4K) lives in c2, weaker copy in c1.
+    add(1, 'Alpha HD', 'Alpha', 'c1', 'alpha|2020', 2, 100, '2020');
+    add(2, 'Alpha 4K', 'Alpha', 'c2', 'alpha|2020', 4, 50, '2020');
+    // Beta: equal quality; recent sort sees id 3 first, name sort id 4.
+    add(3, 'Beta copy A', 'Zeta', 'c1', 'beta|2021', 3, 300, '2021');
+    add(4, 'Beta copy B', 'Aardvark', 'c1', 'beta|2021', 3, 200, '2021');
+    add(5, 'Gamma', 'Gamma', 'c2', 'gamma|2022', 2, 400, '2022');
+
+    final repo = CatalogRepo(db);
+    // All: Alpha keeps the 4K copy, positioned at its first row (id 1).
+    expect(repo.browseIds(MediaKind.movie), [5, 3, 2]);
+    // Folder c1 keeps its own Alpha copy; hiding c2 does the same.
+    expect(repo.browseIds(MediaKind.movie, categoryId: 'c1'), [3, 1]);
+    expect(repo.browseIds(MediaKind.movie, hiddenCategoryIds: ['c2']), [3, 1]);
+    // Quality tie: representative follows the sort order.
+    expect(repo.browseIds(MediaKind.movie, sort: SortMode.name), [4, 2, 5]);
+    expect(repo.browseIds(MediaKind.movie, sort: SortMode.year), [5, 3, 2]);
+    // Filter matches the chosen copy only, served from the cached scope.
+    expect(repo.browseIds(MediaKind.movie, filter: 'alpha 4k'), [2]);
+    expect(repo.browseIds(MediaKind.movie, filter: 'alpha hd'), isEmpty);
+    expect(repo.browseIds(MediaKind.movie, categoryId: 'c1', filter: 'alpha hd'), [1]);
+
+    // A catalog sync stamps synced_at; the cache must not serve stale ids.
+    add(6, 'Delta', 'Delta', 'c2', 'delta|2023', 2, 500, '2023');
+    db.setKv('synced_at', '999');
+    expect(repo.browseIds(MediaKind.movie), [6, 5, 3, 2]);
+    db.raw.dispose();
+  });
 }

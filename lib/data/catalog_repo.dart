@@ -111,7 +111,7 @@ class CatalogRepo {
         SortMode.name => Db.nameSortExpr,
         SortMode.rating => '${Db.ratingSortExpr} DESC, added DESC',
         // Newest release year first; titles without a year go last.
-        SortMode.year => "CAST(NULLIF(year, '') AS INTEGER) DESC, added DESC",
+        SortMode.year => '${Db.yearSortExpr} DESC, added DESC',
       };
 
   List<MediaItem> items(MediaKind kind,
@@ -164,6 +164,22 @@ class CatalogRepo {
     return r.first['n'] as int;
   }
 
+  /// Cache of unfiltered [browseIds] results: (id, norm) pairs per scope.
+  ///
+  /// The dedupe representative depends on the scope (a folder keeps its own
+  /// best copy even when a better copy lives in another folder; hidden
+  /// folders are excluded before deduping) and on [SortMode] (quality ties
+  /// keep the earliest copy in sort order), so a single precomputed
+  /// representative flag cannot reproduce the semantics. Instead the
+  /// window-function query runs once per scope and filter keystrokes reuse
+  /// the cached pairs — [filter] was always applied to the chosen copies
+  /// after deduping, so filtering the cache in Dart is identical.
+  ///
+  /// Items only change through catalog sync (which stamps `synced_at`
+  /// before the UI reloads) or [clearAll]; the stamp is part of the key
+  /// and [clearAll] drops the cache, so entries never outlive their data.
+  final _browseCache = <String, List<(int, String)>>{};
+
   /// Ordered, de-duplicated ids of a Movies/Series folder, computed in SQL
   /// so the UI thread never materializes the whole catalogue.
   ///
@@ -180,37 +196,47 @@ class CatalogRepo {
     SortMode sort = SortMode.recent,
     String filter = '',
   }) {
-    final where = StringBuffer('kind = ?');
-    final args = <Object?>[kind.key];
-    if (categoryId != null) {
-      where.write(' AND category_id = ?');
-      args.add(categoryId);
-    }
-    final hidden = hiddenCategoryIds.toList();
-    if (hidden.isNotEmpty) {
-      where.write(' AND (category_id IS NULL OR category_id NOT IN (${List.filled(hidden.length, '?').join(',')}))');
-      args.addAll(hidden);
+    final hidden = hiddenCategoryIds.toList()..sort();
+    // data_version bumps when another connection (the sync isolate)
+    // commits, so it covers writes that land before the synced_at stamp.
+    final dataVersion = db.raw.select('PRAGMA data_version').first.values.first;
+    final key = '${db.getKv('synced_at')}|$dataVersion|${kind.key}|$categoryId|${hidden.join(',')}|${sort.name}';
+    var entries = _browseCache[key];
+    if (entries == null) {
+      final where = StringBuffer('kind = ?');
+      final args = <Object?>[kind.key];
+      if (categoryId != null) {
+        where.write(' AND category_id = ?');
+        args.add(categoryId);
+      }
+      if (hidden.isNotEmpty) {
+        where.write(' AND (category_id IS NULL OR category_id NOT IN (${List.filled(hidden.length, '?').join(',')}))');
+        args.addAll(hidden);
+      }
+      entries = db.raw
+          .select(
+            'WITH base AS ('
+            "SELECT id, COALESCE(dkey, 'id:' || id) AS k, COALESCE(q, 2) AS q, norm, "
+            'ROW_NUMBER() OVER (ORDER BY ${_order(sort, kind)}, rowid) AS pos '
+            'FROM items WHERE $where), '
+            'ranked AS ('
+            'SELECT id, norm, MIN(pos) OVER (PARTITION BY k) AS first_pos, '
+            'ROW_NUMBER() OVER (PARTITION BY k ORDER BY q DESC, pos) AS rn '
+            'FROM base) '
+            'SELECT id, norm FROM ranked WHERE rn = 1 '
+            'ORDER BY first_pos',
+            args,
+          )
+          .map((r) => (r['id'] as int, (r['norm'] as String?) ?? ''))
+          .toList();
+      // Bound memory: a handful of scopes (All + current folder per kind,
+      // a few sorts) covers real navigation; evict oldest first.
+      if (_browseCache.length >= 6) _browseCache.remove(_browseCache.keys.first);
+      _browseCache[key] = entries;
     }
     final q = normalizeForSearch(filter);
-    args
-      ..add(q)
-      ..add(q);
-    return db.raw
-        .select(
-          'WITH base AS ('
-          "SELECT id, COALESCE(dkey, 'id:' || id) AS k, COALESCE(q, 2) AS q, norm, "
-          'ROW_NUMBER() OVER (ORDER BY ${_order(sort, kind)}, rowid) AS pos '
-          'FROM items WHERE $where), '
-          'ranked AS ('
-          'SELECT id, norm, MIN(pos) OVER (PARTITION BY k) AS first_pos, '
-          'ROW_NUMBER() OVER (PARTITION BY k ORDER BY q DESC, pos) AS rn '
-          'FROM base) '
-          "SELECT id FROM ranked WHERE rn = 1 AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0) "
-          'ORDER BY first_pos',
-          args,
-        )
-        .map((r) => r['id'] as int)
-        .toList();
+    if (q.isEmpty) return [for (final e in entries) e.$1];
+    return [for (final e in entries) if (e.$2.contains(q)) e.$1];
   }
 
   /// Loads [ids] in order with only the columns poster grids need (no plot,
@@ -441,6 +467,7 @@ class CatalogRepo {
   }
 
   void clearAll() {
+    _browseCache.clear();
     for (final t in [
       'categories', 'items', 'search', 'details', 'favorites', 'progress',
       'epg', 'epg_fetch',
