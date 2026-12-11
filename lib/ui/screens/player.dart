@@ -16,6 +16,7 @@ import '../../core/intro_timing.dart';
 import '../../core/live_reconnect.dart';
 import '../../core/smart_names.dart';
 import '../../core/theme.dart';
+import '../../data/epg_repo.dart' show EpgProgram;
 import '../../data/models.dart';
 import '../../data/progress_repo.dart';
 import '../../data/trakt.dart';
@@ -105,13 +106,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Picture / audio preferences (persisted)
   late BoxFit _fit = switch (app.db.getKv('video_fit')) { 'cover' => BoxFit.cover, 'fill' => BoxFit.fill, _ => BoxFit.contain };
   late double _subScale = double.tryParse(app.db.getKv('sub_scale') ?? '') ?? 1.0;
+  late bool _subBox = app.db.getKv('sub_back') == '1';
+  late String _subColor = app.db.getKv('sub_color') == 'yellow' ? 'yellow' : 'white';
+  late int _subPos = (int.tryParse(app.db.getKv('sub_pos') ?? '') ?? 100).clamp(60, 100);
+  double _subDelay = 0;
   double _audioDelay = 0;
   Offset _lastMouse = Offset.zero;
   bool _channelsOpen = false;
   PlayRequest? _previousChannel;
 
+  // Zap banner (channel-change info, independent of chrome auto-hide).
+  bool _zapBanner = false;
+  Timer? _zapBannerTimer;
+
+  // Channel drawer: search + grouping + now-programme cache (one batched
+  // query per open/minute, never SQL in row build).
+  final _channelSearchCtrl = TextEditingController();
+  final _channelSearchFocus = FocusNode();
+  String _channelQuery = '';
+  int _channelGroup = 0; // 0 all, 1 favorites, 2 recents
+  Set<int> _favChannelIds = const {};
+  Map<int, EpgProgram> _drawerNow = const {};
+  int _drawerEpgMinute = -1;
+
+  // Digit-entry zap (type a channel number, TiviMate-style).
+  static const _digitKeys = [
+    LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+  static const _numpadKeys = [
+    LogicalKeyboardKey.numpad0, LogicalKeyboardKey.numpad1, LogicalKeyboardKey.numpad2,
+    LogicalKeyboardKey.numpad3, LogicalKeyboardKey.numpad4, LogicalKeyboardKey.numpad5,
+    LogicalKeyboardKey.numpad6, LogicalKeyboardKey.numpad7, LogicalKeyboardKey.numpad8,
+    LogicalKeyboardKey.numpad9,
+  ];
+  String _digitEntry = '';
+  Timer? _digitTimer;
+
   // Picture / sound controls
   bool _panel = false;
+  bool _tracksOpen = false;
   late double _brightness = double.tryParse(app.db.getKv('player_brightness') ?? '') ?? 0;
   late double _volume = double.tryParse(app.db.getKv('player_volume') ?? '') ?? 100;
   double _unmuteVolume = 100;
@@ -147,7 +183,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
     _subs.add(player.stream.tracks.listen((_) {
-      if (mounted && _panel) setState(() {});
+      if (mounted && (_panel || _tracksOpen)) setState(() {});
     }));
     _subs.add(player.stream.volume.listen((v) {
       if (_volume > 100 && v >= 100) return; // boosted volume is set through mpv
@@ -284,8 +320,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'sub-font-size': '46',
       'sub-border-size': '3',
       'sub-shadow-offset': '1',
-      // Optional box behind subtitles (Settings → Playback).
-      if (app.db.getKv('sub_back') == '1') ...{
+      'sub-color': _subColor == 'yellow' ? '#FFFF00' : '#FFFFFF',
+      'sub-pos': '$_subPos',
+      // Optional box behind subtitles (Settings → Playback / tracks panel).
+      if (_subBox) ...{
         'sub-border-style': 'opaque-box',
         'sub-back-color': '0.0/0.0/0.0/0.62',
         'sub-shadow-offset': '0',
@@ -523,7 +561,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final key = app.openSubtitlesKey;
     final r = current;
     if (key == null || r.isLive) return;
-    setState(() => _panel = false);
+    setState(() {
+      _panel = false;
+      _tracksOpen = false;
+    });
     final file = await showModalBottomSheet<File>(
       context: context,
       isScrollControlled: true,
@@ -566,6 +607,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _creditsStartMs = null;
     _chapters = const [];
     _vodError = null;
+    // Remembered playback speed per series (or per movie).
+    _speed = r.isLive ? 1.0 : (double.tryParse(app.db.getKv(_speedKey(r)) ?? '') ?? 1.0).clamp(0.5, 2.0).toDouble();
+    _subDelay = 0;
     if (_showSkip || _showNext || _showCredits) {
       setState(() {
         _showSkip = false;
@@ -645,6 +689,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (session != _session || _closing) return;
         await player.play();
       }
+    }
+    if (session != _session || _closing) return;
+    if (!r.isLive && _speed != 1.0) {
+      try {
+        await player.setRate(_speed);
+      } catch (_) {}
     }
     if (session != _session || _closing) return;
     _ready = true;
@@ -1093,6 +1143,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _toastTimer?.cancel();
     _feedbackTimer?.cancel();
     _seekAccumTimer?.cancel();
+    _zapBannerTimer?.cancel();
+    _digitTimer?.cancel();
+    _channelSearchCtrl.dispose();
+    _channelSearchFocus.dispose();
     _feedback.dispose();
     _statsTimer?.cancel();
     _countdownTimer?.cancel();
@@ -1167,7 +1221,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reconnectTimer = null;
     _live.start(DateTime.now());
     setState(() => current = next);
-    _flash(next.title);
+    _showZapBanner();
     // Invalidate the old session immediately, then open only the last channel
     // when several navigation keys arrive together.
     _session++;
@@ -1175,6 +1229,113 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _zapTimer = Timer(const Duration(milliseconds: 180), () {
       if (!_closing && identical(current, next)) unawaited(_open(next));
     });
+  }
+
+  /// UHF/TiviMate-style channel banner on every zap: shows even when the
+  /// chrome is hidden, fades on its own after a few seconds.
+  void _showZapBanner() {
+    _zapBannerTimer?.cancel();
+    if (mounted) setState(() => _zapBanner = true);
+    _zapBannerTimer = Timer(const Duration(milliseconds: 3500), () {
+      if (mounted) setState(() => _zapBanner = false);
+    });
+  }
+
+  MediaItem? get _currentChannelItem {
+    final list = current.channels;
+    if (list.isEmpty) return null;
+    final i = current.channelIndex;
+    if (i >= 0 && i < list.length && list[i].id == current.id) return list[i];
+    for (final m in list) {
+      if (m.id == current.id) return m;
+    }
+    return null;
+  }
+
+  int get _currentChannelNumber =>
+      _currentChannelItem?.channelNum ?? (current.channelIndex + 1);
+
+  // ------------------------------------------------------ digit-entry zap
+
+  void _digitKey(String d) {
+    if (!current.isLive || _channelSearchFocus.hasFocus) return;
+    if (_digitEntry.length >= 5) return;
+    setState(() => _digitEntry += d);
+    _digitTimer?.cancel();
+    _digitTimer = Timer(const Duration(milliseconds: 1200), _commitDigitEntry);
+  }
+
+  void _commitDigitEntry() {
+    final entry = _digitEntry;
+    if (entry.isEmpty) return;
+    setState(() => _digitEntry = '');
+    final n = int.tryParse(entry);
+    final list = current.channels;
+    if (n == null || list.isEmpty) return;
+    var idx = list.indexWhere((m) => m.channelNum == n);
+    if (idx < 0 && n >= 1 && n <= list.length) idx = n - 1;
+    if (idx < 0) {
+      _flash(S.of(context).ar ? 'مفيش قناة برقم $n هنا' : 'No channel $n in this list');
+      return;
+    }
+    if (list[idx].id != current.id) _zapTo(idx);
+  }
+
+  // ------------------------------------------------- channel drawer data
+
+  /// One batched now-programme query for the whole drawer list, cached per
+  /// minute. Reads the EPG cache only; a bounded ensure() fills gaps.
+  void _loadDrawerEpg() {
+    final list = current.channels;
+    if (list.isEmpty) return;
+    final minute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+    if (minute == _drawerEpgMinute && _drawerNow.isNotEmpty) return;
+    _drawerEpgMinute = minute;
+    void readCache() {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final map = <int, EpgProgram>{};
+      final ids = [for (final m in list) m.id];
+      for (var i = 0; i < ids.length; i += 400) {
+        final chunk = ids.sublist(i, i + 400 > ids.length ? ids.length : i + 400);
+        try {
+          final rows = app.epg.db.raw.select(
+            'SELECT * FROM epg WHERE stream_id IN (${List.filled(chunk.length, '?').join(',')}) '
+            'AND stop > ? AND start <= ? ORDER BY start',
+            [...chunk, now, now],
+          );
+          for (final r in rows) {
+            map[r['stream_id'] as int] = EpgProgram(
+              r['stream_id'] as int,
+              DateTime.fromMillisecondsSinceEpoch(r['start'] as int),
+              DateTime.fromMillisecondsSinceEpoch(r['stop'] as int),
+              r['title'] as String,
+              r['descr'] as String?,
+            );
+          }
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _drawerNow = map);
+    }
+
+    readCache();
+    // Fill cache gaps for a bounded slice (the head of the list), then re-read.
+    final head = [for (final m in list.take(100)) m.id];
+    unawaited(app.epg.ensure(app.api, head).then((_) {
+      if (mounted && _channelsOpen) readCache();
+    }).catchError((_) {}));
+  }
+
+  void _openChannels() {
+    setState(() {
+      _channelsOpen = !_channelsOpen;
+      _panel = false;
+      _tracksOpen = false;
+      _episodesOpen = false;
+    });
+    if (_channelsOpen) {
+      _favChannelIds = app.catalog.favoriteIds(MediaKind.live);
+      _loadDrawerEpg();
+    }
   }
 
   // ------------------------------------------------------------ fullscreen
@@ -1464,7 +1625,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _setVolume(_volume - 5),
         const SingleActivator(LogicalKeyboardKey.keyF): () => _toggleFullscreen(),
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_anyPanel) {
+          if (_digitEntry.isNotEmpty) {
+            _digitTimer?.cancel();
+            setState(() => _digitEntry = '');
+          } else if (_anyPanel) {
             _onSurfaceTap();
             _poke();
           } else if (_fullscreen) {
@@ -1479,9 +1643,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.keyN): () => _playNext(),
         const SingleActivator(LogicalKeyboardKey.keyP): () => _togglePip(),
         const SingleActivator(LogicalKeyboardKey.keyZ): () => _cycleFit(),
-        const SingleActivator(LogicalKeyboardKey.backspace): () => _recallChannel(),
+        const SingleActivator(LogicalKeyboardKey.backspace): () {
+          if (_digitEntry.isNotEmpty) {
+            setState(() => _digitEntry = _digitEntry.substring(0, _digitEntry.length - 1));
+            _digitTimer?.cancel();
+            if (_digitEntry.isNotEmpty) {
+              _digitTimer = Timer(const Duration(milliseconds: 1200), _commitDigitEntry);
+            }
+          } else if (!_channelSearchFocus.hasFocus) {
+            _recallChannel();
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.enter): () {
+          if (_digitEntry.isNotEmpty) {
+            _digitTimer?.cancel();
+            _commitDigitEntry();
+          }
+        },
+        for (var d = 0; d <= 9; d++) ...{
+          SingleActivator(_digitKeys[d]): () => _digitKey('$d'),
+          SingleActivator(_numpadKeys[d]): () => _digitKey('$d'),
+        },
         const SingleActivator(LogicalKeyboardKey.keyC): () {
-          if (current.isLive) setState(() => _channelsOpen = !_channelsOpen);
+          if (current.isLive && !_channelSearchFocus.hasFocus) _openChannels();
         },
         const SingleActivator(LogicalKeyboardKey.pageUp): () => _zap(-1),
         const SingleActivator(LogicalKeyboardKey.pageDown): () => _zap(1),
@@ -1702,6 +1886,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _setSubProperty(String key, String value) async {
+    try {
+      final dynamic native = player.platform;
+      await native.setProperty(key, value);
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _setSubBox(bool on) async {
+    _subBox = on;
+    app.db.setKv('sub_back', on ? '1' : null);
+    await _setSubProperty('sub-border-style', on ? 'opaque-box' : 'outline-and-shadow');
+    if (on) await _setSubProperty('sub-back-color', '0.0/0.0/0.0/0.62');
+    await _setSubProperty('sub-shadow-offset', on ? '0' : '1');
+  }
+
+  Future<void> _setSubColor(String color) async {
+    _subColor = color;
+    app.db.setKv('sub_color', color == 'yellow' ? 'yellow' : null);
+    await _setSubProperty('sub-color', color == 'yellow' ? '#FFFF00' : '#FFFFFF');
+  }
+
+  Future<void> _setSubPos(int pos) async {
+    _subPos = pos.clamp(60, 100);
+    app.db.setKv('sub_pos', _subPos == 100 ? null : '$_subPos');
+    await _setSubProperty('sub-pos', '$_subPos');
+  }
+
+  Future<void> _setSubDelay(double v) async {
+    _subDelay = double.parse(v.clamp(-3.0, 3.0).toStringAsFixed(1));
+    await _setSubProperty('sub-delay', _subDelay.toStringAsFixed(1));
+  }
+
   Future<void> _setAudioDelay(double v) async {
     _audioDelay = double.parse(v.clamp(-3.0, 3.0).toStringAsFixed(1));
     try {
@@ -1720,7 +1937,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       current = next;
       _channelsOpen = false;
     });
-    _flash(next.title);
+    _showZapBanner();
     _open(next);
   }
 
@@ -1730,7 +1947,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (prev == null || !current.isLive) return;
     _previousChannel = current;
     setState(() => current = prev);
-    _flash(prev.title);
+    _showZapBanner();
     _open(prev);
   }
 
@@ -1804,7 +2021,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  bool get _anyPanel => _panel || _episodesOpen || _channelsOpen;
+  bool get _anyPanel => _panel || _tracksOpen || _episodesOpen || _channelsOpen;
 
   void _poke() {
     _hideTimer?.cancel();
@@ -1819,6 +2036,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_anyPanel) {
       setState(() {
         _panel = false;
+        _tracksOpen = false;
         _episodesOpen = false;
         _channelsOpen = false;
       });
@@ -1829,8 +2047,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_chrome) _poke();
   }
 
+  String _speedKey(PlayRequest r) =>
+      r.seriesId != null ? 'speed:series:${r.seriesId}' : 'speed:movie:${r.id}';
+
   Future<void> _setSpeed(double v) async {
     _speed = v;
+    if (!current.isLive) app.db.setKv(_speedKey(current), v == 1.0 ? null : '$v');
     await player.setRate(v);
     if (mounted) setState(() {});
   }
@@ -1848,7 +2070,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final eps = _allEpisodes ?? const <EpisodeInfo>[];
     _episodesSeason = eps.any((e) => e.season == current.season)
         ? current.season : (eps.isEmpty ? null : eps.first.season);
-    setState(() { _episodesOpen = !_episodesOpen; _panel = false; });
+    setState(() { _episodesOpen = !_episodesOpen; _panel = false; _tracksOpen = false; });
     if (!_episodesOpen) return;
     _positionEpisodeList();
     final show = _show;
@@ -2054,25 +2276,69 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   : const SizedBox.shrink(),
                     ),
                   ),
+                  // Zap banner: independent of chrome, auto-fades.
+                  if (current.isLive && _zapBanner && !_channelsOpen)
+                    PositionedDirectional(
+                      start: 24,
+                      bottom: showUi ? 148 : 28,
+                      child: IgnorePointer(child: _zapBannerCard(s)),
+                    ),
+                  if (_digitEntry.isNotEmpty)
+                    Align(
+                      alignment: const Alignment(0, -0.62),
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xE615171D),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                          ),
+                          child: Text(_digitEntry,
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                  color: kOnMedia, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: 4)),
+                        ),
+                      ),
+                    ),
+                  if (_tracksOpen)
+                    PositionedDirectional(
+                      top: 76,
+                      end: 24,
+                      bottom: 16,
+                      child: _TracksPanel(
+                        player: player,
+                        isLive: current.isLive,
+                        speed: current.isLive ? null : _speed,
+                        onSpeed: _setSpeed,
+                        subScale: _subScale,
+                        onSubScale: _setSubScale,
+                        subBox: _subBox,
+                        onSubBox: _setSubBox,
+                        subColor: _subColor,
+                        onSubColor: _setSubColor,
+                        subPos: _subPos,
+                        onSubPos: _setSubPos,
+                        subDelay: _subDelay,
+                        onSubDelay: _setSubDelay,
+                        onSearchSubtitles:
+                            !current.isLive && app.openSubtitlesKey != null ? _searchSubtitles : null,
+                        onClose: () => setState(() => _tracksOpen = false),
+                      ),
+                    ),
                   if (_panel)
                     PositionedDirectional(
                       top: 76,
                       end: 24,
                       bottom: 16,
                       child: _ControlsPanel(
-                        player: player,
                         volume: _volume,
                         brightness: _brightness,
-                        speed: current.isLive ? null : _speed,
-                        onSpeed: _setSpeed,
                         onPictureSize: _cycleFit,
                         onPictureInPicture: _desktop ? () {
                           setState(() => _panel = false);
                           _togglePip();
                         } : null,
-                        subScale: _subScale,
-                        onSubScale: _setSubScale,
-                        onSearchSubtitles: !current.isLive && app.openSubtitlesKey != null ? _searchSubtitles : null,
                         audioDelay: _audioDelay,
                         onAudioDelay: _setAudioDelay,
                         onVolume: (v) => _setVolume(v, flash: false),
@@ -2422,20 +2688,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       tip: s.ar ? 'الحلقات' : 'Episodes',
                       color: _episodesOpen ? kAccent : null),
                 if (r.isLive && r.channels.length > 1)
-                  _btn(Icons.format_list_bulleted_rounded, () => setState(() {
-                        _channelsOpen = !_channelsOpen;
-                        _panel = false;
-                      }),
+                  _btn(Icons.format_list_bulleted_rounded, _openChannels,
                       tip: '${s.ar ? 'القنوات' : 'Channels'} (C)', color: _channelsOpen ? kAccent : null),
                 if (r.isLive && _previousChannel != null)
                   _btn(Icons.history_rounded, _recallChannel,
                       tip: '${s.ar ? 'القناة اللي فاتت' : 'Last channel'} (⌫)'),
                 _btn(Icons.subtitles_outlined, () => setState(() {
-                      _panel = !_panel;
+                      _tracksOpen = !_tracksOpen;
+                      _panel = false;
                       _episodesOpen = false;
                       _channelsOpen = false;
                     }),
-                    tip: s.ar ? 'الصوت والترجمة والإعدادات' : 'Audio, subtitles & settings',
+                    tip: s.ar ? 'الصوت والترجمة' : 'Audio & subtitles',
+                    color: _tracksOpen ? kAccent : null),
+                _btn(Icons.tune_rounded, () => setState(() {
+                      _panel = !_panel;
+                      _tracksOpen = false;
+                      _episodesOpen = false;
+                      _channelsOpen = false;
+                    }),
+                    tip: s.ar ? 'إعدادات الصورة والصوت' : 'Picture & sound settings',
                     color: _panel ? kAccent : null),
                 if (!r.isLive)
                   _SpeedButton(
@@ -2673,6 +2945,106 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// Channel-change banner: logo, number, name, quality, now/next + progress.
+  Widget _zapBannerCard(S s) {
+    final now = DateTime.now();
+    EpgEntry? cur;
+    EpgEntry? next;
+    for (final e in _epg) {
+      if (e.isNow(now)) cur ??= e;
+      if (e.start.isAfter(now)) {
+        next ??= e;
+        break;
+      }
+    }
+    final item = _currentChannelItem;
+    final seconds = cur == null ? 0 : cur.end.difference(cur.start).inSeconds;
+    final fraction = cur == null || seconds <= 0
+        ? null
+        : (now.difference(cur.start).inSeconds / seconds).clamp(0.0, 1.0);
+    String hm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    return Directionality(
+      textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
+      child: Container(
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 460.0),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xE615171D),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
+        ),
+        child: Row(children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 64,
+              height: 64,
+              child: current.image == null
+                  ? const ColoredBox(
+                      color: Color(0xFF252831), child: Icon(Icons.live_tv_rounded, color: Colors.white70))
+                  : NetImage(current.image, fit: BoxFit.contain, decodeWidth: 128),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Text('${_currentChannelNumber}',
+                    textDirection: TextDirection.ltr,
+                    style: const TextStyle(color: kAccent, fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(current.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: kOnMedia, fontSize: 17, fontWeight: FontWeight.w800)),
+                ),
+                if (item != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(qualityLabel(item.quality),
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(color: kOnMedia, fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+              ]),
+              if (cur != null) ...[
+                const SizedBox(height: 4),
+                Text('${s.ar ? 'الآن' : 'Now'}: ${cur.title}  ${hm(cur.start)}–${hm(cur.end)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xE6FFFFFF), fontSize: 13)),
+              ],
+              if (next != null) ...[
+                const SizedBox(height: 2),
+                Text('${s.ar ? 'بعده' : 'Next'}: ${next.title}  ${hm(next.start)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xBFFFFFFF), fontSize: 12.5)),
+              ],
+              if (fraction != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                      value: fraction,
+                      minHeight: 4,
+                      color: kAccent,
+                      backgroundColor: const Color(0x40FFFFFF)),
+                ),
+              ],
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Widget _liveStrip(S s) {
     final now = DateTime.now();
     final currentProgram = _epg.where((e) => e.isNow(now)).cast<EpgEntry?>().firstWhere((_) => true, orElse: () => null);
@@ -2729,58 +3101,198 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _channelsDrawer(BuildContext context, S s) {
     final list = current.channels;
+    // Grouping: all / favorites / recents (recents keep watch order).
+    final recentRank = <int, int>{
+      for (var i = 0; i < app.prefs.recentLive.length; i++) app.prefs.recentLive[i]: i,
+    };
+    var indices = [for (var i = 0; i < list.length; i++) i];
+    if (_channelGroup == 1) {
+      indices = indices.where((i) => _favChannelIds.contains(list[i].id)).toList();
+    } else if (_channelGroup == 2) {
+      indices = indices.where((i) => recentRank.containsKey(list[i].id)).toList()
+        ..sort((a, b) => recentRank[list[a].id]!.compareTo(recentRank[list[b].id]!));
+    }
+    final q = normalizeForSearch(_channelQuery.trim());
+    if (q.isNotEmpty) {
+      indices = indices.where((i) => list[i].norm.contains(q)).toList();
+    }
+    final now = DateTime.now();
+    String hm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+    Widget chip(int group, String label, IconData icon) {
+      final selected = _channelGroup == group;
+      return ChoiceChip(
+        avatar: Icon(icon, size: 16, color: selected ? kOnMedia : kOnMediaMuted),
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: kAccent,
+        backgroundColor: Colors.white.withValues(alpha: 0.08),
+        labelStyle: TextStyle(
+            color: selected ? kOnMedia : kOnMediaMuted, fontWeight: FontWeight.w700, fontSize: 13),
+        side: BorderSide.none,
+        onSelected: (_) => setState(() => _channelGroup = group),
+      );
+    }
+
     return Positioned(
       top: 0,
       bottom: 0,
       right: 0,
-      width: (MediaQuery.sizeOf(context).width * 0.92).clamp(0.0, 380.0),
+      width: (MediaQuery.sizeOf(context).width * 0.92).clamp(0.0, 400.0),
       child: Material(
         color: mediaPalette.surface.withValues(alpha: 0.97),
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
-            child: Row(children: [
-              Text(s.ar ? 'القنوات' : 'Channels', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-              const Spacer(),
-              IconButton(onPressed: () => setState(() => _channelsOpen = false), icon: const Icon(Icons.close_rounded)),
-            ]),
-          ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
-              itemCount: list.length,
-              itemExtent: 64,
-              itemBuilder: (c, i) {
-                final m = list[i];
-                final isCur = m.id == current.id;
-                return Material(
-                  color: isCur ? kAccent.withValues(alpha: 0.18) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: isCur ? null : () => _zapTo(i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(children: [
-                        SizedBox(width: 30, child: Text('${i + 1}', style: const TextStyle(color: kOnMediaMuted, fontSize: 12))),
-                        SizedBox(width: 56, height: 40, child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 64)),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(m.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.rtl,
-                              textAlign: TextAlign.left,
-                              style: TextStyle(fontWeight: FontWeight.w700, color: isCur ? kAccent : kOnMedia)),
-                        ),
-                      ]),
-                    ),
-                  ),
-                );
-              },
+        child: Directionality(
+          textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 10, 8),
+              child: Row(children: [
+                Text(s.ar ? 'القنوات' : 'Channels',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                IconButton(
+                    onPressed: () => setState(() => _channelsOpen = false),
+                    icon: const Icon(Icons.close_rounded)),
+              ]),
             ),
-          ),
-        ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: TextField(
+                controller: _channelSearchCtrl,
+                focusNode: _channelSearchFocus,
+                onChanged: (v) => setState(() => _channelQuery = v),
+                decoration: InputDecoration(
+                  hintText: s.ar ? 'دوّر على قناة…' : 'Search channels…',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _channelQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear_rounded, size: 18),
+                          onPressed: () {
+                            _channelSearchCtrl.clear();
+                            setState(() => _channelQuery = '');
+                          },
+                        ),
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.07),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Row(children: [
+                chip(0, s.ar ? 'الكل' : 'All', Icons.live_tv_rounded),
+                const SizedBox(width: 8),
+                chip(1, s.ar ? 'المفضلة' : 'Favorites', Icons.star_rounded),
+                const SizedBox(width: 8),
+                chip(2, s.ar ? 'الأخيرة' : 'Recents', Icons.history_rounded),
+              ]),
+            ),
+            Expanded(
+              child: indices.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _channelGroup == 1
+                              ? (s.ar ? 'لسه مفيش قنوات مفضلة هنا' : 'No favorite channels here yet')
+                              : _channelGroup == 2
+                                  ? (s.ar ? 'لسه ما شاهدتش قنوات من القائمة دي' : 'Nothing watched from this list yet')
+                                  : (s.ar ? 'مفيش قناة بالاسم ده' : 'No channel matches that name'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: kOnMediaMuted),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
+                      itemCount: indices.length,
+                      itemExtent: 72,
+                      itemBuilder: (c, row) {
+                        final i = indices[row];
+                        final m = list[i];
+                        final isCur = m.id == current.id;
+                        final prog = _drawerNow[m.id];
+                        final secs = prog == null ? 0 : prog.end.difference(prog.start).inSeconds;
+                        final fraction = prog == null || secs <= 0
+                            ? null
+                            : (now.difference(prog.start).inSeconds / secs).clamp(0.0, 1.0);
+                        return Material(
+                          color: isCur ? kAccent.withValues(alpha: 0.18) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: isCur ? null : () => _zapTo(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              child: Row(children: [
+                                SizedBox(
+                                  width: 34,
+                                  child: Text('${m.channelNum ?? i + 1}',
+                                      textDirection: TextDirection.ltr,
+                                      style: const TextStyle(color: kOnMediaMuted, fontSize: 12)),
+                                ),
+                                SizedBox(
+                                    width: 56,
+                                    height: 42,
+                                    child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 112)),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Row(children: [
+                                        Expanded(
+                                          child: Text(m.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isCur ? kAccent : kOnMedia)),
+                                        ),
+                                        if (_favChannelIds.contains(m.id))
+                                          const Icon(Icons.star_rounded, size: 15, color: Color(0xFFFFC24B)),
+                                        const SizedBox(width: 6),
+                                        Text(qualityLabel(m.quality),
+                                            textDirection: TextDirection.ltr,
+                                            style: const TextStyle(color: kOnMediaMuted, fontSize: 11)),
+                                      ]),
+                                      if (prog != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text('${prog.title}  ${hm(prog.start)}–${hm(prog.end)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(color: kOnMediaMuted, fontSize: 12)),
+                                        if (fraction != null) ...[
+                                          const SizedBox(height: 5),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(3),
+                                            child: LinearProgressIndicator(
+                                                value: fraction,
+                                                minHeight: 3,
+                                                color: kAccent,
+                                                backgroundColor: const Color(0x30FFFFFF)),
+                                          ),
+                                        ],
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ]),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -3055,47 +3567,94 @@ class _OverlayButton extends StatelessWidget {
 }
 
 
-/// Side panel: volume, brightness, audio language and subtitles.
-class _ControlsPanel extends StatelessWidget {
+/// Netflix-style Audio | Subtitles popover: two columns on wide windows,
+/// tabs on compact. Rich track labels, subtitle appearance with a live
+/// preview line, and a finer speed chip row.
+class _TracksPanel extends StatelessWidget {
   final Player player;
-  final double volume;
-  final double brightness;
-  final ValueChanged<double> onVolume;
-  final ValueChanged<double> onBrightness;
-  final VoidCallback onClose;
-  final VoidCallback? onSearchSubtitles;
+  final bool isLive;
   final double? speed;
   final ValueChanged<double> onSpeed;
-  final VoidCallback onPictureSize;
-  final VoidCallback? onPictureInPicture;
   final double subScale;
   final ValueChanged<double> onSubScale;
-  final double audioDelay;
-  final ValueChanged<double> onAudioDelay;
+  final bool subBox;
+  final ValueChanged<bool> onSubBox;
+  final String subColor;
+  final ValueChanged<String> onSubColor;
+  final int subPos;
+  final ValueChanged<int> onSubPos;
+  final double subDelay;
+  final ValueChanged<double> onSubDelay;
+  final VoidCallback? onSearchSubtitles;
+  final VoidCallback onClose;
 
-  const _ControlsPanel({
-    this.onSearchSubtitles,
-    required this.subScale,
-    required this.onSubScale,
-    required this.audioDelay,
-    required this.onAudioDelay,
+  const _TracksPanel({
     required this.player,
-    required this.volume,
-    required this.brightness,
+    required this.isLive,
     required this.speed,
     required this.onSpeed,
-    required this.onPictureSize,
-    required this.onPictureInPicture,
-    required this.onVolume,
-    required this.onBrightness,
+    required this.subScale,
+    required this.onSubScale,
+    required this.subBox,
+    required this.onSubBox,
+    required this.subColor,
+    required this.onSubColor,
+    required this.subPos,
+    required this.onSubPos,
+    required this.subDelay,
+    required this.onSubDelay,
+    required this.onSearchSubtitles,
     required this.onClose,
   });
 
-  String _trackLabel(String id, String? title, String? lang, bool ar) {
-    if (id == 'no') return ar ? 'بدون' : 'Off';
-    if (id == 'auto') return ar ? 'تلقائي' : 'Auto';
-    final parts = [if (title != null && title.isNotEmpty) title, if (lang != null && lang.isNotEmpty) lang.toUpperCase()];
-    return parts.isEmpty ? '#$id' : parts.join(' · ');
+  static const _langNames = <String, (String, String)>{
+    'ara': ('العربية', 'Arabic'), 'ar': ('العربية', 'Arabic'),
+    'eng': ('الإنجليزية', 'English'), 'en': ('الإنجليزية', 'English'),
+    'fra': ('الفرنسية', 'French'), 'fre': ('الفرنسية', 'French'), 'fr': ('الفرنسية', 'French'),
+    'spa': ('الإسبانية', 'Spanish'), 'es': ('الإسبانية', 'Spanish'),
+    'deu': ('الألمانية', 'German'), 'ger': ('الألمانية', 'German'), 'de': ('الألمانية', 'German'),
+    'ita': ('الإيطالية', 'Italian'), 'it': ('الإيطالية', 'Italian'),
+    'por': ('البرتغالية', 'Portuguese'), 'pt': ('البرتغالية', 'Portuguese'),
+    'tur': ('التركية', 'Turkish'), 'tr': ('التركية', 'Turkish'),
+    'rus': ('الروسية', 'Russian'), 'ru': ('الروسية', 'Russian'),
+    'hin': ('الهندية', 'Hindi'), 'hi': ('الهندية', 'Hindi'),
+    'urd': ('الأردية', 'Urdu'), 'ur': ('الأردية', 'Urdu'),
+    'jpn': ('اليابانية', 'Japanese'), 'ja': ('اليابانية', 'Japanese'),
+    'kor': ('الكورية', 'Korean'), 'ko': ('الكورية', 'Korean'),
+    'zho': ('الصينية', 'Chinese'), 'chi': ('الصينية', 'Chinese'), 'zh': ('الصينية', 'Chinese'),
+    'nld': ('الهولندية', 'Dutch'), 'dut': ('الهولندية', 'Dutch'),
+    'pol': ('البولندية', 'Polish'), 'swe': ('السويدية', 'Swedish'),
+    'fas': ('الفارسية', 'Persian'), 'per': ('الفارسية', 'Persian'), 'fa': ('الفارسية', 'Persian'),
+    'heb': ('العبرية', 'Hebrew'), 'ell': ('اليونانية', 'Greek'), 'gre': ('اليونانية', 'Greek'),
+  };
+
+  /// Language name + badges (codec / channels / forced / SDH) parsed from
+  /// the track title/language metadata mpv exposes through media_kit.
+  ({String name, List<String> badges}) _richLabel(String id, String? title, String? lang, bool ar) {
+    if (id == 'no') return (name: ar ? 'بدون ترجمة' : 'Off', badges: const []);
+    if (id == 'auto') return (name: ar ? 'تلقائي' : 'Auto', badges: const []);
+    final hay = '${title ?? ''} ${lang ?? ''}'.toLowerCase();
+    final badges = <String>[
+      for (final b in const ['7.1', '5.1', '2.0'])
+        if (hay.contains(b)) b,
+      for (final b in const ['eac3', 'ac3', 'dts', 'aac', 'mp3', 'flac', 'opus', 'truehd', 'atmos'])
+        if (hay.contains(b)) b.toUpperCase(),
+      if (hay.contains('forced')) ar ? 'إجبارية' : 'FORCED',
+      if (hay.contains('sdh') || hay.contains(' cc') || hay.contains('[cc]')) 'SDH',
+      if (hay.contains('default')) ar ? 'افتراضي' : 'DEFAULT',
+    ];
+    final langName = lang == null ? null : _langNames[lang.toLowerCase()];
+    final cleanTitle = (title ?? '')
+        .replaceAll(RegExp(r'\b(forced|sdh|default|eac3|ac3|dts|aac|mp3|flac|opus|truehd|atmos|7\.1|5\.1|2\.0)\b',
+            caseSensitive: false), '')
+        .replaceAll(RegExp(r'[\[\](){}|·\-–—]+\s*$'), '')
+        .trim();
+    final name = langName != null
+        ? (ar ? langName.$1 : langName.$2)
+        : cleanTitle.isNotEmpty
+            ? cleanTitle
+            : (lang != null && lang.isNotEmpty ? lang.toUpperCase() : '#$id');
+    return (name: name, badges: badges);
   }
 
   @override
@@ -3106,164 +3665,378 @@ class _ControlsPanel extends StatelessWidget {
     final current = player.state.track;
     final audio = tracks.audio.where((t) => t.id != 'no').toList();
     final subs = tracks.subtitle;
+    final wide = MediaQuery.sizeOf(context).width >= 760;
 
     Widget label(String t) => Padding(
-          padding: EdgeInsets.only(top: 14, bottom: 6),
-          child: Text(t, style: TextStyle(color: kOnMediaMuted, fontSize: 13, fontWeight: FontWeight.w700)),
+          padding: const EdgeInsets.only(top: 14, bottom: 6),
+          child: Text(t,
+              style: const TextStyle(color: kOnMediaMuted, fontSize: 13, fontWeight: FontWeight.w700)),
         );
 
-    Widget option(String text, bool selected, VoidCallback onTap) => InkWell(
+    Widget option(({String name, List<String> badges}) rich, bool selected, VoidCallback onTap) =>
+        InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: onTap,
           child: Padding(
-            padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
             child: Row(children: [
               Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
                   size: 18, color: selected ? kAccent : kOnMediaMuted),
-              SizedBox(width: 10),
-              Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(rich.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            color: selected ? kOnMedia : null)),
+                    for (final b in rich.badges)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(b,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                      ),
+                  ],
+                ),
+              ),
             ]),
           ),
         );
 
+    Widget stepper(String title, String value, VoidCallback minus, VoidCallback plus, VoidCallback reset) =>
+        Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 13.5))),
+          IconButton(onPressed: minus, icon: const Icon(Icons.remove_rounded, size: 19)),
+          SizedBox(
+            width: 64,
+            child: Text(value,
+                textAlign: TextAlign.center,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          IconButton(onPressed: plus, icon: const Icon(Icons.add_rounded, size: 19)),
+          TextButton(onPressed: reset, child: Text(ar ? 'صفر' : 'Reset')),
+        ]);
+
+    final audioCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      label(ar ? 'الصوت' : 'Audio'),
+      if (audio.isEmpty)
+        Text(ar ? 'مفيش مسارات صوت تانية' : 'No other audio tracks',
+            style: const TextStyle(color: kOnMediaMuted, fontSize: 13))
+      else
+        for (final t in audio)
+          option(_richLabel(t.id, t.title, t.language, ar), current.audio.id == t.id,
+              () => player.setAudioTrack(t)),
+    ]);
+
+    final subsCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      label(ar ? 'الترجمة' : 'Subtitles'),
+      if (subs.length <= 1 && onSearchSubtitles == null)
+        Text(ar ? 'مفيش ترجمة متاحة' : 'No subtitles available',
+            style: const TextStyle(color: kOnMediaMuted, fontSize: 13)),
+      for (final t in subs)
+        option(_richLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
+            () => player.setSubtitleTrack(t)),
+      if (onSearchSubtitles != null)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: onSearchSubtitles,
+            icon: const Icon(Icons.travel_explore_rounded, size: 18),
+            label: Text(ar ? 'دوّر على ترجمة أونلاين' : 'Search subtitles online'),
+          ),
+        ),
+      label(ar ? 'شكل الترجمة' : 'Subtitle appearance'),
+      // Live preview line in the chosen style.
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF101216),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: subBox
+                ? BoxDecoration(color: const Color(0x9E000000), borderRadius: BorderRadius.circular(4))
+                : null,
+            child: Text(
+              ar ? 'دي شكل الترجمة على الشاشة' : 'This is how subtitles look',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: subColor == 'yellow' ? const Color(0xFFFFFF00) : Colors.white,
+                fontSize: 15 * subScale.clamp(0.7, 1.6),
+                fontWeight: FontWeight.w600,
+                shadows: subBox
+                    ? null
+                    : const [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
+              ),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Row(children: [
+        const Icon(Icons.text_fields_rounded, size: 20, color: kOnMediaMuted),
+        Expanded(
+          child: Slider(
+            value: subScale.clamp(0.5, 2.5).toDouble(),
+            min: 0.5,
+            max: 2.5,
+            divisions: 20,
+            activeColor: kAccent,
+            onChanged: onSubScale,
+          ),
+        ),
+        SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
+      ]),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        title: Text(ar ? 'خلفية سودا ورا الترجمة' : 'Background box', style: const TextStyle(fontSize: 13.5)),
+        value: subBox,
+        activeColor: kAccent,
+        onChanged: onSubBox,
+      ),
+      Row(children: [
+        Expanded(child: Text(ar ? 'لون الترجمة' : 'Subtitle color', style: const TextStyle(fontSize: 13.5))),
+        for (final (value, color, name) in [
+          ('white', Colors.white, ar ? 'أبيض' : 'White'),
+          ('yellow', const Color(0xFFFFFF00), ar ? 'أصفر' : 'Yellow'),
+        ])
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 8),
+            child: ChoiceChip(
+              avatar: CircleAvatar(backgroundColor: color, radius: 7),
+              label: Text(name),
+              selected: subColor == value,
+              showCheckmark: false,
+              selectedColor: kAccent,
+              backgroundColor: Colors.white.withValues(alpha: 0.08),
+              side: BorderSide.none,
+              onSelected: (_) => onSubColor(value),
+            ),
+          ),
+      ]),
+      stepper(
+        ar ? 'مكان الترجمة (أعلى/أسفل)' : 'Subtitle position',
+        '$subPos%',
+        () => onSubPos(subPos - 5),
+        () => onSubPos(subPos + 5),
+        () => onSubPos(100),
+      ),
+      stepper(
+        ar ? 'تأخير الترجمة' : 'Subtitle delay',
+        '${subDelay >= 0 ? '+' : ''}${subDelay.toStringAsFixed(1)} s',
+        () => onSubDelay(subDelay - 0.1),
+        () => onSubDelay(subDelay + 0.1),
+        () => onSubDelay(0),
+      ),
+    ]);
+
     return Directionality(
       textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
       child: Container(
-        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 320.0),
-        padding: EdgeInsets.fromLTRB(18, 12, 18, 12),
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, wide ? 640.0 : 360.0),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
-          color: mediaPalette.surface.withValues(alpha: 0.95),
+          color: mediaPalette.surface.withValues(alpha: 0.96),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: mediaPalette.stroke),
-          boxShadow: [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
+          boxShadow: const [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
         ),
         child: ListView(
           padding: EdgeInsets.zero,
           shrinkWrap: true,
           children: [
             Row(children: [
-              Text(ar ? 'إعدادات التشغيل' : 'Playback settings',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              Spacer(),
-              IconButton(onPressed: onClose, icon: Icon(Icons.close_rounded)),
+              Text(ar ? 'الصوت والترجمة' : 'Audio & subtitles',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              IconButton(onPressed: onClose, icon: const Icon(Icons.close_rounded)),
             ]),
-            if (audio.length > 1) ...[
-              label(ar ? 'الصوت' : 'Audio'),
-              for (final t in audio)
-                option(_trackLabel(t.id, t.title, t.language, ar), current.audio.id == t.id,
-                    () => player.setAudioTrack(t)),
-            ],
-            if (subs.length > 1 || onSearchSubtitles != null) ...[
-              label(ar ? 'الترجمة' : 'Subtitles'),
-              if (subs.length > 1)
-                for (final t in subs)
-                  option(_trackLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
-                      () => player.setSubtitleTrack(t)),
-              if (onSearchSubtitles != null)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    onPressed: onSearchSubtitles,
-                    icon: const Icon(Icons.travel_explore_rounded, size: 18),
-                    label: Text(ar ? 'دوّر على ترجمة أونلاين' : 'Search subtitles online'),
+            if (wide)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: audioCol),
+                const SizedBox(width: 24),
+                Expanded(child: subsCol),
+              ])
+            else
+              DefaultTabController(
+                length: 2,
+                child: Column(children: [
+                  TabBar(
+                    labelColor: kOnMedia,
+                    unselectedLabelColor: kOnMediaMuted,
+                    indicatorColor: kAccent,
+                    tabs: [
+                      Tab(text: ar ? 'الصوت' : 'Audio'),
+                      Tab(text: ar ? 'الترجمة' : 'Subtitles'),
+                    ],
                   ),
-                ),
+                  SizedBox(
+                    height: 420,
+                    child: TabBarView(children: [
+                      ListView(children: [audioCol]),
+                      ListView(children: [subsCol]),
+                    ]),
+                  ),
+                ]),
+              ),
+            if (speed case final rate?) ...[
+              label(ar ? 'سرعة التشغيل' : 'Playback speed'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final v in const [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0])
+                    ChoiceChip(
+                      label: Text(v == 1.0 ? (ar ? 'عادية' : 'Normal') : '${v}×',
+                          textDirection: TextDirection.ltr),
+                      selected: rate == v,
+                      showCheckmark: false,
+                      selectedColor: kAccent,
+                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      side: BorderSide.none,
+                      onSelected: (_) => onSpeed(v),
+                    ),
+                ],
+              ),
             ],
-            if (speed case final rate?)
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tune panel: picture & sound advanced controls (audio/subtitle tracks
+/// live in [_TracksPanel] now).
+class _ControlsPanel extends StatelessWidget {
+  final double volume;
+  final double brightness;
+  final ValueChanged<double> onVolume;
+  final ValueChanged<double> onBrightness;
+  final VoidCallback onClose;
+  final VoidCallback onPictureSize;
+  final VoidCallback? onPictureInPicture;
+  final double audioDelay;
+  final ValueChanged<double> onAudioDelay;
+
+  const _ControlsPanel({
+    required this.volume,
+    required this.brightness,
+    required this.onPictureSize,
+    required this.onPictureInPicture,
+    required this.audioDelay,
+    required this.onAudioDelay,
+    required this.onVolume,
+    required this.onBrightness,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final ar = s.ar;
+
+    Widget label(String t) => Padding(
+          padding: const EdgeInsets.only(top: 14, bottom: 6),
+          child: Text(t,
+              style: const TextStyle(color: kOnMediaMuted, fontSize: 13, fontWeight: FontWeight.w700)),
+        );
+
+    return Directionality(
+      textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
+      child: Container(
+        width: (MediaQuery.sizeOf(context).width - 48).clamp(0.0, 320.0),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+        decoration: BoxDecoration(
+          color: mediaPalette.surface.withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: mediaPalette.stroke),
+          boxShadow: const [BoxShadow(color: Color(0x99000000), blurRadius: 24)],
+        ),
+        child: ListView(
+          padding: EdgeInsets.zero,
+          shrinkWrap: true,
+          children: [
+            Row(children: [
+              Text(ar ? 'إعدادات الصورة والصوت' : 'Picture & sound',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const Spacer(),
+              IconButton(onPressed: onClose, icon: const Icon(Icons.close_rounded)),
+            ]),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.aspect_ratio_rounded),
+              title: Text(ar ? 'تغيير حجم الصورة' : 'Change picture size'),
+              onTap: onPictureSize,
+            ),
+            if (onPictureInPicture != null)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(ar ? 'سرعة التشغيل' : 'Playback speed'),
-                trailing: DropdownButton<double>(
-                  value: rate,
-                  onChanged: (value) {
-                    if (value != null) onSpeed(value);
-                  },
-                  items: [
-                    for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-                      DropdownMenuItem(value: v, child: Text('${v}×')),
-                  ],
+                leading: const Icon(Icons.picture_in_picture_alt_rounded),
+                title: Text(ar ? 'صورة داخل صورة' : 'Picture in picture'),
+                onTap: onPictureInPicture,
+              ),
+            label(ar ? 'مستوى الصوت' : 'Volume'),
+            Row(children: [
+              IconButton(
+                onPressed: () => onVolume(volume > 0 ? 0 : 100),
+                icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
+              ),
+              Expanded(
+                child: Slider(
+                  value: volume.clamp(0, 200).toDouble(),
+                  max: 200,
+                  activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
+                  onChanged: onVolume,
                 ),
               ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: Text(ar ? 'خيارات إضافية' : 'More options'),
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.aspect_ratio_rounded),
-                  title: Text(ar ? 'تغيير حجم الصورة' : 'Change picture size'),
-                  onTap: onPictureSize,
+              SizedBox(width: 44, child: Text('${volume.round()}%')),
+            ]),
+            label(ar ? 'الإضاءة' : 'Brightness'),
+            Row(children: [
+              IconButton(
+                onPressed: () => onBrightness(0),
+                tooltip: ar ? 'إعادة ضبط' : 'Reset',
+                icon: const Icon(Icons.brightness_6_rounded),
+              ),
+              Expanded(
+                child: Slider(
+                  value: brightness.clamp(-60, 60).toDouble(),
+                  min: -60,
+                  max: 60,
+                  activeColor: kAccent,
+                  onChanged: onBrightness,
                 ),
-                if (onPictureInPicture != null)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.picture_in_picture_alt_rounded),
-                    title: Text(ar ? 'صورة داخل صورة' : 'Picture in picture'),
-                    onTap: onPictureInPicture,
-                  ),
-                label(ar ? 'مستوى الصوت' : 'Volume'),
-                Row(children: [
-                  IconButton(
-                    onPressed: () => onVolume(volume > 0 ? 0 : 100),
-                    icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: volume.clamp(0, 200).toDouble(),
-                      max: 200,
-                      activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
-                      onChanged: onVolume,
-                    ),
-                  ),
-                  SizedBox(width: 44, child: Text('${volume.round()}%')),
-                ]),
-                label(ar ? 'الإضاءة' : 'Brightness'),
-                Row(children: [
-                  IconButton(
-                    onPressed: () => onBrightness(0),
-                    tooltip: ar ? 'إعادة ضبط' : 'Reset',
-                    icon: Icon(Icons.brightness_6_rounded),
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: brightness.clamp(-60, 60).toDouble(),
-                      min: -60,
-                      max: 60,
-                      activeColor: kAccent,
-                      onChanged: onBrightness,
-                    ),
-                  ),
-                  SizedBox(width: 38, child: Text('${brightness.round()}')),
-                ]),
-                label(ar ? 'حجم الترجمة' : 'Subtitle size'),
-                Row(children: [
-                  const Icon(Icons.text_fields_rounded, size: 20, color: kOnMediaMuted),
-                  Expanded(
-                    child: Slider(
-                      value: subScale.clamp(0.5, 2.5).toDouble(),
-                      min: 0.5,
-                      max: 2.5,
-                      divisions: 20,
-                      activeColor: kAccent,
-                      onChanged: onSubScale,
-                    ),
-                  ),
-                  SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
-                ]),
-                label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
-                Row(children: [
-                  IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
-                  Expanded(
-                    child: Center(
-                      child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                  IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
-                  TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
-                ]),
-              ],
-            ),
+              ),
+              SizedBox(width: 38, child: Text('${brightness.round()}')),
+            ]),
+            label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
+            Row(children: [
+              IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
+              Expanded(
+                child: Center(
+                  child: Text('${audioDelay >= 0 ? '+' : ''}${audioDelay.toStringAsFixed(1)} s',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+              IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
+              TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
+            ]),
           ],
         ),
       ),
@@ -3496,7 +4269,7 @@ class _SpeedButton extends StatelessWidget {
       onSelected: onSpeed,
       color: mediaPalette.surface,
       itemBuilder: (_) => [
-        for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+        for (final v in const [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0])
           PopupMenuItem(
             value: v,
             child: Row(children: [
