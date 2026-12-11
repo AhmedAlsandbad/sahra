@@ -128,6 +128,40 @@ void main() {
       s.dispose();
     });
 
+    test('notifyItemChanged pushes the new item with a reset clock', () async {
+      final s = start();
+      playing.add(true);
+      duration.add(const Duration(minutes: 40));
+      position.add(const Duration(minutes: 20));
+      await pumpEventQueue();
+      calls.clear();
+      item = const NowPlayingItem(title: 'Next episode', subtitle: 'S1:E2');
+      s.notifyItemChanged();
+      await pumpEventQueue();
+      expect(calls.length, 1);
+      final args = calls.single.arguments as Map;
+      expect(args['title'], 'Next episode');
+      expect(args['positionMs'], 0, reason: 'previous position must not leak');
+      expect(args['durationMs'], 0);
+      s.dispose();
+    });
+
+    test('live sessions do not subscribe to position', () async {
+      item = const NowPlayingItem(title: 'Channel', live: true);
+      final s = start();
+      await pumpEventQueue();
+      final before = calls.length;
+      position.add(const Duration(hours: 3));
+      await pumpEventQueue();
+      expect(calls.length, before, reason: 'no position listener on live');
+      item = const NowPlayingItem(title: 'Other channel', live: true);
+      s.notifyItemChanged();
+      await pumpEventQueue();
+      expect(calls.length, before + 1);
+      expect((calls.last.arguments as Map)['title'], 'Other channel');
+      s.dispose();
+    });
+
     test('system commands map to player actions', () async {
       final s = start();
       playing.add(true);

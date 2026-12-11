@@ -202,14 +202,12 @@ class NowPlayingSession {
   final NowPlayingItem Function() item;
   final NowPlayingActions actions;
   final List<StreamSubscription<dynamic>> _subs = [];
-  Timer? _tick;
 
   bool _playing = false;
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
   Duration _sentPosition = Duration.zero;
   final Stopwatch _sinceSent = Stopwatch();
-  NowPlayingItem? _sentItem;
   bool _disposed = false;
 
   NowPlayingSession({
@@ -233,16 +231,28 @@ class NowPlayingSession {
       _duration = d;
       _send();
     }));
-    _subs.add(position.listen((p) {
-      _position = p;
-      // macOS extrapolates the clock itself; only resend after a jump (seek).
-      final expected = _sentPosition + (_playing ? _sinceSent.elapsed : Duration.zero);
-      if ((p - expected).abs() > const Duration(seconds: 2)) _send();
-    }));
-    // Picks up channel / episode changes and keeps the clock honest.
-    _tick = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (item() != _sentItem) _send();
-    });
+    // Live items send no clock, so don't subscribe to position at all:
+    // a live session's kind never changes (zap/recall stay live).
+    // Channel/episode changes are pushed explicitly via
+    // notifyItemChanged() instead of a periodic tick.
+    if (!item().live) {
+      _subs.add(position.listen((p) {
+        _position = p;
+        // macOS extrapolates the clock itself; only resend after a jump (seek).
+        final expected = _sentPosition + (_playing ? _sinceSent.elapsed : Duration.zero);
+        if ((p - expected).abs() > const Duration(seconds: 2)) _send();
+      }));
+    }
+    _send();
+  }
+
+  /// The player switched item (zap, recall, next/switch episode):
+  /// push the new title/artwork immediately and reset the clock so
+  /// the previous item's position/duration never leak into it.
+  void notifyItemChanged() {
+    if (_disposed) return;
+    _position = Duration.zero;
+    _duration = Duration.zero;
     _send();
   }
 
@@ -250,7 +260,6 @@ class NowPlayingSession {
   void _send() {
     if (_disposed || MacBridge._active != this) return;
     final it = item();
-    _sentItem = it;
     _sentPosition = _position;
     _sinceSent
       ..reset()
@@ -296,7 +305,6 @@ class NowPlayingSession {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _tick?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
