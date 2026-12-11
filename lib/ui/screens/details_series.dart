@@ -246,11 +246,17 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
         ? _tmdb!.genres.take(3).join(' / ')
         : (toStr(info['genre']) ?? it.genre);
     final rating = _tmdb?.vote ?? (it.hasRating ? it.rating : 0.0);
-    final meta = <String>[
-      if (rating > 0) '★ ${rating.toStringAsFixed(1)}',
-      if (it.year != null) it.year!,
-      if (seasons.isNotEmpty) s.ar ? '${seasons.length} مواسم' : '${seasons.length} seasons',
-      if (genre != null) genre,
+    final meta = <MetaItem>[
+      if (rating > 0) MetaItem.rating(rating, votes: _tmdb?.voteCount),
+      if (it.year != null) MetaItem.text(it.year!),
+      if (_tmdb?.certification != null) MetaItem.badge(_tmdb!.certification!),
+      if (seasons.isNotEmpty)
+        MetaItem.text(s.ar ? '${seasons.length} مواسم' : '${seasons.length} seasons'),
+      if (formatRuntime(s, _tmdb?.episodeRuntime).isNotEmpty)
+        MetaItem.text('${formatRuntime(s, _tmdb?.episodeRuntime)}${s.ar ? '/حلقة' : '/ep'}'),
+      if (_tmdb?.originalLanguage != null)
+        MetaItem.badge(_tmdb!.originalLanguage!.toUpperCase()),
+      if (genre != null) MetaItem.text(genre),
     ];
     final backdrop = firstStr(info['backdrop_path']) ?? it.backdrop;
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['cover']);
@@ -320,6 +326,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   logo: _tmdb?.logo,
                   video: HeaderPreviewVideo(preview: _preview.player),
                   meta: meta,
+                  tagline: _tmdb?.tagline,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? it.plot,
                   actions: [
                     PlayButton(

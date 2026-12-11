@@ -12,8 +12,22 @@ class MetaItem {
   final bool badge;
   const MetaItem._(this.text, {this.rating = false, this.badge = false});
   factory MetaItem.text(String t) => MetaItem._(t);
-  factory MetaItem.rating(double r) => MetaItem._(r.toStringAsFixed(1), rating: true);
+  factory MetaItem.rating(double r, {int? votes}) =>
+      MetaItem._(votes != null && votes > 0 ? '${r.toStringAsFixed(1)} (${formatVoteCount(votes)})' : r.toStringAsFixed(1), rating: true);
   factory MetaItem.badge(String t) => MetaItem._(t, badge: true);
+}
+
+/// 812 -> "812", 12400 -> "12k", 1500000 -> "1.5M".
+String formatVoteCount(int n) {
+  if (n >= 1000000) {
+    final v = n / 1000000;
+    return '${v >= 10 ? v.round() : v.toStringAsFixed(1)}M';
+  }
+  if (n >= 1000) {
+    final v = n / 1000;
+    return '${v >= 100 ? v.round() : v.toStringAsFixed(v.truncateToDouble() == v ? 0 : 1)}k';
+  }
+  return '$n';
 }
 
 /// Metadata row: rating with a star, plain facts separated by dots, and small

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sahra/ui/widgets/folder_tile.dart';
 import 'package:sahra/ui/widgets/cards.dart';
 import 'package:sahra/ui/screens/details_common.dart';
+import 'package:sahra/ui/widgets/ui_kit.dart';
 
 void main() {
   testWidgets('returning from details restores the opened card focus', (tester) async {
@@ -73,7 +74,7 @@ void main() {
           body: SingleChildScrollView(
             child: DetailHeader(
               title: 'اسم مسلسل طويل يعرض على شاشة صغيرة',
-              meta: const ['2026', 'دراما', 'الموسم الأول'],
+              meta: [MetaItem.text('2026'), MetaItem.text('دراما'), MetaItem.badge('HD')],
               plot: 'وصف الحلقة والمسلسل ومعلومات عن العمل الفني.',
               actions: [
                 PlayButton(label: 'استمرار الموسم الأول الحلقة التاسعة', onPressed: () {}, progress: 0.5),
