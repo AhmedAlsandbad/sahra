@@ -96,7 +96,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel> {
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.s),
             child: Row(children: [
-              const Icon(Icons.subtitles_outlined, color: kAccent),
+              Icon(Icons.subtitles_outlined, color: kAccent),
               const SizedBox(width: Space.m),
               Expanded(
                 child: Text(s.ar ? 'ترجمات أونلاين' : 'Online subtitles',
