@@ -97,7 +97,131 @@ class _HoverableState extends State<Hoverable> {
   }
 }
 
-class PosterCard extends StatelessWidget {
+
+/// Netflix-style hover reveal: after a short dwell (or keyboard focus) an
+/// action strip fades in over the art. Local state only — the shelf/grid
+/// around the card never rebuilds, and the art child is built once.
+class _HoverReveal extends StatefulWidget {
+  final Widget child;
+  final Widget Function(BuildContext context, bool visible) overlay;
+  final VoidCallback? onReveal;
+  const _HoverReveal({required this.child, required this.overlay, this.onReveal});
+
+  @override
+  State<_HoverReveal> createState() => _HoverRevealState();
+}
+
+class _HoverRevealState extends State<_HoverReveal> {
+  final _visible = ValueNotifier<bool>(false);
+  Timer? _dwell;
+  bool _hovering = false;
+  bool _focusWithin = false;
+
+  @override
+  void dispose() {
+    _dwell?.cancel();
+    _visible.dispose();
+    super.dispose();
+  }
+
+  void _show() {
+    if (_visible.value) return;
+    _visible.value = true;
+    widget.onReveal?.call();
+  }
+
+  void _sync() {
+    if (!_hovering && !_focusWithin) {
+      _dwell?.cancel();
+      _visible.value = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) {
+        // Cards sliding under a still cursor while scrolling don't reveal.
+        if (isScrolling(context)) return;
+        _hovering = true;
+        _dwell?.cancel();
+        _dwell = Timer(const Duration(milliseconds: 500), () {
+          if (mounted && _hovering && !isScrolling(context)) _show();
+        });
+      },
+      onExit: (_) {
+        _hovering = false;
+        _sync();
+      },
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) {
+          _focusWithin = focused;
+          if (focused) {
+            _show(); // keyboard focus reveals immediately, like hover
+          } else {
+            _sync();
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            widget.child,
+            ValueListenableBuilder<bool>(
+              valueListenable: _visible,
+              builder: (context, visible, _) => IgnorePointer(
+                ignoring: !visible,
+                child: ExcludeFocus(
+                  excluding: !visible,
+                  child: AnimatedOpacity(
+                    opacity: visible ? 1 : 0,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    child: widget.overlay(context, visible),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Round icon button used in hover strips over artwork.
+class _RoundAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool filled;
+  const _RoundAction({required this.icon, required this.tooltip, required this.onPressed, this.filled = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: filled ? kAccent : const Color(0xB31A1D24),
+        shape: CircleBorder(
+          side: filled ? BorderSide.none : BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Icon(macIcon(icon), size: 19, color: filled ? kOnAccent : kOnMedia),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PosterCard extends StatefulWidget {
   final MediaItem item;
   final VoidCallback onTap;
   final double? progress;
@@ -117,8 +241,94 @@ class PosterCard extends StatelessWidget {
       this.decodeWidth = 170});
 
   @override
+  State<PosterCard> createState() => _PosterCardState();
+}
+
+class _PosterCardState extends State<PosterCard> {
+  // Loaded lazily on first hover/focus reveal (never in build): grid rows
+  // carry narrow columns, so genre and My List state come from one lookup.
+  bool? _inMyList;
+  String? _genre;
+
+  MediaItem get item => widget.item;
+
+  void _loadHoverData() {
+    if (_inMyList != null) return;
+    final app = AppState.instance;
+    _inMyList = isInMyList(item);
+    _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
+    if (mounted) setState(() {});
+  }
+
+  Widget _overlay(BuildContext context, bool visible) {
+    final s = S.of(context);
+    final meta = [
+      if (_genre != null && _genre!.trim().isNotEmpty) _genre!.split(',').first.trim(),
+      if (item.year != null) item.year!,
+      if (item.hasRating) '★ ${item.rating.toStringAsFixed(1)}',
+    ].join(' · ');
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: SizedBox(
+        width: double.infinity,
+        child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Color(0xE6000000)],
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 22, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                _RoundAction(
+                  icon: Icons.play_arrow_rounded,
+                  tooltip: s.play,
+                  filled: true,
+                  onPressed: () => playPosterItem(context, item),
+                ),
+                const SizedBox(width: 6),
+                _RoundAction(
+                  icon: (_inMyList ?? false) ? Icons.check_rounded : Icons.add_rounded,
+                  tooltip: (_inMyList ?? false)
+                      ? (s.ar ? 'شيل من قائمتي' : 'Remove from My List')
+                      : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
+                  onPressed: () => setState(() => _inMyList = togglePosterMyList(item)),
+                ),
+                const Spacer(),
+                _RoundAction(
+                  icon: Icons.info_outline_rounded,
+                  tooltip: s.moreInfo,
+                  onPressed: widget.onTap,
+                ),
+              ]),
+              if (meta.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: kOnMedia, fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ],
+            ],
+          ),
+        ),
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(12);
+    final meta = [
+      if (item.year != null) item.year!,
+      if (item.hasRating) '★ ${item.rating.toStringAsFixed(1)}',
+    ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -127,14 +337,17 @@ class PosterCard extends StatelessWidget {
             onSecondaryTapUp: (d) => showItemMenu(context, d.globalPosition, item),
             onLongPressStart: (d) => showItemMenu(context, d.globalPosition, item),
             child: Hoverable(
-            onTap: onTap,
+            onTap: widget.onTap,
             radius: radius,
             child: ClipRRect(
               borderRadius: radius,
-              child: Stack(
+              child: _HoverReveal(
+                onReveal: _loadHoverData,
+                overlay: _overlay,
+                child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: decodeWidth, fallbackText: item.title),
+                  NetImage(item.image, decodeWidth: widget.decodeWidth, fallbackText: item.title),
                   const Positioned.fill(
                     child: IgnorePointer(
                       child: DecoratedBox(
@@ -149,50 +362,52 @@ class PosterCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (item.hasRating)
-                    PositionedDirectional(
-                      top: 8,
-                      start: 8,
-                      child: _Badge(text: item.rating.toStringAsFixed(1), icon: Icons.star_rounded),
-                    ),
-                  if (item.kind == MediaKind.movie)
+                  if (item.quality >= 3)
                     PositionedDirectional(
                       top: 8,
                       end: 8,
-                      child: ListenableBuilder(
-                        listenable: Listenable.merge([
-                          AppState.instance.traktTick,
-                          AppState.instance.progressTick,
-                        ]),
-                        builder: (context, _) {
-                          final app = AppState.instance;
-                          final local = app.progress.get(movieKey(item.id))?.watched ?? false;
-                          if (!local && !app.trakt.movieWatched(item.tmdb)) {
-                            return const SizedBox.shrink();
-                          }
-                          return Tooltip(
-                            message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: kAccent,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
-                            ),
-                          );
-                        },
-                      ),
+                      child: _Badge(text: qualityLabel(item.quality), color: kOnMedia),
                     ),
-                  if (badge != null)
-                    PositionedDirectional(
-                      bottom: 10,
-                      end: 8,
-                      child: _Badge(text: badge!, color: kOnMedia),
+                  PositionedDirectional(
+                    top: 8,
+                    start: 8,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget.badge != null) _Badge(text: widget.badge!, color: kOnMedia),
+                        if (widget.badge != null) const SizedBox(height: 6),
+                        if (item.kind == MediaKind.movie)
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              AppState.instance.traktTick,
+                              AppState.instance.progressTick,
+                            ]),
+                            builder: (context, _) {
+                              final app = AppState.instance;
+                              final local = app.progress.get(movieKey(item.id))?.watched ?? false;
+                              if (!local && !app.trakt.movieWatched(item.tmdb)) {
+                                return const SizedBox.shrink();
+                              }
+                              return Tooltip(
+                                message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: kAccent,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
+                                ),
+                              );
+                            },
+                          ),
+                      ],
                     ),
-                  if (progress != null && progress! > 0)
-                    Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(progress!)),
+                  ),
+                  if (widget.progress != null && widget.progress! > 0)
+                    Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(widget.progress!)),
                 ],
+                ),
               ),
             ),
           ),
@@ -203,8 +418,8 @@ class PosterCard extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-        if (item.year != null)
-          Text(item.year!, style: TextStyle(color: kMuted, fontSize: 12)),
+        if (meta.isNotEmpty)
+          Text(meta, style: TextStyle(color: kMuted, fontSize: 12)),
       ],
     );
   }
@@ -379,17 +594,122 @@ Future<MediaItem?> showQualityMenu(BuildContext context, Offset at, List<MediaIt
 }
 
 /// Landscape card used in the "Continue watching" row.
-class ContinueCard extends StatelessWidget {
+class ContinueCard extends StatefulWidget {
   final ProgressEntry entry;
   final VoidCallback onTap;
   ContinueCard({super.key, required this.entry, required this.onTap});
 
   @override
+  State<ContinueCard> createState() => _ContinueCardState();
+}
+
+class _ContinueCardState extends State<ContinueCard> {
+  String? _backdrop;
+
+  ProgressEntry get entry => widget.entry;
+
+  @override
+  void initState() {
+    super.initState();
+    // Prefer backdrop art over the stored (often poster/episode) image.
+    // One indexed lookup per card, outside build; decode width unchanged.
+    try {
+      final app = AppState.instance;
+      final item = entry.kind == 'movie'
+          ? app.catalog.item(MediaKind.movie, entry.itemId)
+          : entry.seriesId == null
+              ? null
+              : app.catalog.item(MediaKind.series, entry.seriesId!);
+      final backdrop = item?.backdrop;
+      if (backdrop != null && backdrop.isNotEmpty && backdrop != entry.image) {
+        _backdrop = backdrop;
+      }
+    } catch (_) {
+      // Art preference only; stored image still shows.
+    }
+  }
+
+  void _remove() {
+    final app = AppState.instance;
+    app.progress.remove(entry.key);
+    app.bumpProgress();
+  }
+
+  void _markWatched() {
+    final app = AppState.instance;
+    app.progress.setWatched(entry.key, true);
+    app.bumpProgress();
+  }
+
+  Future<void> _menu(Offset at) async {
+    final s = S.of(context);
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    PopupMenuItem<String> entryItem(String v, IconData icon, String label) => PopupMenuItem(
+          value: v,
+          child: Row(children: [Icon(macIcon(icon), size: 20, color: kMuted), const SizedBox(width: 12), Text(label)]),
+        );
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
+      items: [
+        entryItem('details', Icons.info_outline_rounded, s.moreInfo),
+        entryItem('watched', Icons.done_rounded, s.ar ? 'علّمه متشاف' : 'Mark as watched'),
+        entryItem('remove', Icons.close_rounded, s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching'),
+      ],
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'details':
+        openContinueDetails(context, entry);
+      case 'watched':
+        _markWatched();
+      case 'remove':
+        _remove();
+    }
+  }
+
+  Widget _overlay(BuildContext context, bool visible) {
+    final s = S.of(context);
+    return Align(
+      alignment: AlignmentDirectional.topEnd,
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _RoundAction(
+            icon: Icons.info_outline_rounded,
+            tooltip: s.moreInfo,
+            onPressed: () => openContinueDetails(context, entry),
+          ),
+          const SizedBox(width: 6),
+          _RoundAction(
+            icon: Icons.done_rounded,
+            tooltip: s.ar ? 'علّمه متشاف' : 'Mark as watched',
+            onPressed: _markWatched,
+          ),
+          const SizedBox(width: 6),
+          _RoundAction(
+            icon: Icons.close_rounded,
+            tooltip: s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching',
+            onPressed: _remove,
+          ),
+        ]),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     final radius = BorderRadius.circular(12);
+    // subtitle usually stores "S1:E2"; only show it when it carries an
+    // actual episode name beyond the S/E pair already displayed.
+    final epName = entry.subtitle != null &&
+            !RegExp(r'^S\d+:E\d+$').hasMatch(entry.subtitle!.trim())
+        ? entry.subtitle!.trim()
+        : null;
     final sub = [
       if (entry.season != null && entry.episode != null) s.se(entry.season!, entry.episode!),
+      if (epName != null && epName.isNotEmpty) epName,
       if (entry.queued) s.nextEpisode else if (entry.durationMs > 0) s.minutesLeft(entry.minutesLeft),
     ].join(' · ');
     final action = entry.queued ? s.nextEpisode : s.resume;
@@ -400,15 +720,20 @@ class ContinueCard extends StatelessWidget {
         children: [
           AspectRatio(
             aspectRatio: 16 / 9,
-            child: Hoverable(
-              onTap: onTap,
+            child: GestureDetector(
+              onSecondaryTapUp: (d) => unawaited(_menu(d.globalPosition)),
+              onLongPressStart: (d) => unawaited(_menu(d.globalPosition)),
+              child: Hoverable(
+              onTap: widget.onTap,
               radius: radius,
               child: ClipRRect(
                 borderRadius: radius,
-                child: Stack(
+                child: _HoverReveal(
+                  overlay: _overlay,
+                  child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    NetImage(entry.image, decodeWidth: 300, fallbackText: entry.title),
+                    NetImage(_backdrop ?? entry.image, decodeWidth: 300, fallbackText: entry.title),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
@@ -444,7 +769,9 @@ class ContinueCard extends StatelessWidget {
                       child: ProgressBar(entry.fraction),
                     ),
                   ],
+                  ),
                 ),
+              ),
               ),
             ),
           ),
