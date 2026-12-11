@@ -134,10 +134,15 @@ class CatalogRepo {
   /// Keyset paging on (num, name, id): pass the last item of the previous
   /// page as [after] so later pages don't re-scan the skipped rows the way
   /// OFFSET does. SQLite sorts NULL nums first, which the cursor mirrors.
-  List<MediaItem> livePage({String filter = '', int limit = 160, MediaItem? after}) {
+  List<MediaItem> livePage(
+      {String filter = '', String? categoryId, int limit = 160, MediaItem? after}) {
     final q = normalizeForSearch(filter);
     final where = StringBuffer("kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0)");
     final args = <Object?>[q, q];
+    if (categoryId != null) {
+      where.write(' AND category_id = ?');
+      args.add(categoryId);
+    }
     if (after != null) {
       final n = after.channelNum;
       if (n == null) {
@@ -155,12 +160,16 @@ class CatalogRepo {
         .toList();
   }
 
-  int liveCount({String filter = ''}) {
+  int liveCount({String filter = '', String? categoryId}) {
     final q = normalizeForSearch(filter);
-    final r = db.raw.select(
-      "SELECT COUNT(*) AS n FROM items WHERE kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0)",
-      [q, q],
-    );
+    final where = StringBuffer(
+        "kind = 'live' AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0)");
+    final args = <Object?>[q, q];
+    if (categoryId != null) {
+      where.write(' AND category_id = ?');
+      args.add(categoryId);
+    }
+    final r = db.raw.select('SELECT COUNT(*) AS n FROM items WHERE $where', args);
     return r.first['n'] as int;
   }
 
@@ -310,12 +319,27 @@ class CatalogRepo {
     return true;
   }
 
-  List<MediaItem> favorites() => db.raw
-      .select('SELECT items.* FROM favorites '
+  /// Favourites, newest first, with only the columns rows/cards need (no
+  /// backdrop, plot or genre — reload the full row with [item] for
+  /// details). Pass [kind] to avoid materialising every kind just to
+  /// filter in Dart, and [limit] to bound the result.
+  List<MediaItem> favorites({MediaKind? kind, int? limit}) {
+    final where = kind == null ? '' : 'WHERE favorites.kind = ?';
+    final lim = limit == null ? '' : ' LIMIT $limit';
+    return db.raw
+        .select(
+          'SELECT items.kind, items.id, items.name, items.icon, items.category_id, '
+          'items.rating, items.added, items.ext, items.year, items.tmdb, items.num, '
+          'items.title, items.dkey, items.q, items.norm, '
+          'NULL AS backdrop, NULL AS plot, NULL AS genre '
+          'FROM favorites '
           'JOIN items ON items.kind = favorites.kind AND items.id = favorites.id '
-          'ORDER BY favorites.added_at DESC')
-      .map(MediaItem.fromRow)
-      .toList();
+          '$where ORDER BY favorites.added_at DESC$lim',
+          [if (kind != null) kind.key],
+        )
+        .map(MediaItem.fromRow)
+        .toList();
+  }
 
   // ---------- details cache ----------
 

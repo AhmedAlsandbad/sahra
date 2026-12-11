@@ -130,6 +130,10 @@ class Db {
     // migrated column, so both live here rather than in _schema.
     d.execute('CREATE INDEX IF NOT EXISTS items_tmdb ON items(kind, tmdb) WHERE tmdb IS NOT NULL');
     d.execute('CREATE INDEX IF NOT EXISTS items_dkey ON items(kind, dkey)');
+    // Live category pages keyset-page in (num, name, id) order within one
+    // folder; items_cat alone would still sort the whole folder per page.
+    d.execute('CREATE INDEX IF NOT EXISTS items_live_cat_order '
+        'ON items(kind, category_id, num, name, id)');
   }
 
   String? getKv(String k) {
