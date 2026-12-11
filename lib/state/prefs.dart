@@ -67,11 +67,11 @@ class Prefs {
       db.setKv('saved_multiviews', jsonEncode([for (final m in v.take(maxSavedMultiviews)) m.toJson()]));
 
   /// Saves [ids] under [name]; the same set of channels replaces its old entry.
-  void saveMultiview(String name, List<int> ids) {
+  void saveMultiview(String name, List<int> ids, {String layout = SavedMultiview.defaultLayout}) {
     if (ids.isEmpty) return;
     final key = SavedMultiview.keyOf(ids);
     final list = savedMultiviews.where((m) => m.key != key).toList()
-      ..insert(0, SavedMultiview(name.trim().isEmpty ? key : name.trim(), ids));
+      ..insert(0, SavedMultiview(name.trim().isEmpty ? key : name.trim(), ids, layout: layout));
     savedMultiviews = list;
   }
 
@@ -106,17 +106,23 @@ class Prefs {
   }
 }
 
-/// A multiview layout the user saved: up to four live channel ids, in order.
+/// A multiview layout the user saved: up to four live channel ids, in order,
+/// plus the tile arrangement. Layouts saved before arrangements existed have
+/// no 'layout' key and load as the 2x2 grid.
 class SavedMultiview {
   final String name;
   final List<int> ids;
-  const SavedMultiview(this.name, this.ids);
+  final String layout;
+  const SavedMultiview(this.name, this.ids, {this.layout = defaultLayout});
+
+  static const defaultLayout = 'grid';
+  static const layouts = {'grid', 'main_side', 'side_by_side', 'three_up'};
 
   /// Identity of the layout (its channels in order), independent of the name.
   String get key => keyOf(ids);
   static String keyOf(List<int> ids) => ids.join(',');
 
-  Map<String, dynamic> toJson() => {'name': name, 'ids': ids};
+  Map<String, dynamic> toJson() => {'name': name, 'ids': ids, 'layout': layout};
 
   static SavedMultiview? fromJson(Map<String, dynamic> j) {
     final ids = <int>[];
@@ -125,6 +131,8 @@ class SavedMultiview {
       if (v != null) ids.add(v);
     }
     if (ids.isEmpty) return null;
-    return SavedMultiview('${j['name'] ?? ''}', ids.take(4).toList());
+    final layout = '${j['layout'] ?? defaultLayout}';
+    return SavedMultiview('${j['name'] ?? ''}', ids.take(4).toList(),
+        layout: layouts.contains(layout) ? layout : defaultLayout);
   }
 }

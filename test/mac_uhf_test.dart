@@ -57,6 +57,21 @@ void main() {
       expect(prefs.savedMultiviews.first.name, '111');
     });
 
+    test('layout round-trips and old saves default to grid', () {
+      final prefs = Prefs(Db.open(':memory:'));
+      prefs.saveMultiview('Match', [1, 2, 3, 4], layout: 'main_side');
+      expect(prefs.savedMultiviews.first.layout, 'main_side');
+      // Re-saving the same channels updates the arrangement in place.
+      prefs.saveMultiview('Match', [1, 2, 3, 4], layout: 'three_up');
+      expect(prefs.savedMultiviews, hasLength(1));
+      expect(prefs.savedMultiviews.first.layout, 'three_up');
+      // A save from before layouts existed (no 'layout' key) loads as grid,
+      // and an unknown layout name falls back to grid too.
+      prefs.db.setKv('saved_multiviews',
+          '[{"name":"Old","ids":[7,8]},{"name":"Odd","ids":[9],"layout":"spiral"}]');
+      expect(prefs.savedMultiviews.map((m) => m.layout), ['grid', 'grid']);
+    });
+
     test('ignores bad stored data', () {
       expect(SavedMultiview.fromJson({'name': 'x', 'ids': []}), isNull);
       expect(SavedMultiview.fromJson({'name': 'x', 'ids': ['7', 8, 'bad']})!.ids, [7, 8]);
