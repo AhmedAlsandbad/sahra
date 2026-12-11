@@ -26,6 +26,8 @@ jobs:
             Automatic build from ${{ github.sha }}.
             - Windows: run Sahra-Setup.exe (no admin needed).
             - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
+            - macOS (Apple Silicon, M1 or newer): unzip Sahra-macOS-arm64.zip and move Sahra.app to Applications.
+            - macOS (Intel): unzip Sahra-macOS-intel.zip and move Sahra.app to Applications.
 
   windows:
     needs: prepare
@@ -103,11 +105,30 @@ jobs:
             "| $($_.Name) | $([math]::Round($_.Length / 1MB, 2)) |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
+  # One leg per CPU architecture instead of a single universal app: each
+  # download drops roughly 40-45% (the universal zip carries libmpv/FFmpeg
+  # and the Flutter engine twice). --target-platform makes the Flutter tool
+  # pass the matching ARCHS to every Xcode target (Runner, Pods, App
+  # framework); the verify step then proves with lipo that every bundled
+  # binary really is single-arch, so a mislabeled artifact fails the build.
   macos:
     needs: prepare
     permissions:
       contents: write
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: arm64
+            target_platform: darwin-arm64
+            lipo_arch: arm64
+            label: Apple Silicon
+          - id: intel
+            target_platform: darwin-x64
+            lipo_arch: x86_64
+            label: Intel
+    name: macos (${{ matrix.id }})
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -119,10 +140,10 @@ jobs:
           flutter create --platforms=macos,ios --org app.sahra --project-name sahra .
           bash tool/patch_platforms.sh
       - run: flutter pub get
-      - name: Build macOS
+      - name: Build macOS (${{ matrix.label }})
         run: |
           set +e
-          flutter build macos --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build macos --release --target-platform=${{ matrix.target_platform }} --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -134,19 +155,19 @@ jobs:
       - name: Upload macOS debug symbols
         uses: actions/upload-artifact@v4
         with:
-          name: Sahra-macOS-symbols-build-${{ github.run_number }}
+          name: Sahra-macOS-${{ matrix.id }}-symbols-build-${{ github.run_number }}
           path: build/symbols
           if-no-files-found: error
           retention-days: 30
       - name: Package
         run: |
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP" Sahra-macOS.zip
-      - name: Verify the zipped app (signature survives packaging)
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "Sahra-macOS-${{ matrix.id }}.zip"
+      - name: Verify the zipped app (signature + single-arch ${{ matrix.lipo_arch }})
         run: |
-          mkdir -p /tmp/unzip && ditto -x -k Sahra-macOS.zip /tmp/unzip
-          bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip/*.app | head -1)"
-      - name: Package DMG
+          mkdir -p /tmp/unzip && ditto -x -k "Sahra-macOS-${{ matrix.id }}.zip" /tmp/unzip
+          bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip/*.app | head -1)" "${{ matrix.lipo_arch }}"
+      - name: Package DMG (${{ matrix.label }})
         run: |
           set -euo pipefail
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
@@ -154,8 +175,8 @@ jobs:
           trap 'rm -rf "$STAGE"' EXIT
           ditto "$APP" "$STAGE/$(basename "$APP")"
           ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Sahra" -srcfolder "$STAGE" -ov -format UDZO Sahra-macOS.dmg
-          ls -lh Sahra-macOS.dmg Sahra-macOS.zip
+          hdiutil create -volname "Sahra" -srcfolder "$STAGE" -ov -format UDZO "Sahra-macOS-${{ matrix.id }}.dmg"
+          ls -lh "Sahra-macOS-${{ matrix.id }}.dmg" "Sahra-macOS-${{ matrix.id }}.zip"
       - name: Upload macOS files to draft release
         uses: softprops/action-gh-release@v2
         with:
@@ -163,16 +184,16 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
-            Sahra-macOS.dmg
-            Sahra-macOS.zip
+            Sahra-macOS-${{ matrix.id }}.dmg
+            Sahra-macOS-${{ matrix.id }}.zip
       - name: Artifact sizes
         run: |
           {
-            echo "### macOS artifacts"
+            echo "### macOS artifacts (${{ matrix.label }})"
             echo "| File | Size |"
             echo "| --- | ---: |"
-            echo "| Sahra-macOS.dmg | $(du -h Sahra-macOS.dmg | cut -f1) |"
-            echo "| Sahra-macOS.zip | $(du -h Sahra-macOS.zip | cut -f1) |"
+            echo "| Sahra-macOS-${{ matrix.id }}.dmg | $(du -h "Sahra-macOS-${{ matrix.id }}.dmg" | cut -f1) |"
+            echo "| Sahra-macOS-${{ matrix.id }}.zip | $(du -h "Sahra-macOS-${{ matrix.id }}.zip" | cut -f1) |"
             APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
             echo "| $(basename "$APP") (unzipped) | $(du -sh "$APP" | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -195,5 +216,6 @@ jobs:
             Automatic build from ${{ github.sha }}.
             - Windows: run Sahra-Setup.exe (no admin needed).
             - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
-            ${{ needs.macos.result == 'success' && '- macOS: open Sahra-macOS.dmg and drag Sahra.app to Applications. (Sahra-macOS.zip is also available if you prefer it.)' || '' }}
+            ${{ needs.macos.result == 'success' && '- macOS (Apple Silicon, M1 or newer): open Sahra-macOS-arm64.dmg and drag Sahra.app to Applications. (Sahra-macOS-arm64.zip is also available.)' || '' }}
+            ${{ needs.macos.result == 'success' && '- macOS (Intel): open Sahra-macOS-intel.dmg and drag Sahra.app to Applications. (Sahra-macOS-intel.zip is also available.)' || '' }}
             ${{ needs.macos.result == 'success' && '- macOS first launch: the app is not notarized, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click "Open Anyway". Or run in Terminal: `xattr -dr com.apple.quarantine /Applications/Sahra.app`' || '' }}
