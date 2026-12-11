@@ -338,7 +338,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // Preferred languages (auto-picks Arabic audio / subtitles when present).
       'alang': app.db.getKv('audio_lang') == 'auto' ? '' : (app.db.getKv('audio_lang') ?? 'ara,ar,arabic,egy'),
       'slang': app.db.getKv('sub_lang') == 'no' ? '' : (app.db.getKv('sub_lang') ?? 'ara,ar,arabic'),
-      'sub-auto': 'fuzzy',
+      // Exact-name sidecar matching only: every source is HTTP (no local
+      // files to fuzzy-match), external subs are attached explicitly, and
+      // embedded-track auto-pick (incl. Arabic forced) is slang's job.
+      'sub-auto': 'exact',
       'sub-scale': _subScale.toStringAsFixed(2),
       'sub-font-size': '46',
       'sub-border-size': '3',
@@ -624,10 +627,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
     if (file == null || !mounted || !identical(r, current)) return;
+    final ar = S.of(context).ar;
+    _flash(ar ? 'جاري إضافة الترجمة…' : 'Adding subtitles…',
+        duration: const Duration(seconds: 15));
+    _live.suppressStall(DateTime.now());
     try {
       await player.setSubtitleTrack(SubtitleTrack.uri(file.uri.toString(), title: 'OpenSubtitles'));
-      _flash(S.of(context).ar ? 'تمت إضافة الترجمة' : 'Subtitles added');
-    } catch (_) {}
+      if (!mounted || !identical(r, current)) return;
+      _flash(ar ? 'تمت إضافة الترجمة' : 'Subtitles added');
+    } catch (_) {
+      if (!mounted || !identical(r, current)) return;
+      _flash(ar ? 'معرفناش نضيف الترجمة' : 'Could not add subtitles');
+    } finally {
+      _live.suppressStall(DateTime.now());
+    }
+  }
+
+  /// Awaited audio switch for the tracks popover: true on success. A switch
+  /// can rebuffer for a few seconds, so stall detection is suppressed
+  /// before and after; failure is flashed instead of failing silently.
+  Future<bool> _switchAudioTrack(AudioTrack t) async {
+    final r = current;
+    _live.suppressStall(DateTime.now());
+    try {
+      await player.setAudioTrack(t);
+      return true;
+    } catch (_) {
+      if (mounted && identical(r, current)) {
+        _flash(S.of(context).ar ? 'معرفناش نبدّل مسار الصوت' : 'Could not switch audio track');
+      }
+      return false;
+    } finally {
+      _live.suppressStall(DateTime.now());
+    }
+  }
+
+  /// Awaited subtitle switch; see [_switchAudioTrack].
+  Future<bool> _switchSubtitleTrack(SubtitleTrack t) async {
+    final r = current;
+    _live.suppressStall(DateTime.now());
+    try {
+      await player.setSubtitleTrack(t);
+      return true;
+    } catch (_) {
+      if (mounted && identical(r, current)) {
+        _flash(S.of(context).ar ? 'معرفناش نبدّل الترجمة' : 'Could not switch subtitles');
+      }
+      return false;
+    } finally {
+      _live.suppressStall(DateTime.now());
+    }
   }
 
   Future<void> _open(PlayRequest r, {bool reconnect = false}) async {
@@ -1911,10 +1960,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         hold: const Duration(milliseconds: 900));
   }
 
-  void _flash(String text) {
+  void _flash(String text, {Duration duration = const Duration(milliseconds: 1300)}) {
     _toastTimer?.cancel();
     setState(() => _toast = text);
-    _toastTimer = Timer(Duration(milliseconds: 1300), () {
+    _toastTimer = Timer(duration, () {
       if (mounted) setState(() => _toast = null);
     });
   }
@@ -2502,6 +2551,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: _TracksPanel(
                         player: player,
                         tracksTick: _tracksTick,
+                        onAudioTrack: _switchAudioTrack,
+                        onSubtitleTrack: _switchSubtitleTrack,
                         isLive: current.isLive,
                         speed: current.isLive ? null : _speed,
                         onSpeed: _setSpeed,
@@ -3767,11 +3818,13 @@ class _OverlayButton extends StatelessWidget {
 /// Netflix-style Audio | Subtitles popover: two columns on wide windows,
 /// tabs on compact. Rich track labels, subtitle appearance with a live
 /// preview line, and a finer speed chip row.
-class _TracksPanel extends StatelessWidget {
+class _TracksPanel extends StatefulWidget {
   final Player player;
   // Panel-local listening: track changes rebuild only this popover,
   // never the whole player screen.
   final ValueNotifier<int> tracksTick;
+  final Future<bool> Function(AudioTrack) onAudioTrack;
+  final Future<bool> Function(SubtitleTrack) onSubtitleTrack;
   final bool isLive;
   final double? speed;
   final ValueChanged<double> onSpeed;
@@ -3791,6 +3844,8 @@ class _TracksPanel extends StatelessWidget {
   const _TracksPanel({
     required this.player,
     required this.tracksTick,
+    required this.onAudioTrack,
+    required this.onSubtitleTrack,
     required this.isLive,
     required this.speed,
     required this.onSpeed,
@@ -3807,6 +3862,30 @@ class _TracksPanel extends StatelessWidget {
     required this.onSearchSubtitles,
     required this.onClose,
   });
+
+  @override
+  State<_TracksPanel> createState() => _TracksPanelState();
+}
+
+class _TracksPanelState extends State<_TracksPanel> {
+  /// Row key ('audio:<id>' / 'sub:<id>') whose switch is in flight, and the
+  /// last row whose switch failed (inline error under the header).
+  String? _busyKey;
+  String? _failedKey;
+
+  Future<void> _pick(String key, Future<bool> Function() run) async {
+    if (_busyKey != null) return;
+    setState(() {
+      _busyKey = key;
+      _failedKey = null;
+    });
+    final ok = await run();
+    if (!mounted) return;
+    setState(() {
+      _busyKey = null;
+      _failedKey = ok ? null : key;
+    });
+  }
 
   static const _langNames = <String, (String, String)>{
     'ara': ('العربية', 'Arabic'), 'ar': ('العربية', 'Arabic'),
@@ -3867,8 +3946,8 @@ class _TracksPanel extends StatelessWidget {
   Widget _buildPanel(BuildContext context) {
     final s = S.of(context);
     final ar = s.ar;
-    final tracks = player.state.tracks;
-    final current = player.state.track;
+    final tracks = widget.player.state.tracks;
+    final current = widget.player.state.track;
     final audio = tracks.audio.where((t) => t.id != 'no').toList();
     final subs = tracks.subtitle;
     final wide = MediaQuery.sizeOf(context).width >= 760;
@@ -3879,15 +3958,24 @@ class _TracksPanel extends StatelessWidget {
               style: const TextStyle(color: kOnMediaMuted, fontSize: 13, fontWeight: FontWeight.w700)),
         );
 
-    Widget option(({String name, List<String> badges}) rich, bool selected, VoidCallback onTap) =>
+    Widget option(({String name, List<String> badges}) rich, bool selected, String key,
+            Future<bool> Function() run) =>
         InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
+          onTap: selected || _busyKey != null ? null : () => _pick(key, run),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
             child: Row(children: [
-              Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                  size: 18, color: selected ? kAccent : kOnMediaMuted),
+              if (_busyKey == key)
+                const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: kAccent))
+              else if (_failedKey == key)
+                const Icon(Icons.error_outline_rounded, size: 18, color: Color(0xFFE4574D))
+              else
+                Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                    size: 18, color: selected ? kAccent : kOnMediaMuted),
               const SizedBox(width: 10),
               Expanded(
                 child: Wrap(
@@ -3942,22 +4030,22 @@ class _TracksPanel extends StatelessWidget {
       else
         for (final t in audio)
           option(_richLabel(t.id, t.title, t.language, ar), current.audio.id == t.id,
-              () => player.setAudioTrack(t)),
+              'audio:${t.id}', () => widget.onAudioTrack(t)),
     ]);
 
     final subsCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       label(ar ? 'الترجمة' : 'Subtitles'),
-      if (subs.length <= 1 && onSearchSubtitles == null)
+      if (subs.length <= 1 && widget.onSearchSubtitles == null)
         Text(ar ? 'مفيش ترجمة متاحة' : 'No subtitles available',
             style: const TextStyle(color: kOnMediaMuted, fontSize: 13)),
       for (final t in subs)
         option(_richLabel(t.id, t.title, t.language, ar), current.subtitle.id == t.id,
-            () => player.setSubtitleTrack(t)),
-      if (onSearchSubtitles != null)
+            'sub:${t.id}', () => widget.onSubtitleTrack(t)),
+      if (widget.onSearchSubtitles != null)
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(
-            onPressed: onSearchSubtitles,
+            onPressed: widget.onSearchSubtitles,
             icon: const Icon(Icons.travel_explore_rounded, size: 18),
             label: Text(ar ? 'دوّر على ترجمة أونلاين' : 'Search subtitles online'),
           ),
@@ -3974,17 +4062,17 @@ class _TracksPanel extends StatelessWidget {
         child: Center(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: subBox
+            decoration: widget.subBox
                 ? BoxDecoration(color: const Color(0x9E000000), borderRadius: BorderRadius.circular(4))
                 : null,
             child: Text(
               ar ? 'دي شكل الترجمة على الشاشة' : 'This is how subtitles look',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: subColor == 'yellow' ? const Color(0xFFFFFF00) : Colors.white,
-                fontSize: 15 * subScale.clamp(0.7, 1.6),
+                color: widget.subColor == 'yellow' ? const Color(0xFFFFFF00) : Colors.white,
+                fontSize: 15 * widget.subScale.clamp(0.7, 1.6),
                 fontWeight: FontWeight.w600,
-                shadows: subBox
+                shadows: widget.subBox
                     ? null
                     : const [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
               ),
@@ -3997,23 +4085,23 @@ class _TracksPanel extends StatelessWidget {
         const Icon(Icons.text_fields_rounded, size: 20, color: kOnMediaMuted),
         Expanded(
           child: Slider(
-            value: subScale.clamp(0.5, 2.5).toDouble(),
+            value: widget.subScale.clamp(0.5, 2.5).toDouble(),
             min: 0.5,
             max: 2.5,
             divisions: 20,
             activeColor: kAccent,
-            onChanged: onSubScale,
+            onChanged: widget.onSubScale,
           ),
         ),
-        SizedBox(width: 44, child: Text('${(subScale * 100).round()}%')),
+        SizedBox(width: 44, child: Text('${(widget.subScale * 100).round()}%')),
       ]),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         dense: true,
         title: Text(ar ? 'خلفية سودا ورا الترجمة' : 'Background box', style: const TextStyle(fontSize: 13.5)),
-        value: subBox,
+        value: widget.subBox,
         activeColor: kAccent,
-        onChanged: onSubBox,
+        onChanged: widget.onSubBox,
       ),
       Row(children: [
         Expanded(child: Text(ar ? 'لون الترجمة' : 'Subtitle color', style: const TextStyle(fontSize: 13.5))),
@@ -4026,28 +4114,28 @@ class _TracksPanel extends StatelessWidget {
             child: ChoiceChip(
               avatar: CircleAvatar(backgroundColor: color, radius: 7),
               label: Text(name),
-              selected: subColor == value,
+              selected: widget.subColor == value,
               showCheckmark: false,
               selectedColor: kAccent,
               backgroundColor: Colors.white.withValues(alpha: 0.08),
               side: BorderSide.none,
-              onSelected: (_) => onSubColor(value),
+              onSelected: (_) => widget.onSubColor(value),
             ),
           ),
       ]),
       stepper(
         ar ? 'مكان الترجمة (أعلى/أسفل)' : 'Subtitle position',
-        '$subPos%',
-        () => onSubPos(subPos - 5),
-        () => onSubPos(subPos + 5),
-        () => onSubPos(100),
+        '${widget.subPos}%',
+        () => widget.onSubPos(widget.subPos - 5),
+        () => widget.onSubPos(widget.subPos + 5),
+        () => widget.onSubPos(100),
       ),
       stepper(
         ar ? 'تأخير الترجمة' : 'Subtitle delay',
-        '${subDelay >= 0 ? '+' : ''}${subDelay.toStringAsFixed(1)} s',
-        () => onSubDelay(subDelay - 0.1),
-        () => onSubDelay(subDelay + 0.1),
-        () => onSubDelay(0),
+        '${widget.subDelay >= 0 ? '+' : ''}${widget.subDelay.toStringAsFixed(1)} s',
+        () => widget.onSubDelay(widget.subDelay - 0.1),
+        () => widget.onSubDelay(widget.subDelay + 0.1),
+        () => widget.onSubDelay(0),
       ),
     ]);
 
@@ -4070,8 +4158,15 @@ class _TracksPanel extends StatelessWidget {
               Text(ar ? 'الصوت والترجمة' : 'Audio & subtitles',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const Spacer(),
-              IconButton(onPressed: onClose, icon: const Icon(Icons.close_rounded)),
+              IconButton(onPressed: widget.onClose, icon: const Icon(Icons.close_rounded)),
             ]),
+            if (_failedKey != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                    ar ? 'معرفناش نبدّل المسار، جرّب تاني' : "Couldn't switch track — try again",
+                    style: const TextStyle(color: Color(0xFFE4574D), fontSize: 12.5)),
+              ),
             if (wide)
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(child: audioCol),
@@ -4100,7 +4195,7 @@ class _TracksPanel extends StatelessWidget {
                   ),
                 ]),
               ),
-            if (speed case final rate?) ...[
+            if (widget.speed case final rate?) ...[
               label(ar ? 'سرعة التشغيل' : 'Playback speed'),
               Wrap(
                 spacing: 8,
@@ -4115,7 +4210,7 @@ class _TracksPanel extends StatelessWidget {
                       selectedColor: kAccent,
                       backgroundColor: Colors.white.withValues(alpha: 0.08),
                       side: BorderSide.none,
-                      onSelected: (_) => onSpeed(v),
+                      onSelected: (_) => widget.onSpeed(v),
                     ),
                 ],
               ),

@@ -113,6 +113,30 @@ void main() {
     expect(p.onFailure(at(60))!.inSeconds, 1);
   });
 
+  test('track-switch suppression hides the freeze, then reports a real stall', () {
+    final p = LiveReconnectPolicy()..start(t0);
+    p.onPosition(const Duration(seconds: 1), at(1));
+    p.onPosition(const Duration(seconds: 2), at(2));
+    // Switch at 9s freezes position; without suppression this stalls at 11s.
+    p.suppressStall(at(9));
+    expect(p.isStalled(at(11), wantsPlayback: true), isFalse, reason: 'inside 3s window');
+    expect(p.isStalled(at(13), wantsPlayback: true), isTrue,
+        reason: 'still frozen after the window: reported, not another 8s later');
+  });
+
+  test('progress during suppression clears the stall; start() clears suppression', () {
+    final p = LiveReconnectPolicy()..start(t0);
+    p.onPosition(const Duration(seconds: 1), at(1));
+    p.onPosition(const Duration(seconds: 2), at(2));
+    p.suppressStall(at(9));
+    p.onPosition(const Duration(seconds: 3), at(11)); // switch rebuffered, playing again
+    expect(p.isStalled(at(13), wantsPlayback: true), isFalse);
+    p.suppressStall(at(13), duration: const Duration(seconds: 30));
+    p.start(at(14));
+    expect(p.isStalled(at(23), wantsPlayback: true), isTrue,
+        reason: 'new channel is not covered by the old suppression');
+  });
+
   test('start() on a new channel clears everything', () {
     final p = LiveReconnectPolicy()..start(t0);
     p.onFailure(at(0));

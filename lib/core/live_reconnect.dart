@@ -27,6 +27,7 @@ class LiveReconnectPolicy {
   DateTime? _lastProgressAt;
   Duration? _lastPosition;
   DateTime? _healthySince;
+  DateTime? _stallSuppressedUntil;
   // After an open/reopen/resume the stall clock is anchored to the first
   // position *advance*, not to when open() returned: until that advance
   // lands, the deadline is [_awaitingSince] + [stallTimeout] (a stream that
@@ -73,6 +74,7 @@ class LiveReconnectPolicy {
     _awaitingSince = now;
     _advancedWhileWaiting = false;
     _advancedWhileWaitingAt = null;
+    _stallSuppressedUntil = null;
   }
 
   /// Reports a failure. Returns the delay before the next attempt, or null
@@ -136,11 +138,35 @@ class LiveReconnectPolicy {
     _awaitingSince = now;
   }
 
+  /// An audio/subtitle switch can freeze position for a few seconds while
+  /// mpv rebuffers; that is not a stall. Suppress stall verdicts for
+  /// [duration] (call again when the switch completes). If the stream is
+  /// still frozen when the window ends, the next watchdog tick reports it.
+  void suppressStall(DateTime now, {Duration duration = const Duration(seconds: 3)}) {
+    final until = now.add(duration);
+    if (_stallSuppressedUntil == null || until.isAfter(_stallSuppressedUntil!)) {
+      _stallSuppressedUntil = until;
+    }
+  }
+
   /// True when the stream should be playing but hasn't moved for
   /// [stallTimeout]. Never true while paused by the user or while a
   /// reconnect is pending.
   bool isStalled(DateTime now, {required bool wantsPlayback}) {
     if (_waiting || !wantsPlayback) return false;
+    final suppressedUntil = _stallSuppressedUntil;
+    if (suppressedUntil != null && now.isBefore(suppressedUntil)) {
+      // Slide the clock so a stream frozen since before the switch is
+      // reported right after the window, not a full timeout later.
+      final floor = suppressedUntil.subtract(stallTimeout);
+      if (_lastProgressAt != null && _lastProgressAt!.isBefore(floor)) {
+        _lastProgressAt = floor;
+      }
+      if (_awaitingSince != null && _awaitingSince!.isBefore(floor)) {
+        _awaitingSince = floor;
+      }
+      return false;
+    }
     final anchor = _awaitingAdvance ? _awaitingSince : _lastProgressAt;
     if (anchor == null) return false;
     return now.difference(anchor) > stallTimeout;
