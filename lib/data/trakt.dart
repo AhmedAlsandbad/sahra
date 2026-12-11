@@ -74,6 +74,7 @@ class TraktService {
   static const pkceRedirect = 'http://127.0.0.1:43877/callback';
   Future<bool>? _refreshInFlight;
   Future<bool>? _watchedInFlight;
+  Future<bool>? _watchlistInFlight;
   int _accountGeneration = 0;
   Map<String, dynamic>? _watchedSnapshot;
   Map<String, dynamic>? _movieIndexSnapshot;
@@ -98,7 +99,8 @@ class TraktService {
     _movieWatchIndex.clear();
     _playback = null;
     for (final k in ['trakt_access', 'trakt_refresh', 'trakt_expires', 'trakt_user', 'trakt_watched_snapshot', 'trakt_watched_at',
-        'trakt_playback', 'trakt_playback_at', 'trakt_watchlist_seen']) {
+        'trakt_playback', 'trakt_playback_at', 'trakt_watchlist', 'trakt_watchlist_at',
+        'trakt_watchlist_seen']) {
       db.setKv(k, null);
     }
   }
@@ -298,16 +300,34 @@ class TraktService {
   // ---------- watchlist & ratings ----------
 
   /// Fetches the user's Trakt watchlist (movies + shows), newest first, and
-  /// caches it for the home row. Returns false on any failure.
-  Future<bool> refreshWatchlist() async {
-    if (!connected) return false;
+  /// caches it for the home row. Returns false on any failure. At most every
+  /// 30 minutes unless [force]; concurrent callers share one fetch, like
+  /// [refreshWatched] and [refreshPlayback].
+  Future<bool> refreshWatchlist({bool force = false}) {
+    if (!connected) return Future.value(false);
+    final pending = _watchlistInFlight;
+    if (pending != null) return pending;
+    final at = int.tryParse(db.getKv('trakt_watchlist_at') ?? '') ?? 0;
+    if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(minutes: 30).inMilliseconds &&
+        db.getKv('trakt_watchlist') != null) return Future.value(true);
+    final task = _refreshWatchlistOnce();
+    _watchlistInFlight = task;
+    task.whenComplete(() {
+      if (identical(_watchlistInFlight, task)) _watchlistInFlight = null;
+    }).ignore();
+    return task;
+  }
+
+  Future<bool> _refreshWatchlistOnce() async {
+    final generation = _accountGeneration;
     try {
       await _ensureFresh();
       final res = await Future.wait([
         _getReq('/sync/watchlist/movies', auth: true),
         _getReq('/sync/watchlist/shows', auth: true),
       ]);
-      if (res.any((r) => r.statusCode != 200)) return false;
+      if (generation != _accountGeneration || !connected ||
+          res.any((r) => r.statusCode != 200)) return false;
       final list = [
         ...parseWatchlist(res[0].body, 'movie'),
         ...parseWatchlist(res[1].body, 'show'),

@@ -429,7 +429,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   OutlinedButton.icon(
                     onPressed: _traktSyncing ? null : () async {
                       setState(() => _traktSyncing = true);
-                      final ok = await app.syncTraktWatched(force: true);
+                      final results = await Future.wait([
+                        app.syncTraktWatched(force: true),
+                        app.syncTraktWatchlist(force: true),
+                      ]);
+                      final ok = results[0];
                       if (!mounted) return;
                       setState(() => _traktSyncing = false);
                       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok
@@ -467,7 +471,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       );
                       if (!context.mounted) return;
                       setState(() {});
-                      if (ok == true) unawaited(app.syncTraktWatched(force: true));
+                      if (ok == true) {
+                        unawaited(app.syncTraktWatched(force: true));
+                        unawaited(app.syncTraktWatchlist(force: true));
+                      }
                       if (ok != true) {
                         ScaffoldMessenger.of(context)
                             .showSnackBar(SnackBar(content: Text(s.traktFailed)));

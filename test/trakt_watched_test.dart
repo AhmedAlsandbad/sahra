@@ -70,4 +70,40 @@ void main() {
     expect(trakt.watchedEpisodes('456'), isEmpty);
     db.raw.dispose();
   });
+
+  test('watchlist refresh dedupes in flight and gates for 30 minutes', () async {
+    final db = Db.open(':memory:');
+    db.setKv('trakt_client_id', 'test');
+    db.setKv('trakt_access', 'test-token');
+    db.setKv('trakt_expires', '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 604800}');
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
+      if (request.url.path.endsWith('/movies')) {
+        return http.Response(jsonEncode([
+          {'listed_at': '2026-01-01T00:00:00Z', 'movie': {'title': 'Film', 'year': 2024, 'ids': {'tmdb': 123}}}
+        ]), 200);
+      }
+      return http.Response('[]', 200);
+    });
+    final trakt = TraktService(db, client);
+    // Two concurrent callers (activation + home) share one movies+shows fetch.
+    final both = await Future.wait([trakt.refreshWatchlist(), trakt.refreshWatchlist()]);
+    expect(both, [true, true]);
+    expect(requests, 2);
+    expect(trakt.cachedWatchlist().single['tmdb'], '123');
+    // Fresh cache: no new requests until forced or stale.
+    expect(await trakt.refreshWatchlist(), isTrue);
+    expect(requests, 2);
+    expect(await trakt.refreshWatchlist(force: true), isTrue);
+    expect(requests, 4);
+    db.setKv('trakt_watchlist_at', '${DateTime.now().millisecondsSinceEpoch - const Duration(minutes: 31).inMilliseconds}');
+    expect(await trakt.refreshWatchlist(), isTrue);
+    expect(requests, 6);
+    // Disconnect drops the cached watchlist so a new account never sees it.
+    trakt.disconnect();
+    expect(trakt.cachedWatchlist(), isEmpty);
+    expect(db.getKv('trakt_watchlist_at'), isNull);
+    db.raw.dispose();
+  });
 }

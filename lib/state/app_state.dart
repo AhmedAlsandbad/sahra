@@ -412,8 +412,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Refreshes the Trakt watchlist and adds titles that were newly put on it
   /// elsewhere to My List. A title removed here stays removed: only titles
   /// not seen on the watchlist before are added.
-  Future<bool> syncTraktWatchlist() async {
-    final ok = await trakt.refreshWatchlist();
+  Future<bool> syncTraktWatchlist({bool force = false}) async {
+    final ok = await trakt.refreshWatchlist(force: force);
     if (!ok) return false;
     try {
       final remote = trakt.cachedWatchlist();
