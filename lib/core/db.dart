@@ -9,10 +9,25 @@ class Db {
 
   Db._(this.raw, this.path);
 
-  static Db open(String path) {
+  /// Current full (per-playlist) schema version, stamped into
+  /// `PRAGMA user_version`. Bump this whenever _schema/_migrate gain a
+  /// table, column or index: existing installs then run the idempotent
+  /// DDL exactly once on next open, and every later open skips it.
+  static const schemaVersion = 1;
+
+  /// Slim (global, kv-only) schema version. Slim stamps live in their own
+  /// range (1000+) so a slim-stamped file opened as a full database (or
+  /// vice versa) can never be mistaken for current and skip DDL it needs.
+  static const slimSchemaVersion = 1;
+  static const _slimVersionBase = 1000;
+
+  /// Opens [path]. With [slim] only the kv table is created — the global
+  /// database holds accounts/locale/theme/password fallbacks and nothing
+  /// else, so it should not grow items/FTS/EPG/progress tables.
+  static Db open(String path, {bool slim = false}) {
     final d = sqlite3.open(path);
     configure(d);
-    createSchema(d);
+    createSchema(d, slim: slim);
     return Db._(d, path);
   }
 
@@ -33,10 +48,12 @@ class Db {
   static const ratingSortExpr = 'CASE WHEN rating > 0 AND rating < 10 THEN rating ELSE 0 END';
   static const yearSortExpr = "CAST(NULLIF(year, '') AS INTEGER)";
 
-  static const _schema = <String>[
-    '''CREATE TABLE IF NOT EXISTS kv(
+  static const _kvSchema = '''CREATE TABLE IF NOT EXISTS kv(
          k TEXT PRIMARY KEY,
-         v TEXT)''',
+         v TEXT)''';
+
+  static const _schema = <String>[
+    _kvSchema,
     '''CREATE TABLE IF NOT EXISTS categories(
          kind TEXT NOT NULL,
          id TEXT NOT NULL,
@@ -109,11 +126,58 @@ class Db {
          PRIMARY KEY(kind, id))''',
   ];
 
-  static void createSchema(Database d) {
-    for (final stmt in _schema) {
-      d.execute(stmt);
+  /// Brings [d] to the current schema version, or does nothing when it is
+  /// already there. Before this gating every open re-ran ~17 DDL
+  /// statements plus a table_info scan on the UI isolate, for both the
+  /// global and the playlist database; now a current database costs one
+  /// `PRAGMA user_version` read.
+  ///
+  /// Migration matrix (all DDL is IF NOT EXISTS / column-checked, so
+  /// re-running it is always safe):
+  /// - fresh file (version 0): full DDL, stamp [schemaVersion]
+  ///   (or the slim stamp with [slim], kv only).
+  /// - existing install (version 0, full schema from older builds):
+  ///   same idempotent pass adds any missing columns/indexes once,
+  ///   then stamps. This is also how the one-time index builds from
+  ///   recent releases happen exactly once per version bump.
+  /// - current version: skip everything.
+  /// - newer version in the same range (downgrade): leave the file and
+  ///   its stamp alone; older code must not re-run its DDL over a newer
+  ///   schema or stamp it back down.
+  /// - stamp from the other range (slim file opened full or full file
+  ///   opened slim): run the requested DDL and restamp. Existing tables
+  ///   are never dropped, so an old full-schema global database keeps
+  ///   its (unused) tables; only fresh global files are actually slim.
+  static void createSchema(Database d, {bool slim = false}) {
+    final target = slim ? _slimVersionBase + slimSchemaVersion : schemaVersion;
+    final version = d.select('PRAGMA user_version').first['user_version'] as int;
+    if (version == target) return;
+    final rangeEnd = slim ? _slimVersionBase * 2 : _slimVersionBase;
+    if (version > target && version < rangeEnd) return; // newer schema, downgrade
+    // DDL + stamp in one transaction: a crash mid-migration (e.g. during
+    // a one-time index build on a 200k-row items table) rolls back and
+    // retries cleanly next open instead of leaving a half-stamped file.
+    final ownTxn = d.autocommit;
+    if (ownTxn) d.execute('BEGIN IMMEDIATE');
+    try {
+      if (slim) {
+        d.execute(_kvSchema);
+      } else {
+        for (final stmt in _schema) {
+          d.execute(stmt);
+        }
+        _migrate(d);
+      }
+      d.execute('PRAGMA user_version = $target');
+      if (ownTxn) d.execute('COMMIT');
+    } catch (_) {
+      if (ownTxn) {
+        try {
+          d.execute('ROLLBACK');
+        } catch (_) {}
+      }
+      rethrow;
     }
-    _migrate(d);
   }
 
   /// Derived columns (clean title, dedupe key, quality, search form) are

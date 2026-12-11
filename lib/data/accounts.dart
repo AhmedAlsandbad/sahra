@@ -117,7 +117,9 @@ class AccountStore {
   /// Opens (or creates) the global database in [dir] and migrates a
   /// pre-multi-account install (single `sahra.db` with an `account` key).
   static Future<AccountStore> open(String dir, SecretStore secrets, {void Function(String)? log}) async {
-    final store = AccountStore._(dir, Db.open(p.join(dir, globalFile)), secrets, log);
+    // The global database only ever holds kv (accounts, locale, theme,
+    // password fallbacks); slim keeps it from growing catalog tables.
+    final store = AccountStore._(dir, Db.open(p.join(dir, globalFile), slim: true), secrets, log);
     await store._migrateLegacy();
     return store;
   }
