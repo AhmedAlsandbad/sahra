@@ -11,6 +11,48 @@ import 'mac_icons.dart';
 
 enum _ItemAction { play, details, myList, watched, hideCategory }
 
+/// Play action shared by the poster menu and hover-card buttons: movies play
+/// directly, series open details (an episode needs the series payload).
+void playPosterItem(BuildContext context, MediaItem item) {
+  final app = AppState.instance;
+  if (item.kind == MediaKind.movie) {
+    unawaited(playMovie(context, item, app.catalog.cachedDetails('vod:${item.id}')));
+  } else {
+    openItem(context, app.catalog.item(item.kind, item.id) ?? item);
+  }
+}
+
+/// Details action shared by the poster menu and hover-card buttons.
+void openPosterDetails(BuildContext context, MediaItem item) {
+  openItem(context, AppState.instance.catalog.item(item.kind, item.id) ?? item);
+}
+
+bool isInMyList(MediaItem item) => AppState.instance.catalog.isFavorite(item.kind, item.id);
+
+/// Toggles My List (with Trakt sync via AppState) and returns the new state.
+bool togglePosterMyList(MediaItem item) {
+  final app = AppState.instance;
+  final on = app.toggleMyList(item.kind, item.id);
+  app.bumpProgress();
+  return on;
+}
+
+/// Details for a Continue-watching entry (movie or its series).
+void openContinueDetails(BuildContext context, ProgressEntry entry) {
+  final app = AppState.instance;
+  if (entry.kind == 'movie') {
+    openPosterDetails(
+        context,
+        app.catalog.item(MediaKind.movie, entry.itemId) ??
+            MediaItem(kind: MediaKind.movie, id: entry.itemId, name: entry.title, image: entry.image, ext: entry.ext));
+  } else if (entry.seriesId != null) {
+    openPosterDetails(
+        context,
+        app.catalog.item(MediaKind.series, entry.seriesId!) ??
+            MediaItem(kind: MediaKind.series, id: entry.seriesId!, name: entry.title, image: entry.image));
+  }
+}
+
 /// Right-click / long-press menu for a poster: play, details, My List,
 /// mark watched (movies) and hide its category.
 Future<void> showItemMenu(BuildContext context, Offset at, MediaItem item) async {
@@ -41,16 +83,11 @@ Future<void> showItemMenu(BuildContext context, Offset at, MediaItem item) async
   if (action == null || !context.mounted) return;
   switch (action) {
     case _ItemAction.play:
-      if (item.kind == MediaKind.movie) {
-        unawaited(playMovie(context, item, app.catalog.cachedDetails('vod:${item.id}')));
-      } else {
-        openItem(context, app.catalog.item(item.kind, item.id) ?? item);
-      }
+      playPosterItem(context, item);
     case _ItemAction.details:
-      openItem(context, app.catalog.item(item.kind, item.id) ?? item);
+      openPosterDetails(context, item);
     case _ItemAction.myList:
-      app.toggleMyList(item.kind, item.id);
-      app.bumpProgress();
+      togglePosterMyList(item);
     case _ItemAction.watched:
       final key = movieKey(item.id);
       if (app.progress.get(key) != null) {
