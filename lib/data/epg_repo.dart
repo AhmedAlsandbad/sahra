@@ -131,7 +131,7 @@ class EpgRepo {
             list = const [];
           }
           if (list.isEmpty) {
-            list = (await api.shortEpg(id)).where((e) => e.end.isAfter(e.start)).toList();
+            list = (await api.shortEpg(id, force: true)).where((e) => e.end.isAfter(e.start)).toList();
           }
           _store(id, list);
         } catch (_) {

@@ -55,6 +55,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _lastSavedKey;
   int _lastSavedPosMs = -1;
   Timer? _zapTimer;
+  Timer? _sleepTimer;
+  int _sleepMinutes = 0; // 0 = off
   late final AppLifecycleListener _lifecycle;
   late final NowPlayingSession _nowPlaying;
 
@@ -1229,6 +1231,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
     unawaited(player.playOrPause());
   }
 
+  /// Sleep timer: pause playback after [minutes] (0 turns it off).
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    setState(() => _sleepMinutes = minutes);
+    if (minutes <= 0) return;
+    _sleepTimer = Timer(Duration(minutes: minutes), () {
+      _sleepMinutes = 0;
+      if (!mounted || _closing || !player.state.playing) return;
+      _userPaused = true;
+      unawaited(player.pause());
+      _poke();
+      _flash(S.of(context).ar ? 'مؤقت النوم وقّف التشغيل' : 'Sleep timer paused playback');
+    });
+    _flash(S.of(context).ar
+        ? 'هيقف التشغيل بعد $minutes دقيقة'
+        : 'Playback pauses in $minutes min');
+  }
+
+  Future<void> _copyStreamUrl() async {
+    await Clipboard.setData(ClipboardData(text: current.url));
+    if (mounted) {
+      _flash(S.of(context).ar ? 'اتنسخ رابط الستريم' : 'Stream URL copied');
+    }
+  }
+
   void _showFeedback(_Feedback f, {Duration hold = const Duration(milliseconds: 650)}) {
     _feedbackTimer?.cancel();
     _feedback.value = f;
@@ -1298,6 +1326,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (_pip) _exitPip();
     _zapTimer?.cancel();
+    _sleepTimer?.cancel();
     _reconnectTimer?.cancel();
     _watchdog?.cancel();
     _saveTimer?.cancel();
@@ -2595,6 +2624,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         } : null,
                         audioDelay: _audioDelay,
                         onAudioDelay: _setAudioDelay,
+                        sleepMinutes: _sleepMinutes,
+                        onSleepTimer: _setSleepTimer,
+                        onCopyStreamUrl: _copyStreamUrl,
                         onVolume: (v) => _setVolume(v, flash: false),
                         onBrightness: (v) => _setBrightness(v, flash: false),
                         onClose: () => setState(() => _panel = false),
@@ -4243,6 +4275,9 @@ class _ControlsPanel extends StatelessWidget {
   final VoidCallback? onPictureInPicture;
   final double audioDelay;
   final ValueChanged<double> onAudioDelay;
+  final int sleepMinutes;
+  final ValueChanged<int> onSleepTimer;
+  final VoidCallback onCopyStreamUrl;
 
   const _ControlsPanel({
     required this.volumeListenable,
@@ -4251,6 +4286,9 @@ class _ControlsPanel extends StatelessWidget {
     required this.onPictureInPicture,
     required this.audioDelay,
     required this.onAudioDelay,
+    required this.sleepMinutes,
+    required this.onSleepTimer,
+    required this.onCopyStreamUrl,
     required this.onVolume,
     required this.onBrightness,
     required this.onClose,
@@ -4350,6 +4388,21 @@ class _ControlsPanel extends StatelessWidget {
               IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
               TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
             ]),
+            label(ar ? 'مؤقت النوم' : 'Sleep timer'),
+            Wrap(spacing: 6, children: [
+              for (final m in const [0, 15, 30, 45, 60])
+                ChoiceChip(
+                  label: Text(m == 0 ? (ar ? 'مقفول' : 'Off') : '$m'),
+                  selected: sleepMinutes == m,
+                  onSelected: (_) => onSleepTimer(m),
+                ),
+            ]),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.link_rounded),
+              title: Text(ar ? 'انسخ رابط الستريم' : 'Copy stream URL'),
+              onTap: onCopyStreamUrl,
+            ),
           ],
         ),
       ),

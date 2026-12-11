@@ -20,7 +20,8 @@ Duration? nextReminderDelay(List<Map<String, dynamic>> reminders, DateTime now) 
   Duration? soonest;
   for (final r in reminders) {
     if (r['done'] == true) continue;
-    final startMs = (r['start'] as num?)?.toInt();
+    final rawStart = r['start'];
+    final startMs = rawStart is num ? rawStart.toInt() : null;
     if (startMs == null) continue;
     final due = DateTime.fromMillisecondsSinceEpoch(startMs).subtract(reminderLead);
     if (!due.isAfter(now)) return Duration.zero;

@@ -1,7 +1,7 @@
 name: sahra
 description: Sahra - a personal IPTV player for live TV, movies and series on desktop.
 publish_to: "none"
-version: 0.8.0+9
+version: 0.9.0+10
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

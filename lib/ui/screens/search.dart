@@ -490,7 +490,9 @@ class _HeroResult extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
         child: SizedBox(
-          height: compact ? 190 : 240,
+          // 190 was 5px short for badge + title + meta + button at phone
+          // width (and shorter still with a two-line title); 210 fits both.
+          height: compact ? 210 : 240,
           child: Stack(fit: StackFit.expand, children: [
             NetImage(art, decodeWidth: 1100, fallbackText: item.title),
             const DecoratedBox(
@@ -519,15 +521,22 @@ class _HeroResult extends StatelessWidget {
                         style: TextStyle(color: kOnAccent, fontSize: 12, fontWeight: FontWeight.w800)),
                   ),
                   const SizedBox(height: 10),
-                  BidiText(item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: compact ? 24 : 32,
-                          fontWeight: FontWeight.w800)),
+                  // Flexible so a long title ellipsises instead of pushing
+                  // the column past the card's fixed height.
+                  Flexible(
+                    child: BidiText(item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: compact ? 24 : 32,
+                            fontWeight: FontWeight.w800)),
+                  ),
                   const SizedBox(height: 6),
-                  Text(meta, style: const TextStyle(color: Color(0xFFD8D8D8), fontSize: 13.5)),
+                  Text(meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFFD8D8D8), fontSize: 13.5)),
                   const SizedBox(height: 14),
                   FilledButton.icon(
                     onPressed: onTap,

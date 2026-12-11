@@ -384,6 +384,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                 ]),
 
+              // ---------------- watch history
+              if (_section == 'about')
+                _card(s.ar ? 'سجل المشاهدة' : 'Watch history', [
+                  Text(
+                      s.ar
+                          ? 'امسح صف متابعة المشاهدة من الرئيسية. اللي خلصته وعلّمته متشاف هيفضل زي ما هو.'
+                          : 'Clear the Continue Watching row from Home. Finished/watched titles stay marked.',
+                      style: TextStyle(color: kMuted, fontSize: 13)),
+                  SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text(s.ar ? 'مسح متابعة المشاهدة؟' : 'Clear Continue Watching?'),
+                          content: Text(s.ar
+                              ? 'هيتشال كل اللي بدأته ولسه مخلصش من صف المتابعة.'
+                              : 'Everything started but not finished leaves the Continue row.'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: Text(s.ar ? 'إلغاء' : 'Cancel')),
+                            FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: Text(s.ar ? 'امسح' : 'Clear')),
+                          ],
+                        ),
+                      );
+                      if (ok != true || !context.mounted) return;
+                      final n = app.progress.clearContinueWatching();
+                      app.bumpProgress();
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+                          content: Text(s.ar
+                              ? 'اتمسح $n عنوان من المتابعة'
+                              : 'Cleared $n titles from Continue Watching')));
+                    },
+                    icon: const Icon(Icons.history_rounded),
+                    label: Text(s.ar ? 'مسح متابعة المشاهدة' : 'Clear Continue Watching'),
+                  ),
+                ]),
+
               // ---------------- theme
               if (_section == 'appearance') _card(s.ar ? 'الثيم' : 'Theme', [
                 _desc(s.ar ? 'ألوان التطبيق. "تلقائي" بيتبع شكل جهازك فاتح وغامق.' : 'App colours. "Match system" follows your device light/dark setting.'),
@@ -801,6 +842,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'Trakt وTMDB وOpenSubtitles', 'Trakt, TMDB and OpenSubtitles'),
         ('about', 'الكيبورد والنصايح', 'Keyboard and tips', 'keyboard shortcuts tips كيبورد اختصارات نصايح',
             'اختصارات الكيبورد ونصايح البداية', 'Keyboard shortcuts and welcome tips'),
+        ('about', 'سجل المشاهدة', 'Watch history', 'history continue watching clear سجل متابعة مسح',
+            'مسح متابعة المشاهدة', 'Clear Continue Watching'),
         ('about', 'عن سهرة', 'About Sahra', 'about version privacy عن إصدار خصوصية',
             'الإصدار والخصوصية', 'Version and privacy'),
       ];

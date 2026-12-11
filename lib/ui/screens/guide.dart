@@ -469,7 +469,7 @@ class _GuideScreenState extends State<GuideScreen> {
       ),
       body: Column(children: [
         _toolbar(s, compact),
-        if (_emptyEpg) _emptyBanner(s),
+        if (_emptyEpg) _emptyBanner(s, compact),
         Expanded(child: Stack(children: [
         Positioned.fill(child: Directionality(
         // Time always flows left → right.
@@ -668,82 +668,112 @@ class _GuideScreenState extends State<GuideScreen> {
   }
 
   Widget _toolbar(S s, bool compact) {
+    final dayChips = <Widget>[
+      ChoiceChip(
+        label: Text(s.ar ? 'النهاردة' : 'Today'),
+        selected: _dayOffset == 0,
+        onSelected: (_) => _setDay(0),
+      ),
+      const SizedBox(width: 8),
+      ChoiceChip(
+        label: Text(s.ar ? 'بكرة' : 'Tomorrow'),
+        selected: _dayOffset == 1,
+        onSelected: (_) => _setDay(1),
+      ),
+    ];
+    final date = Text(_dateLabel(_from, ar: s.ar),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: kMuted, fontWeight: FontWeight.w600));
+    final filter = TextField(
+      onChanged: _setFilter,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: s.ar ? 'دوّر على قناة…' : 'Find a channel…',
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+      ),
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 4, compact ? 12 : 20, 10),
-      child: Row(children: [
-        ChoiceChip(
-          label: Text(s.ar ? 'النهاردة' : 'Today'),
-          selected: _dayOffset == 0,
-          onSelected: (_) => _setDay(0),
-        ),
-        const SizedBox(width: 8),
-        ChoiceChip(
-          label: Text(s.ar ? 'بكرة' : 'Tomorrow'),
-          selected: _dayOffset == 1,
-          onSelected: (_) => _setDay(1),
-        ),
-        const SizedBox(width: 12),
-        Text(_dateLabel(_from, ar: s.ar), style: TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
-        const Spacer(),
-        SizedBox(
-          width: compact ? 150 : 240,
-          child: TextField(
-            onChanged: _setFilter,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: s.ar ? 'دوّر على قناة…' : 'Find a channel…',
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-            ),
-          ),
-        ),
-      ]),
+      // Phone width can't fit chips + date + a usable filter on one row
+      // (it overflowed by 38-59px at 390): stack the filter full-width
+      // under the day nav instead of squeezing any of them.
+      child: compact
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                ...dayChips,
+                const SizedBox(width: 12),
+                Expanded(child: date),
+              ]),
+              const SizedBox(height: 8),
+              filter,
+            ])
+          : Row(children: [
+              ...dayChips,
+              const SizedBox(width: 12),
+              date,
+              const Spacer(),
+              SizedBox(width: 240, child: filter),
+            ]),
     );
   }
 
-  Widget _emptyBanner(S s) {
+  Widget _emptyBanner(S s, bool compact) {
     final updated = app.epg.lastFetched(_channels.map((c) => c.id).toList());
+    final message = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+        s.ar ? 'مفيش بيانات دليل للقنوات دي في الفترة دي' : 'No guide data for these channels in this window',
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        [
+          s.ar
+              ? 'المزوّد ممكن ما يكونش بيبعت EPG للقنوات دي، أو لسه بيتحمّل.'
+              : 'Your provider may not send EPG for these channels, or it is still loading.',
+          if (updated != null)
+            s.ar ? 'آخر تحديث ${_hm(updated)}' : 'Last updated ${_hm(updated)}',
+        ].join(' · '),
+        style: TextStyle(color: kMuted, fontSize: 12.5),
+      ),
+    ]);
+    final refresh = OutlinedButton.icon(
+      onPressed: _loading
+          ? null
+          : () {
+              setState(() => _loading = true);
+              _load(force: true);
+            },
+      icon: const Icon(Icons.refresh_rounded, size: 18),
+      label: Text(s.ar ? 'حدّث الدليل' : 'Refresh guide'),
+    );
     return Container(
-      margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      margin: EdgeInsets.fromLTRB(compact ? 12 : 20, 0, compact ? 12 : 20, 10),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: kSurface,
         borderRadius: BorderRadius.circular(Radii.m),
         border: Border.all(color: kStroke),
       ),
-      child: Row(children: [
-        Icon(Icons.event_busy_rounded, color: kMuted),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(
-              s.ar ? 'مفيش بيانات دليل للقنوات دي في الفترة دي' : 'No guide data for these channels in this window',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              [
-                s.ar
-                    ? 'المزوّد ممكن ما يكونش بيبعت EPG للقنوات دي، أو لسه بيتحمّل.'
-                    : 'Your provider may not send EPG for these channels, or it is still loading.',
-                if (updated != null)
-                  s.ar ? 'آخر تحديث ${_hm(updated)}' : 'Last updated ${_hm(updated)}',
-              ].join(' · '),
-              style: TextStyle(color: kMuted, fontSize: 12.5),
-            ),
-          ]),
-        ),
-        const SizedBox(width: 12),
-        OutlinedButton.icon(
-          onPressed: _loading
-              ? null
-              : () {
-                  setState(() => _loading = true);
-                  _load(force: true);
-                },
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: Text(s.ar ? 'حدّث الدليل' : 'Refresh guide'),
-        ),
-      ]),
+      // On phone widths the refresh button gets its own row rather than
+      // squeezing the message into a sliver beside it.
+      child: compact
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.event_busy_rounded, color: kMuted),
+                const SizedBox(width: 12),
+                Expanded(child: message),
+              ]),
+              const SizedBox(height: 10),
+              refresh,
+            ])
+          : Row(children: [
+              Icon(Icons.event_busy_rounded, color: kMuted),
+              const SizedBox(width: 12),
+              Expanded(child: message),
+              const SizedBox(width: 12),
+              refresh,
+            ]),
     );
   }
 }

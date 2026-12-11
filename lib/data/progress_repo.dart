@@ -103,6 +103,18 @@ class ProgressRepo {
 
   void remove(String key) => db.raw.execute('DELETE FROM progress WHERE key = ?', [key]);
 
+  /// Clears Continue Watching: unfinished in-progress/queued rows only.
+  /// Watched history (badges, Trakt seeding) is kept. Returns rows removed.
+  int clearContinueWatching() {
+    final before = db.raw.select(
+        'SELECT COUNT(*) AS c FROM progress WHERE watched = 0 AND (position_ms >= ? OR queued = 1)',
+        [minResumeMs]).first['c'] as int;
+    db.raw.execute(
+        'DELETE FROM progress WHERE watched = 0 AND (position_ms >= ? OR queued = 1)',
+        [minResumeMs]);
+    return before;
+  }
+
   /// The title played most recently (a movie, or the series of an episode),
   /// to seed "Picked for you".
   (MediaKind, int)? lastTitle() {
