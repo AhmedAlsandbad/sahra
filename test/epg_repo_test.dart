@@ -80,4 +80,74 @@ void main() {
     expect(prefs.reminders, isEmpty);
     db.raw.dispose();
   });
+
+  test('store caps EPG to the horizon and truncates long descriptions', () async {
+    final db = Db.open(':memory:');
+    const account = Account(server: 'https://example.test', username: 'test', password: 'test');
+    final now = DateTime.now();
+    int ts(Duration d) => now.add(d).millisecondsSinceEpoch ~/ 1000;
+    Map<String, Object> listing(String title, Duration start, {String descr = ''}) => {
+          'start_timestamp': ts(start),
+          'stop_timestamp': ts(start + const Duration(hours: 1)),
+          'title': base64Encode(utf8.encode(title)),
+          'description': base64Encode(utf8.encode(descr)),
+        };
+    final client = MockClient((request) async => http.Response(
+          jsonEncode({
+            'epg_listings': [
+              listing('Too old', const Duration(days: -3)),
+              listing('Yesterday edge', const Duration(hours: -25)),
+              listing('Now', Duration.zero, descr: 'x' * 2000),
+              listing('Next week', const Duration(days: 7)),
+              listing('Too far', const Duration(days: 10)),
+            ]
+          }),
+          200,
+        ));
+    final epg = EpgRepo(db);
+    await epg.ensure(XtreamApi(account, client), [7], concurrency: 1);
+    final stored = epg.forChannel(
+        7, now.subtract(const Duration(days: 30)), now.add(const Duration(days: 30)));
+    expect(stored.map((p) => p.title), ['Now', 'Next week']);
+    expect(stored.first.description!.length, EpgRepo.maxDescriptionChars);
+    db.raw.dispose();
+  });
+
+  test('prune drops old programmes and stale orphan fetch markers', () {
+    final db = Db.open(':memory:');
+    final now = DateTime.now();
+    void add(int id, Duration start, {Duration fetchedAgo = Duration.zero}) {
+      db.raw.execute(
+        'INSERT INTO epg(stream_id, start, stop, title, descr, norm) VALUES(?, ?, ?, ?, NULL, ?)',
+        [
+          id,
+          now.add(start).millisecondsSinceEpoch,
+          now.add(start + const Duration(hours: 1)).millisecondsSinceEpoch,
+          'P$id',
+          'p$id',
+        ],
+      );
+      db.raw.execute('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)',
+          [id, now.subtract(fetchedAgo).millisecondsSinceEpoch]);
+    }
+
+    add(1, const Duration(days: -3)); // programme past horizon
+    add(2, const Duration(hours: 1), fetchedAgo: const Duration(days: 30)); // kept: has rows
+    // Orphan fetch markers: one stale (pruned), one recent (kept).
+    db.raw.execute('INSERT INTO epg_fetch(stream_id, fetched_at) VALUES(3, ?)',
+        [now.subtract(const Duration(days: 30)).millisecondsSinceEpoch]);
+    db.raw.execute('INSERT INTO epg_fetch(stream_id, fetched_at) VALUES(4, ?)',
+        [now.millisecondsSinceEpoch]);
+
+    EpgRepo(db).prune(at: now);
+
+    final ids = db.raw.select('SELECT stream_id FROM epg').map((r) => r['stream_id']).toList();
+    expect(ids, [2]);
+    final fetchIds =
+        db.raw.select('SELECT stream_id FROM epg_fetch ORDER BY stream_id').map((r) => r['stream_id']).toList();
+    // 1 lost its only programme and its marker is recent, so it stays;
+    // 3 is a stale orphan and goes; 2 and 4 stay.
+    expect(fetchIds, [1, 2, 4]);
+    db.raw.dispose();
+  });
 }

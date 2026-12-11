@@ -26,6 +26,16 @@ class EpgRepo {
 
   static const maxAge = Duration(hours: 4);
 
+  /// Storage horizon: panels happily return weeks of listings, but the
+  /// guide shows today/tomorrow and sports search looks 7 days ahead, so
+  /// anything outside now−1d … now+8d is dead weight in SQLite.
+  static const horizonPast = Duration(days: 1);
+  static const horizonFuture = Duration(days: 8);
+
+  /// Provider descriptions can run to kilobytes of boilerplate; the
+  /// programme sheet shows a few lines, so cap what we store.
+  static const maxDescriptionChars = 600;
+
   bool _fresh(int id) {
     final r = db.raw.select('SELECT fetched_at FROM epg_fetch WHERE stream_id = ?', [id]);
     if (r.isEmpty) return false;
@@ -39,24 +49,38 @@ class EpgRepo {
         [id, nextTry]);
   }
 
+  static String? _capDescription(String description) {
+    if (description.isEmpty) return null;
+    final runes = description.runes;
+    if (runes.length <= maxDescriptionChars) return description;
+    return String.fromCharCodes(runes.take(maxDescriptionChars));
+  }
+
   void _store(int id, List<EpgEntry> list) {
     if (list.isEmpty &&
         db.raw.select('SELECT 1 FROM epg WHERE stream_id = ? LIMIT 1', [id]).isNotEmpty) {
       _retrySoon(id);
       return;
     }
+    // Horizon cap at store time. A non-empty response that filters to
+    // nothing still replaces the channel's rows (they were all outside
+    // the horizon, i.e. stale), unlike the empty-response guard above.
+    final now = DateTime.now();
+    final earliest = now.subtract(horizonPast);
+    final latest = now.add(horizonFuture);
+    final kept = list.where((e) => e.end.isAfter(earliest) && e.start.isBefore(latest)).toList();
     db.raw.execute('BEGIN');
     try {
       db.raw.execute('DELETE FROM epg WHERE stream_id = ?', [id]);
       final st = db.raw.prepare(
           'INSERT OR REPLACE INTO epg(stream_id, start, stop, title, descr, norm) VALUES(?, ?, ?, ?, ?, ?)');
-      for (final e in list) {
+      for (final e in kept) {
         st.execute([
           id,
           e.start.millisecondsSinceEpoch,
           e.end.millisecondsSinceEpoch,
           e.title,
-          e.description.isEmpty ? null : e.description,
+          _capDescription(e.description),
           normalizeForSearch(e.title),
         ]);
       }
@@ -96,6 +120,36 @@ class EpgRepo {
     }
 
     await Future.wait([for (var w = 0; w < concurrency; w++) worker()]);
+    _maybePrune();
+  }
+
+  /// Drops programmes that ended before the horizon and stale fetch
+  /// markers for channels with no stored programmes. Channels never
+  /// revisited otherwise keep their rows forever.
+  void prune({DateTime? at}) {
+    final now = at ?? DateTime.now();
+    db.raw.execute('DELETE FROM epg WHERE stop < ?',
+        [now.subtract(horizonPast).millisecondsSinceEpoch]);
+    // Orphan fetch markers: keep recent ones (they stop no-EPG channels
+    // being refetched every visit), drop week-old ones.
+    db.raw.execute(
+      'DELETE FROM epg_fetch WHERE fetched_at < ? '
+      'AND stream_id NOT IN (SELECT DISTINCT stream_id FROM epg)',
+      [now.subtract(const Duration(days: 7)).millisecondsSinceEpoch],
+    );
+  }
+
+  /// Weekly opportunistic prune, kv-guarded. Runs on the background
+  /// isolate via [ensure], never on a read path.
+  void _maybePrune() {
+    final now = DateTime.now();
+    final last = int.tryParse(db.getKv('epg_pruned_at') ?? '');
+    if (last != null &&
+        now.millisecondsSinceEpoch - last < const Duration(days: 7).inMilliseconds) {
+      return;
+    }
+    prune(at: now);
+    db.setKv('epg_pruned_at', '${now.millisecondsSinceEpoch}');
   }
 
   List<EpgProgram> forChannel(int id, DateTime from, DateTime to) => db.raw
