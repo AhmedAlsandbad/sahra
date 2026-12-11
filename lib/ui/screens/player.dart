@@ -218,6 +218,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Last live/VOD tuning profile applied in _open; zapping within the same
   // profile skips re-applying identical mpv properties. Null until first open.
   String? _appliedProfileKey;
+  // VOD in PiP / a small window uses bilinear scaling (spline36 buys nothing
+  // at that size and costs GPU); full-size VOD restores spline36. Tracked so
+  // resize/PiP/fullscreen transitions only pay the property round-trips when
+  // the scaler actually flips, and folded into the profile key in _open.
+  bool _cheapScaler = false;
+  double _lastWidth = double.infinity;
   // Live auto-reconnect (see LiveReconnectPolicy).
   final LiveReconnectPolicy _live = LiveReconnectPolicy();
   Timer? _reconnectTimer;
@@ -230,12 +236,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _configure() async {
     final props = <String, String>{
       'cache': 'yes',
-      'cache-secs': '120',
-      'demuxer-max-bytes': '256MiB',
-      'demuxer-max-back-bytes': '64MiB',
-      'demuxer-readahead-secs': '60',
+      'cache-secs': '60',
+      'demuxer-max-bytes': '128MiB',
+      'demuxer-max-back-bytes': '32MiB',
+      'demuxer-readahead-secs': '30',
       'cache-pause-initial': 'yes',
-      'cache-pause-wait': '3',
+      'cache-pause-wait': '2',
       'network-timeout': '20',
       'stream-lavf-o':
           'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
@@ -283,6 +289,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
         for (final e in props.entries) setProp(e.key, e.value),
       ]);
       if (_volume > 100) await native.setProperty('volume', '${_volume.round()}');
+    } catch (_) {}
+  }
+
+  bool get _wantCheapScaler => !current.isLive && (_pip || _lastWidth < 900);
+
+  /// Flip VOD scaling between spline36 (full-size) and bilinear (PiP / small
+  /// window). Live is always bilinear via its profile, so this is VOD-only.
+  Future<void> _syncScaler() async {
+    final cheap = _wantCheapScaler;
+    if (cheap == _cheapScaler || current.isLive) return;
+    _cheapScaler = cheap;
+    // Keep the profile cache honest: the next _open must not skip
+    // re-applying (or wrongly re-apply) scaler properties.
+    if (_appliedProfileKey?.startsWith('vod') ?? false) {
+      _appliedProfileKey = cheap ? 'vod-small' : 'vod';
+    }
+    try {
+      final dynamic native = player.platform;
+      await Future.wait([
+        native.setProperty('scale', cheap ? 'bilinear' : 'spline36'),
+        native.setProperty('cscale', cheap ? 'bilinear' : 'spline36'),
+        native.setProperty('dscale', cheap ? 'bilinear' : 'mitchell'),
+      ]);
     } catch (_) {}
   }
 
@@ -435,7 +464,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Live favours a short buffer; on-demand favours a longer read-ahead.
       // The profile only depends on live vs VOD, so zapping live->live (or
       // episode->episode) skips re-applying the same properties.
-      final profileKey = r.isLive ? 'live' : 'vod';
+      final cheapScaler = !r.isLive && (_pip || _lastWidth < 900);
+      final profileKey = r.isLive ? 'live' : (cheapScaler ? 'vod-small' : 'vod');
       try {
         final dynamic native = player.platform;
         if (_appliedProfileKey != profileKey) {
@@ -443,13 +473,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
             'stream-lavf-o': r.isLive
                 ? 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0'
                 : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
-            'cache-secs': r.isLive ? '12' : '120',
-            'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
-            'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
-            'scale': r.isLive ? 'bilinear' : 'spline36',
-            'cscale': r.isLive ? 'bilinear' : 'spline36',
-            'dscale': r.isLive ? 'bilinear' : 'mitchell',
-            'demuxer-readahead-secs': r.isLive ? '10' : '60',
+            'cache-secs': r.isLive ? '12' : '60',
+            'demuxer-max-bytes': r.isLive ? '64MiB' : '128MiB',
+            'demuxer-max-back-bytes': r.isLive ? '16MiB' : '32MiB',
+            'scale': (r.isLive || cheapScaler) ? 'bilinear' : 'spline36',
+            'cscale': (r.isLive || cheapScaler) ? 'bilinear' : 'spline36',
+            'dscale': (r.isLive || cheapScaler) ? 'bilinear' : 'mitchell',
+            'demuxer-readahead-secs': r.isLive ? '10' : '30',
             'cache-pause-initial': r.isLive ? 'no' : 'yes',
           };
           for (final option in options.entries) {
@@ -459,6 +489,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             } catch (_) {}
           }
           _appliedProfileKey = profileKey;
+          if (!r.isLive) _cheapScaler = cheapScaler;
         }
         // Resume: tell mpv where to start before opening, so it buffers at
         // the resume point instead of buffering from 0 and re-buffering
@@ -1020,6 +1051,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         } catch (_) {}
         _pip = true;
         _panel = false;
+        unawaited(_syncScaler());
       } else {
         await _exitPip();
       }
@@ -1047,6 +1079,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _exitPip() async {
     _pip = false;
+    // Restored bounds may still be small; _lastWidth updates on rebuild and
+    // the build hook re-syncs, this covers the common full-size restore now.
+    _lastWidth = _savedBounds?.width ?? double.infinity;
+    unawaited(_syncScaler());
     try {
       try {
         final b = await windowManager.getBounds();
@@ -1190,6 +1226,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           : DeviceOrientation.values);
       await SystemChrome.setEnabledSystemUIMode(next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
       if (mounted) setState(() => _fullscreen = next);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_syncScaler());
+      });
       return;
     }
     if (!_desktop) return;
@@ -1224,6 +1263,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
       setState(() => _fullscreen = actual);
+      // Fullscreen is full-size (spline36); leaving it may land in a small
+      // window. Width settles after the resize, so sync post-frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_syncScaler());
+      });
     } catch (_) {
       if (mounted) {
         final s = S.of(context);
@@ -1618,6 +1662,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    if (width != _lastWidth) {
+      _lastWidth = width;
+      // Crossing the small-window threshold flips the VOD scaler; do it
+      // after the frame, never as a build side effect on mpv directly.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_closing) unawaited(_syncScaler());
+      });
+    }
     final showUi = _chrome || _anyPanel || !player.state.playing;
     final showEnding = _ended && current.isEpisode;
     final nextEpisode = current.queue.isEmpty ? null : current.queue.first;
