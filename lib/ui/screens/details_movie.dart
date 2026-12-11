@@ -45,8 +45,8 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   List<MediaItem> _findVersions() {
     final it = widget.item;
     final same = app.catalog
-        .search(it.title, limit: 60)
-        .where((m) => m.kind == MediaKind.movie && m.dedupeKey == it.dedupeKey)
+        .search(it.title, limit: 60, kind: MediaKind.movie)
+        .where((m) => m.dedupeKey == it.dedupeKey)
         .toList();
     if (!same.any((m) => m.id == it.id)) same.add(it);
     same.sort((a, b) => b.quality.compareTo(a.quality));

@@ -399,20 +399,60 @@ class CatalogRepo {
     return r.isEmpty ? null : MediaItem.fromRow(r.first);
   }
 
-  /// Global full-text search across live, movies and series.
-  List<MediaItem> search(String query, {int limit = 300}) {
+  /// Global full-text search across live, movies and series (or one [kind]).
+  ///
+  /// Two-phase: rank only (kind, ref) pairs in the FTS table first, then
+  /// hydrate just the winners with narrow columns. The old single query
+  /// joined and materialized full `items.*` rows (plot included) for the
+  /// whole ranked set before LIMIT could help, and callers that only wanted
+  /// one kind filtered in Dart, wasting most of their result budget.
+  ///
+  /// Hydrated rows omit `plot`/`epg` (the heavy columns no search surface
+  /// reads; details reload the full row via [item]) but keep backdrop,
+  /// genre and channel number, which search cards and live rows use.
+  ///
+  /// A one-character first token (common while typing Arabic, where one
+  /// letter is a meaningful prefix) matches a huge slice of the catalog, so
+  /// its budget is capped at 60 best-ranked hits instead of [limit]; it
+  /// still returns results, and typing a second character lifts the cap.
+  List<MediaItem> search(String query, {int limit = 300, MediaKind? kind}) {
     final match = ftsQuery(query);
     if (match == null) return const [];
+    final firstToken = normalizeForSearch(query).split(' ').first;
+    final effectiveLimit =
+        firstToken.runes.length < 2 && limit > 60 ? 60 : limit;
     try {
-      return db.raw
-          .select(
-            'SELECT items.* FROM search '
-            'JOIN items ON items.kind = search.kind AND items.id = search.ref '
-            'WHERE search MATCH ? ORDER BY search.rank LIMIT ?',
-            [match, limit],
-          )
-          .map(MediaItem.fromRow)
-          .toList();
+      final hits = db.raw.select(
+        'SELECT kind, ref FROM search WHERE search MATCH ?'
+        '${kind == null ? '' : ' AND kind = ?'} ORDER BY rank LIMIT ?',
+        [match, if (kind != null) kind.key, effectiveLimit],
+      );
+      if (hits.isEmpty) return const [];
+      // Hydrate per kind (ids are only unique within a kind), then restore
+      // the FTS rank order across kinds.
+      final byKind = <String, List<int>>{};
+      for (final h in hits) {
+        (byKind[h['kind'] as String] ??= []).add(h['ref'] as int);
+      }
+      final found = <String, MediaItem>{};
+      for (final e in byKind.entries) {
+        final rows = db.raw.select(
+          'SELECT kind, id, name, icon, category_id, rating, added, ext, '
+          'year, backdrop, tmdb, title, dkey, q, norm, genre, num, '
+          'NULL AS plot '
+          'FROM items WHERE kind = ? AND id IN '
+          '(${List.filled(e.value.length, '?').join(',')})',
+          [e.key, ...e.value],
+        );
+        for (final r in rows) {
+          found['${r['kind']}:${r['id']}'] = MediaItem.fromRow(r);
+        }
+      }
+      return [
+        for (final h in hits)
+          if (found['${h['kind']}:${h['ref']}'] != null)
+            found['${h['kind']}:${h['ref']}']!,
+      ];
     } catch (_) {
       return const [];
     }

@@ -409,7 +409,7 @@ class TmdbService {
           if (t == null) continue;
           final want = normalizeForSearch(cleanTitle(t));
           if (want.length < 2) continue;
-          final cands = catalog.search(t, limit: 12).where((m) => m.kind == kind);
+          final cands = catalog.search(t, limit: 12, kind: kind);
           for (final m in cands) {
             final got = normalizeForSearch(cleanTitle(m.name));
             final yearOk = r.year == null || m.year == null || r.year == m.year;
