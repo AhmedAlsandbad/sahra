@@ -21,6 +21,7 @@ import '../data/tmdb.dart';
 import '../data/trakt.dart';
 import '../data/xtream_api.dart';
 import '../ui/widgets/cached_image.dart';
+import 'idle_timers.dart';
 import 'new_episodes.dart';
 import 'prefs.dart';
 import 'secure_secrets.dart';
@@ -76,9 +77,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final navigatorKey = GlobalKey<NavigatorState>();
 
   Timer? _catalogRefreshTimer;
+  Timer? _reminderTimer;
   Timer? _traktDeferred;
   int _activePlayers = 0;
-  Future<void>? _catalogSyncDone;
+
+  /// Catalog syncs in flight, keyed by database path. A sync runs on its
+  /// own isolate against its own database file, so switching playlist
+  /// never waits for one: it finishes in the background and its result is
+  /// applied only if that playlist is still (or again) the active one.
+  final _catalogSyncs = <String, Future<void>>{};
 
   /// Menu-bar commands; screens that can handle one listen here.
   final commands = StreamController<AppCommand>.broadcast();
@@ -90,13 +97,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_activePlayers > 0) _activePlayers--;
   }
 
-  void _scheduleCatalogRefresh() {
+  /// Arms a one-shot timer for the moment the catalog goes stale, instead
+  /// of waking hourly to ask. [retryIn] re-arms after a blocked or failed
+  /// refresh.
+  void _scheduleCatalogRefresh([Duration? retryIn]) {
     _catalogRefreshTimer?.cancel();
-    _catalogRefreshTimer = Timer.periodic(const Duration(hours: 1), (_) {
-      if (account != null && _activePlayers == 0 && !sync.value.running && catalog.isStale) {
-        unawaited(refreshCatalog());
-      }
-    });
+    if (account == null) return;
+    final delay = retryIn ??
+        catalogRefreshDelay(
+          syncedAt: catalog.syncedAt,
+          now: DateTime.now(),
+          staleAfter: CatalogRepo.staleAfter,
+        );
+    _catalogRefreshTimer = Timer(delay, _catalogRefreshDue);
+  }
+
+  void _catalogRefreshDue() {
+    if (account == null) return;
+    // Same gates as the old hourly check: never refresh under playback or
+    // on top of a running sync — just look again later.
+    if (_activePlayers > 0 || _catalogSyncs.containsKey(db.path)) {
+      _scheduleCatalogRefresh(const Duration(minutes: 15));
+      return;
+    }
+    if (catalog.isStale) {
+      unawaited(refreshCatalog());
+    } else {
+      _scheduleCatalogRefresh();
+    }
   }
 
   XtreamApi get api => _api!;
@@ -183,14 +211,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     account = acc;
     _api = XtreamApi(acc);
     _maxConnections = null;
+    // A sync for this playlist may still be running from before a switch
+    // away and back; the indicator (and the refresh guard) reflects it.
+    sync.value = SyncState(running: _catalogSyncs.containsKey(dbPath));
     if (catalog.isStale || catalog.isEmpty) {
       unawaited(refreshCatalog());
     } else {
+      final activatedDb = db;
       unawaited(backfillDerived(dbPath).then((n) {
-        if (n > 0) catalogTick.value++;
+        if (n > 0 && identical(db, activatedDb)) catalogTick.value++;
       }, onError: (_) {}));
     }
     _scheduleCatalogRefresh();
+    armReminders();
     if (trakt.connected) _deferTraktSync(acc, db);
     return true;
   }
@@ -204,8 +237,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void _deferTraktSync(Account acc, Db activatedDb) {
     _traktDeferred?.cancel();
     _traktDeferred = Timer(const Duration(seconds: 5), () async {
-      while (sync.value.running) {
-        await _catalogSyncDone;
+      while (_catalogSyncs.containsKey(activatedDb.path)) {
+        await _catalogSyncs[activatedDb.path];
         if (account != acc || !identical(db, activatedDb)) return;
       }
       if (account != acc || !identical(db, activatedDb) || !trakt.connected) return;
@@ -215,17 +248,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Stops background work on the current playlist and closes its players.
+  /// A catalog sync in flight is NOT awaited: it writes only to its own
+  /// database file from its own isolate, so the switch proceeds at once
+  /// and [refreshCatalog]'s completion is identity-guarded. (Deleting a
+  /// playlist is the one case that still waits — see [removeAccount].)
   Future<Db?> _deactivate() async {
     _catalogRefreshTimer?.cancel();
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
     _traktDeferred?.cancel();
     _traktDeferred = null;
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
-    // Let the current sync finish before its database goes away.
-    await _catalogSyncDone;
     final old = activeAccount == null ? null : db;
     activeAccount = null;
     account = null;
     _api = null;
+    sync.value = const SyncState();
     return old;
   }
 
@@ -241,7 +279,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// artwork lookups) on the previous playlist finish cleanly.
   void _closeLater(Db? d) {
     if (d == null || identical(d, accounts.global)) return;
+    final syncing = _catalogSyncs[d.path];
+    if (syncing != null) {
+      // The sync isolate is still writing this file; close after it lands.
+      unawaited(syncing.then((_) => _closeLater(d)));
+      return;
+    }
     Timer(const Duration(minutes: 2), () {
+      if (identical(d, db)) return; // active again under this handle
       try {
         d.raw.dispose();
       } catch (_) {}
@@ -304,11 +349,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _bind(accounts.global);
         accounts.activeId = null;
       }
+      // The switch above already happened; only the file deletion waits
+      // for a sync still writing to it.
+      if (old != null) await _catalogSyncs[old.path];
       // Closed now: its file is deleted below.
       try {
         old?.raw.dispose();
       } catch (_) {}
     }
+    // Deleting a playlist another sync is still writing (switched away
+    // from, then removed) waits for that sync; the switch itself never did.
+    await _catalogSyncs[accounts.dbPath(id)];
     await accounts.remove(id);
     _changed();
   }
@@ -319,29 +370,56 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (id != null) await removeAccount(id);
   }
 
+  /// Refreshes the active playlist's catalog on a background isolate.
+  /// Everything is captured up front (account, database, path): if the
+  /// user switches playlist mid-sync, the sync keeps writing only to its
+  /// own database file and the completion touches UI state, ticks and
+  /// alerts only when that playlist is the active one again.
   Future<void> refreshCatalog() async {
     final acc = account;
-    if (acc == null || sync.value.running) return;
+    if (acc == null || _catalogSyncs.containsKey(db.path)) return;
+    final syncDb = db;
+    final path = db.path;
+    final accountId = activeAccount?.id;
+    bool isCurrent() => activeAccount?.id == accountId && db.path == path;
     sync.value = const SyncState(running: true);
     final finished = Completer<void>();
-    _catalogSyncDone = finished.future;
+    _catalogSyncs[path] = finished.future;
+    var failed = false;
     try {
-      final before = _followedStamps();
-      await runCatalogSync(db.path, acc);
-      db.setKv('synced_at', '${DateTime.now().millisecondsSinceEpoch}');
-      sync.value = const SyncState();
-      if (before != null && account == acc) _alertNewEpisodes(before);
+      final before = _followedStamps(syncDb);
+      await runCatalogSync(path, acc);
+      final stamp = '${DateTime.now().millisecondsSinceEpoch}';
+      if (isCurrent()) {
+        db.setKv('synced_at', stamp);
+        sync.value = const SyncState();
+        if (before != null) _alertNewEpisodes(before);
+      } else if (File(path).existsSync()) {
+        // Still record the sync in its own database so returning to this
+        // playlist doesn't immediately re-sync. The handle is kept alive
+        // until the sync lands by _closeLater; a deleted playlist's file
+        // is gone and skipped.
+        try {
+          syncDb.setKv('synced_at', stamp);
+        } catch (_) {}
+      }
     } catch (e) {
-      sync.value = SyncState(error: '$e');
+      failed = true;
+      if (isCurrent()) sync.value = SyncState(error: '$e');
     }
-    catalogTick.value++;
+    if (identical(_catalogSyncs[path], finished.future)) _catalogSyncs.remove(path);
+    if (isCurrent()) {
+      catalogTick.value++;
+      // Success: arm for the next staleness deadline. Failure: back off
+      // instead of retrying a dead provider in a tight loop.
+      _scheduleCatalogRefresh(failed ? const Duration(minutes: 15) : null);
+    }
     finished.complete();
-    _catalogSyncDone = null;
   }
 
-  Map<int, int>? _followedStamps() {
+  Map<int, int>? _followedStamps(Db d) {
     try {
-      return followedSeriesStamps(db);
+      return followedSeriesStamps(d);
     } catch (_) {
       return null;
     }
@@ -351,7 +429,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// that got new episodes (Settings > Playback can turn it off).
   void _alertNewEpisodes(Map<int, int> before) {
     if (db.getKv('new_episode_alerts') == '0') return;
-    final after = _followedStamps();
+    final after = _followedStamps(db);
     if (after == null) return;
     final ids = seriesWithNewEpisodes(before, after);
     if (ids.isEmpty) return;
@@ -581,4 +659,64 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void bumpProgress() => progressTick.value++;
+
+  /// Programme reminders (guide bell): there is no OS scheduler in the app,
+  /// so a one-shot timer arms for the next reminder's start-minus-lead
+  /// (see idle_timers.dart), plus a check on launch/foreground. No timer
+  /// exists at all while no reminder is pending. A reminder fires once, up
+  /// to 2 minutes before the programme starts; one missed by more than 30
+  /// minutes (app was closed) is retired silently instead of notifying
+  /// late. Call after toggling a reminder so the arm follows the list.
+  void armReminders() {
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    if (activeAccount == null) return; // reminders live in a playlist db
+    _checkReminders();
+    List<Map<String, dynamic>> list;
+    try {
+      list = prefs.reminders;
+    } catch (_) {
+      return; // prefs not bound yet
+    }
+    final delay = nextReminderDelay(list, DateTime.now());
+    if (delay != null) _reminderTimer = Timer(delay, armReminders);
+  }
+
+  void _checkReminders() {
+    List<Map<String, dynamic>> list;
+    try {
+      list = prefs.reminders;
+    } catch (_) {
+      return; // prefs not bound yet
+    }
+    if (list.isEmpty) return;
+    final now = DateTime.now();
+    var changed = false;
+    for (final r in list) {
+      if (r['done'] == true) continue;
+      final startMs = (r['start'] as num?)?.toInt();
+      if (startMs == null) continue;
+      final start = DateTime.fromMillisecondsSinceEpoch(startMs);
+      if (start.isAfter(now.add(reminderLead))) continue;
+      r['done'] = true;
+      changed = true;
+      if (start.isBefore(now.subtract(const Duration(minutes: 30)))) continue;
+      if (!(Platform.isMacOS || Platform.isWindows)) continue;
+      final ar = locale.languageCode == 'ar';
+      final channel = '${r['channelTitle'] ?? ''}';
+      try {
+        final n = LocalNotification(
+          title: ar ? 'بيبدأ دلوقتي' : 'Starting now',
+          body: channel.isEmpty ? '${r['title']}' : '${r['title']} · $channel',
+        );
+        unawaited(n.show());
+      } catch (_) {}
+    }
+    if (changed) prefs.reminders = list;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) armReminders();
+  }
 }

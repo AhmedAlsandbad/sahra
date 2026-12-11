@@ -51,6 +51,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late PlayRequest current;
   final List<StreamSubscription<dynamic>> _subs = [];
   Timer? _saveTimer;
+  String? _lastSavedKey;
+  int _lastSavedPosMs = -1;
   Timer? _zapTimer;
   late final AppLifecycleListener _lifecycle;
   late final NowPlayingSession _nowPlaying;
@@ -139,7 +141,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
-    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false));
+    _saveTimer = Timer.periodic(Duration(seconds: 10), (_) => _save(notify: false, autosave: true));
 
     // macOS: media keys / AirPods / Control Center + no display sleep.
     _nowPlaying = NowPlayingSession(
@@ -697,15 +699,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// player or the app at any moment keeps your place.
   /// [notify] refreshes the pages behind the player; the 10-second autosave
   /// skips it so home / details never rebuild while video is playing.
-  void _save({bool forceWatched = false, bool notify = true}) {
+  void _save({bool forceWatched = false, bool notify = true, bool autosave = false}) {
     final r = current;
     if (r.isLive || !_ready || (_ended && !forceWatched)) return;
+    // The periodic autosave is only a checkpoint: pausing already saves
+    // (see _onPlaying), so skip the SQLite write while paused or when the
+    // position hasn't moved since the last save. Explicit saves (pause,
+    // seek, close, lifecycle) always go through.
+    if (autosave && !player.state.playing) return;
     final pos = player.state.position.inMilliseconds;
     final dur = player.state.duration.inMilliseconds;
     if (dur <= 0 || (pos < 5000 && !forceWatched)) return;
 
     final watched = forceWatched || pos / dur >= ProgressRepo.watchedThreshold;
     final key = r.isEpisode ? episodeKey(r.id) : movieKey(r.id);
+    if (autosave && key == _lastSavedKey && pos == _lastSavedPosMs) return;
     app.progress.save(ProgressEntry(
       key: key,
       kind: r.isEpisode ? 'episode' : 'movie',
@@ -722,6 +730,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       watched: watched,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     ));
+    _lastSavedKey = key;
+    _lastSavedPosMs = watched ? dur : pos;
 
     if (watched && !_markedWatched) {
       _markedWatched = true;

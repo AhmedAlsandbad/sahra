@@ -14,10 +14,13 @@ class CatalogRepo {
   bool get isEmpty =>
       db.raw.select('SELECT 1 FROM items LIMIT 1').isEmpty;
 
+  /// A catalog older than this refreshes itself (while nothing is playing).
+  static const staleAfter = Duration(hours: 6);
+
   bool get isStale {
-    final at = int.tryParse(db.getKv('synced_at') ?? '');
+    final at = syncedAt;
     if (at == null) return true;
-    return DateTime.now().millisecondsSinceEpoch - at > const Duration(hours: 6).inMilliseconds;
+    return DateTime.now().difference(at) > staleAfter;
   }
 
   DateTime? get syncedAt {
