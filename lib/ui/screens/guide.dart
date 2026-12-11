@@ -56,8 +56,10 @@ class _GuideScreenState extends State<GuideScreen> {
   static String reminderKey(int channelId, EpgProgram p) => 'epg:$channelId:${p.start.millisecondsSinceEpoch}';
 
   // Hover a channel for a moment to see it playing, muted, in a corner tile.
+  // Notifier, not setState: starting/stopping the preview must not rebuild
+  // the whole guide (100 rows of programme cells).
   final PreviewPlayer _preview = PreviewPlayer(idle: const Duration(minutes: 3));
-  MediaItem? _previewChannel;
+  final ValueNotifier<MediaItem?> _previewChannel = ValueNotifier(null);
   Timer? _hoverTimer;
   Timer? _previewKeepAlive;
   int _maxConnections = 1;
@@ -68,6 +70,17 @@ class _GuideScreenState extends State<GuideScreen> {
   final _h = ScrollController();
   bool _syncing = false;
 
+  /// Horizontal windowing: programme cells are only built for the slice
+  /// of the 9-hour timeline near the viewport. The offset is bucketed
+  /// (~300px steps) so rows rebuild on bucket changes, not per pixel.
+  static const _bucketPx = 300.0;
+  final ValueNotifier<int> _hBucket = ValueNotifier(0);
+
+  void _onHScroll() {
+    final bucket = (_h.offset / _bucketPx).floor();
+    if (bucket != _hBucket.value) _hBucket.value = bucket;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -77,7 +90,7 @@ class _GuideScreenState extends State<GuideScreen> {
     _reloadPrograms();
     _vLeft.addListener(() => _sync(_vLeft, _vRight));
     _vRight.addListener(() => _sync(_vRight, _vLeft));
-    _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
+    _h.addListener(_onHScroll);
     _load();
     if (_previewEnabled) {
       app.maxConnections().then((n) => _maxConnections = n);
@@ -93,7 +106,7 @@ class _GuideScreenState extends State<GuideScreen> {
       _hoverTimer = Timer(const Duration(milliseconds: 350), _stopPreview);
       return;
     }
-    if (ch.id == _previewChannel?.id) {
+    if (ch.id == _previewChannel.value?.id) {
       // Same channel, but the preview may have idle-expired under a
       // stationary cursor: reopen instead of leaving a dead tile.
       if (!_preview.isOpen) _startPreview(ch);
@@ -104,14 +117,14 @@ class _GuideScreenState extends State<GuideScreen> {
 
   void _startPreview(MediaItem ch) {
     if (!mounted || !_previewAllowed || app.account == null) return;
-    setState(() => _previewChannel = ch);
+    _previewChannel.value = ch;
     unawaited(_preview.open(app.api.liveUrl(ch.id), live: true));
     // While the tile is on screen, keep it alive: touch well inside the
     // 3-minute idle window, and reopen if it expired anyway (e.g. the
     // open failed) so the tile never sits dead under the cursor.
     _previewKeepAlive?.cancel();
     _previewKeepAlive = Timer.periodic(const Duration(seconds: 30), (_) {
-      final current = _previewChannel;
+      final current = _previewChannel.value;
       if (!mounted || current == null) return;
       if (_preview.isOpen) {
         _preview.touch();
@@ -124,8 +137,8 @@ class _GuideScreenState extends State<GuideScreen> {
   void _stopPreview() {
     _previewKeepAlive?.cancel();
     _previewKeepAlive = null;
-    if (_previewChannel == null) return;
-    if (mounted) setState(() => _previewChannel = null);
+    if (_previewChannel.value == null) return;
+    _previewChannel.value = null;
     unawaited(_preview.close());
   }
 
@@ -134,8 +147,8 @@ class _GuideScreenState extends State<GuideScreen> {
     _hoverTimer?.cancel();
     _previewKeepAlive?.cancel();
     _previewKeepAlive = null;
-    if (_previewChannel != null || _preview.isOpen) {
-      setState(() => _previewChannel = null);
+    if (_previewChannel.value != null || _preview.isOpen) {
+      _previewChannel.value = null;
       await _preview.close();
       // One-connection accounts: give the provider a moment to drop the
       // preview's stream, so the real one isn't refused as a second viewer.
@@ -390,6 +403,8 @@ class _GuideScreenState extends State<GuideScreen> {
     _hoverTimer?.cancel();
     _previewKeepAlive?.cancel();
     _preview.dispose();
+    _previewChannel.dispose();
+    _hBucket.dispose();
     _vLeft.dispose();
     _vRight.dispose();
     _h.dispose();
@@ -522,7 +537,9 @@ class _GuideScreenState extends State<GuideScreen> {
             ),
             // ---- timeline
             Expanded(
-              child: SingleChildScrollView(
+              child: LayoutBuilder(builder: (context, constraints) {
+                final viewportW = constraints.maxWidth;
+                return SingleChildScrollView(
                 controller: _h,
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
@@ -553,24 +570,36 @@ class _GuideScreenState extends State<GuideScreen> {
                         ]),
                       ),
                       Expanded(
-                        child: ListView.builder(
-                          controller: _vRight,
-                          itemExtent: _rowH,
-                          itemCount: _channels.length,
-                          itemBuilder: (c, i) => MouseRegion(
-                            onEnter: (_) => _hover(_channels[i]),
-                            onExit: (_) => _hover(null),
-                            child: _ProgramRow(
-                              channel: _channels[i],
-                              programs: _programs[_channels[i].id] ?? const [],
-                              x: _x,
-                              from: _from,
-                              to: _to,
-                              now: now,
-                              reminderKeys: _reminderKeys,
-                              onTapProgram: (p) => _tapProgram(_channels[i], p),
-                            ),
-                          ),
+                        // Rebuilds only when the horizontal bucket changes;
+                        // each row then builds just the cells intersecting
+                        // the viewport slice (plus a bucket of margin).
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _hBucket,
+                          builder: (context, bucket, _) {
+                            final viewLeft = bucket * _bucketPx - _bucketPx;
+                            final viewRight = bucket * _bucketPx + _bucketPx + viewportW + _bucketPx;
+                            return ListView.builder(
+                              controller: _vRight,
+                              itemExtent: _rowH,
+                              itemCount: _channels.length,
+                              itemBuilder: (c, i) => MouseRegion(
+                                onEnter: (_) => _hover(_channels[i]),
+                                onExit: (_) => _hover(null),
+                                child: _ProgramRow(
+                                  channel: _channels[i],
+                                  programs: _programs[_channels[i].id] ?? const [],
+                                  x: _x,
+                                  from: _from,
+                                  to: _to,
+                                  now: now,
+                                  viewLeft: viewLeft,
+                                  viewRight: viewRight,
+                                  reminderKeys: _reminderKeys,
+                                  onTapProgram: (p) => _tapProgram(_channels[i], p),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ]),
@@ -605,7 +634,8 @@ class _GuideScreenState extends State<GuideScreen> {
                     ),
                   ]),
                 ),
-              ),
+                );
+              }),
             ),
           ],
         ),
@@ -613,19 +643,23 @@ class _GuideScreenState extends State<GuideScreen> {
         PositionedDirectional(
           end: 20,
           bottom: 20,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            child: _previewChannel == null
-                ? const SizedBox.shrink()
-                : _PreviewTile(
-                    key: ValueKey(_previewChannel!.id),
-                    channel: _previewChannel!,
-                    preview: _preview,
-                    now: app.epg.forChannel(_previewChannel!.id, now, now.add(const Duration(minutes: 1))),
-                    onEnter: () => _hoverTimer?.cancel(),
-                    onExit: () => _hover(null),
-                    onTap: () => _play(_previewChannel!),
-                  ),
+          // Only this tile rebuilds when the hover preview starts/stops.
+          child: ValueListenableBuilder<MediaItem?>(
+            valueListenable: _previewChannel,
+            builder: (context, previewChannel, _) => AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: previewChannel == null
+                  ? const SizedBox.shrink()
+                  : _PreviewTile(
+                      key: ValueKey(previewChannel.id),
+                      channel: previewChannel,
+                      preview: _preview,
+                      now: app.epg.forChannel(previewChannel.id, now, now.add(const Duration(minutes: 1))),
+                      onEnter: () => _hoverTimer?.cancel(),
+                      onExit: () => _hover(null),
+                      onTap: () => _play(previewChannel),
+                    ),
+            ),
           ),
         ),
         ])),
@@ -800,6 +834,11 @@ class _ProgramRow extends StatelessWidget {
   final DateTime from;
   final DateTime to;
   final DateTime now;
+
+  /// Horizontal slice (timeline px) worth building cells for: the
+  /// viewport plus margin, bucketed by the parent.
+  final double viewLeft;
+  final double viewRight;
   final Set<String> reminderKeys;
   final void Function(EpgProgram) onTapProgram;
 
@@ -810,6 +849,8 @@ class _ProgramRow extends StatelessWidget {
     required this.from,
     required this.to,
     required this.now,
+    required this.viewLeft,
+    required this.viewRight,
     required this.reminderKeys,
     required this.onTapProgram,
   });
@@ -831,6 +872,9 @@ class _ProgramRow extends StatelessWidget {
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: kStroke))),
       child: Stack(children: [
         for (final p in programs)
+          // Windowed: skip cells entirely outside the viewport slice.
+          if (x(p.end.isAfter(to) ? to : p.end) > viewLeft &&
+              x(p.start.isBefore(from) ? from : p.start) < viewRight)
           Positioned(
             left: x(p.start.isBefore(from) ? from : p.start),
             width: (x(p.end.isAfter(to) ? to : p.end) - x(p.start.isBefore(from) ? from : p.start)).clamp(2, 100000).toDouble(),
