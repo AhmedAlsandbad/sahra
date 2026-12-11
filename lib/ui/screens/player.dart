@@ -95,7 +95,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int? _introStartMs;
   int? _introEndMs;
   int _lastPosMs = 0;
-  int _naturalTicks = 0;
+  int _naturalMs = 0;
+  // _onPosition throttle (~4 Hz): raw position is tracked per emission,
+  // the expensive checks run at most every 250 ms (jumps/transitions
+  // always run immediately).
+  final Stopwatch _positionClock = Stopwatch()..start();
+  int _lastPositionProcessMs = -1000;
+  int _lastProcessedPosMs = 0;
   bool _showSkip = false;
   bool _showNext = false;
   bool _showCredits = false;
@@ -148,6 +154,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // Picture / sound controls
   bool _panel = false;
   bool _tracksOpen = false;
+  // Tracks/volume changes rebuild only the panel / volume control via
+  // these notifiers, never the whole player screen.
+  final ValueNotifier<int> _tracksTick = ValueNotifier(0);
+  late final ValueNotifier<double> _volumeListenable = ValueNotifier(_volume);
   late double _brightness = double.tryParse(app.db.getKv('player_brightness') ?? '') ?? 0;
   late double _volume = double.tryParse(app.db.getKv('player_volume') ?? '') ?? 100;
   double _unmuteVolume = 100;
@@ -183,12 +193,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
     _subs.add(player.stream.tracks.listen((_) {
-      if (mounted && (_panel || _tracksOpen)) setState(() {});
+      // Panel-local: bump a tick the open popover/panel listens to; no setState.
+      _tracksTick.value++;
     }));
     _subs.add(player.stream.volume.listen((v) {
       if (_volume > 100 && v >= 100) return; // boosted volume is set through mpv
       _volume = v;
-      if (mounted && _panel) setState(() {});
+      if (_volumeListenable.value != v) _volumeListenable.value = v;
     }));
     _subs.add(player.stream.completed.listen((done) {
       if (done) _onCompleted();
@@ -631,8 +642,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _ended = false;
     _autoplayCancelled = false;
     _ready = false;
-    _naturalTicks = 0;
+    _naturalMs = 0;
     _lastPosMs = 0;
+    _lastProcessedPosMs = 0;
+    _lastPositionProcessMs = -1000;
     _autoSkipped = false;
     _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
     _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
@@ -828,7 +841,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _poke();
       } else {
         _hideTimer?.cancel();
-        setState(() => _chrome = true);
+        _chromeUnmountTimer?.cancel();
+        setState(() {
+          _chrome = true;
+          _chromeMounted = true;
+        });
       }
     }
     if (!_ready) return;
@@ -848,29 +865,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _onPosition(Duration d) {
     if (!mounted) return;
+    final pos = d.inMilliseconds;
+    final prevRaw = _lastPosMs;
+    _lastPosMs = pos;
+    final rawDelta = pos - prevRaw;
+    // Transitions bypass the throttle: seeks/jumps, live recovery, and
+    // crossing a skip-intro / credits / up-next boundary.
+    var transition = rawDelta < 0 || rawDelta > 2000 || (current.isLive && _live.recovering);
+    if (!transition && current.isEpisode && _ready && !_ended) {
+      // No allocation here: this runs per position emission.
+      final introEnd = _introEndMs;
+      final creditsAt = _creditsStartMs;
+      final dur = player.state.duration.inMilliseconds;
+      transition =
+          (introEnd != null &&
+              ((prevRaw < (_introStartMs ?? 0) && pos >= (_introStartMs ?? 0)) ||
+                  (prevRaw < introEnd && pos >= introEnd))) ||
+          (creditsAt != null && prevRaw < creditsAt && pos >= creditsAt) ||
+          (dur > 0 && prevRaw < dur - 15000 && pos >= dur - 15000);
+    }
+    final nowMs = _positionClock.elapsedMilliseconds;
+    if (!transition && nowMs - _lastPositionProcessMs < 250) return;
+    _lastPositionProcessMs = nowMs;
+
     if (current.isLive) {
       final wasRecovering = _live.recovering;
+      // DateTime allocated at most ~4x/s here, not per position emission.
       _live.onPosition(d, DateTime.now());
       if (wasRecovering != _live.recovering) setState(() {});
     }
-    final pos = d.inMilliseconds;
-    final prev = _lastPosMs;
-    _lastPosMs = pos;
+    final prev = _lastProcessedPosMs;
+    _lastProcessedPosMs = pos;
     if (!_ready || _ended || !current.isEpisode) return;
 
     final delta = pos - prev;
     if (delta >= 0 && delta < 2000) {
-      _naturalTicks++;
-    } else if (_naturalTicks > 20 &&
+      _naturalMs += delta;
+    } else if (_naturalMs >= 3000 &&
         prev < _introWindowMs &&
         delta >= 15000 &&
         delta <= 200000 &&
         current.seriesId != null) {
       // User manually jumped over the opening: learn it for this show.
       _learnIntro(prev, pos);
-      _naturalTicks = 0;
+      _naturalMs = 0;
     } else {
-      _naturalTicks = 0;
+      _naturalMs = 0;
     }
 
     final dur = player.state.duration.inMilliseconds;
@@ -912,7 +952,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _skipIntro() async {
     final target = _introEndMs;
     if (target == null) return; // known timing only, never a guessed jump
-    _naturalTicks = 0;
+    _naturalMs = 0;
     await player.seek(Duration(milliseconds: target));
   }
 
@@ -1149,6 +1189,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _episodesOpen = false;
       _panel = false;
     });
+    _nowPlaying.notifyItemChanged();
     _open(current);
   }
 
@@ -1190,6 +1231,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _stats.dispose();
     _reconnectInSec.dispose();
     _hideTimer?.cancel();
+    _chromeUnmountTimer?.cancel();
+    _tracksTick.dispose();
+    _volumeListenable.dispose();
     _episodeScroll.dispose();
     _epgTimer?.cancel();
     _save();
@@ -1255,6 +1299,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reconnectTimer = null;
     _live.start(DateTime.now());
     setState(() => current = next);
+    _nowPlaying.notifyItemChanged();
     _showZapBanner();
     // Invalidate the old session immediately, then open only the last channel
     // when several navigation keys arrive together.
@@ -1478,12 +1523,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: StreamBuilder<Duration>(
-              stream: player.stream.position,
-              initialData: player.state.position,
+            child: StreamBuilder<int>(
+              stream: player.stream.position.map((d) => d.inSeconds).distinct(),
+              initialData: player.state.position.inSeconds,
               builder: (_, snap) {
                 final d = player.state.duration.inMilliseconds;
-                final v = d <= 0 ? 0.0 : ((snap.data ?? Duration.zero).inMilliseconds / d).clamp(0.0, 1.0);
+                final v = d <= 0 ? 0.0 : (((snap.data ?? 0) * 1000) / d).clamp(0.0, 1.0);
                 return LinearProgressIndicator(value: v, minHeight: 3, color: kAccent, backgroundColor: const Color(0x33FFFFFF));
               },
             ),
@@ -1551,11 +1596,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Positioned(
                 left: 12,
                 bottom: 10,
-                child: StreamBuilder<Duration>(
-                  stream: player.stream.position,
-                  initialData: player.state.position,
+                child: StreamBuilder<int>(
+                  stream: player.stream.position.map((d) => d.inSeconds).distinct(),
+                  initialData: player.state.position.inSeconds,
                   builder: (_, snap) {
-                    final rem = player.state.duration - (snap.data ?? Duration.zero);
+                    final rem = player.state.duration - Duration(seconds: snap.data ?? 0);
                     return Text('-${fmtClock(rem.isNegative ? 0 : rem.inMilliseconds)}',
                         style: const TextStyle(color: kOnMedia, fontSize: 12, fontWeight: FontWeight.w700));
                   },
@@ -1891,6 +1936,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _setVolume(double v, {bool flash = true}) async {
     _volume = v.clamp(0, 200).toDouble();
+    if (_volumeListenable.value != _volume) _volumeListenable.value = _volume;
     app.db.setKv('player_volume', '${_volume.round()}');
     if (_volume <= 100) {
       await player.setVolume(_volume);
@@ -1903,9 +1949,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted) return;
     if (flash) {
       _flashLevel(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, '${_volume.round()}%', _volume / 100);
-    } else {
-      setState(() {});
     }
+    // No setState: chrome volume + panel listen to _volumeListenable.
   }
 
   // --------------------------------------------------- picture / subtitles
@@ -1984,6 +2029,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       current = next;
       _channelsOpen = false;
     });
+    _nowPlaying.notifyItemChanged();
     _showZapBanner();
     _open(next);
   }
@@ -1994,6 +2040,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (prev == null || !current.isLive) return;
     _previousChannel = current;
     setState(() => current = prev);
+    _nowPlaying.notifyItemChanged();
     _showZapBanner();
     _open(prev);
   }
@@ -2002,6 +2049,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   // Chrome (controls) visibility: auto-hide with the mouse cursor.
   bool _chrome = true;
+  // Chrome subtree stays mounted only while visible or fading out
+  // (220 ms); once the fade completes it unmounts so idle playback
+  // carries no chrome widgets, listeners or semantics. Reappearing
+  // is instant (no fade-in) on mouse move / key / pause / panel.
+  bool _chromeMounted = true;
+  Timer? _chromeUnmountTimer;
   Timer? _hideTimer;
   bool _episodesOpen = false;
   final _episodeScroll = ScrollController(keepScrollOffset: false);
@@ -2070,12 +2123,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   bool get _anyPanel => _panel || _tracksOpen || _episodesOpen || _channelsOpen;
 
+  void _scheduleChromeUnmount() {
+    _chromeUnmountTimer?.cancel();
+    _chromeUnmountTimer = Timer(const Duration(milliseconds: 240), () {
+      if (!mounted) return;
+      final showUi = _chrome || _anyPanel || !player.state.playing;
+      final showEnding = _ended && current.isEpisode;
+      if ((!showUi || showEnding) && _chromeMounted) {
+        setState(() => _chromeMounted = false);
+      }
+    });
+  }
+
   void _poke() {
     _hideTimer?.cancel();
-    if (!_chrome) setState(() => _chrome = true);
+    _chromeUnmountTimer?.cancel();
+    if (!_chrome || !_chromeMounted) {
+      setState(() {
+        _chrome = true;
+        _chromeMounted = true;
+      });
+    }
     _hideTimer = Timer(const Duration(seconds: 3), () {
       if (!mounted || _anyPanel || _scrubDrag.value != null) return;
-      if (player.state.playing) setState(() => _chrome = false);
+      if (player.state.playing) {
+        setState(() => _chrome = false);
+        _scheduleChromeUnmount();
+      }
     });
   }
 
@@ -2090,8 +2164,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return;
     }
     _hideTimer?.cancel();
-    setState(() => _chrome = !_chrome);
-    if (_chrome) _poke();
+    setState(() {
+      _chrome = !_chrome;
+      if (_chrome) _chromeMounted = true;
+    });
+    if (_chrome) {
+      _poke();
+    } else {
+      _scheduleChromeUnmount();
+    }
   }
 
   String _speedKey(PlayRequest r) =>
@@ -2168,6 +2249,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       current = r;
       _episodesOpen = false;
     });
+    _nowPlaying.notifyItemChanged();
     _open(r);
   }
 
@@ -2269,14 +2351,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                   // Transient feedback: play/pause pulse, seek ripple, level bars.
                   IgnorePointer(child: _FeedbackLayer(_feedback)),
-                  IgnorePointer(
-                    ignoring: !showUi || showEnding,
-                    child: AnimatedOpacity(
-                      opacity: showUi && !showEnding ? 1 : 0,
-                      duration: const Duration(milliseconds: 220),
-                      child: _chromeLayer(context, s),
+                  if (_chromeMounted || showUi)
+                    IgnorePointer(
+                      ignoring: !showUi || showEnding,
+                      child: ExcludeSemantics(
+                        excluding: !showUi || showEnding,
+                        child: AnimatedOpacity(
+                          opacity: showUi && !showEnding ? 1 : 0,
+                          // Instant reappear; only the fade-out animates.
+                          duration: showUi && !showEnding
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          onEnd: () {
+                            if (mounted &&
+                                (!showUi || showEnding) &&
+                                _chromeMounted) {
+                              setState(() => _chromeMounted = false);
+                            }
+                          },
+                          child: _chromeLayer(context, s),
+                        ),
+                      ),
                     ),
-                  ),
                   if (_toast != null)
                     Align(
                       alignment: const Alignment(0, -0.55),
@@ -2364,6 +2460,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       bottom: 16,
                       child: _TracksPanel(
                         player: player,
+                        tracksTick: _tracksTick,
                         isLive: current.isLive,
                         speed: current.isLive ? null : _speed,
                         onSpeed: _setSpeed,
@@ -2388,7 +2485,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       end: 24,
                       bottom: 16,
                       child: _ControlsPanel(
-                        volume: _volume,
+                        volumeListenable: _volumeListenable,
                         brightness: _brightness,
                         onPictureSize: _cycleFit,
                         onPictureInPicture: _desktop ? () {
@@ -2703,12 +2800,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1),
                       tip: s.ar ? 'القناة التالية' : 'Next channel'),
                 ],
-                _VolumeControl(
-                  volume: _volume,
-                  expandAlways: !_desktop,
-                  muteTip: '${_volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')} (M)',
-                  onMute: () { _toggleMute(); _poke(); },
-                  onChanged: (v) { _setVolume(v, flash: false); _poke(); },
+                ValueListenableBuilder<double>(
+                  valueListenable: _volumeListenable,
+                  builder: (_, volume, __) => _VolumeControl(
+                    volume: volume,
+                    expandAlways: !_desktop,
+                    muteTip: '${volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')} (M)',
+                    onMute: () { _toggleMute(); _poke(); },
+                    onChanged: (v) { _setVolume(v, flash: false); _poke(); },
+                  ),
                 ),
                 if (!r.isLive && !compact)
                   StreamBuilder<int>(
@@ -3628,6 +3728,9 @@ class _OverlayButton extends StatelessWidget {
 /// preview line, and a finer speed chip row.
 class _TracksPanel extends StatelessWidget {
   final Player player;
+  // Panel-local listening: track changes rebuild only this popover,
+  // never the whole player screen.
+  final ValueNotifier<int> tracksTick;
   final bool isLive;
   final double? speed;
   final ValueChanged<double> onSpeed;
@@ -3646,6 +3749,7 @@ class _TracksPanel extends StatelessWidget {
 
   const _TracksPanel({
     required this.player,
+    required this.tracksTick,
     required this.isLive,
     required this.speed,
     required this.onSpeed,
@@ -3714,7 +3818,12 @@ class _TracksPanel extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: tracksTick,
+        builder: (context, _, __) => _buildPanel(context),
+      );
+
+  Widget _buildPanel(BuildContext context) {
     final s = S.of(context);
     final ar = s.ar;
     final tracks = player.state.tracks;
@@ -3980,7 +4089,9 @@ class _TracksPanel extends StatelessWidget {
 /// Tune panel: picture & sound advanced controls (audio/subtitle tracks
 /// live in [_TracksPanel] now).
 class _ControlsPanel extends StatelessWidget {
-  final double volume;
+  // Panel-local listening: volume changes rebuild only this row,
+  // never the whole player screen.
+  final ValueNotifier<double> volumeListenable;
   final double brightness;
   final ValueChanged<double> onVolume;
   final ValueChanged<double> onBrightness;
@@ -3991,7 +4102,7 @@ class _ControlsPanel extends StatelessWidget {
   final ValueChanged<double> onAudioDelay;
 
   const _ControlsPanel({
-    required this.volume,
+    required this.volumeListenable,
     required this.brightness,
     required this.onPictureSize,
     required this.onPictureInPicture,
@@ -4048,21 +4159,24 @@ class _ControlsPanel extends StatelessWidget {
                 onTap: onPictureInPicture,
               ),
             label(ar ? 'مستوى الصوت' : 'Volume'),
-            Row(children: [
-              IconButton(
-                onPressed: () => onVolume(volume > 0 ? 0 : 100),
-                icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
-              ),
-              Expanded(
-                child: Slider(
-                  value: volume.clamp(0, 200).toDouble(),
-                  max: 200,
-                  activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
-                  onChanged: onVolume,
+            ValueListenableBuilder<double>(
+              valueListenable: volumeListenable,
+              builder: (_, volume, __) => Row(children: [
+                IconButton(
+                  onPressed: () => onVolume(volume > 0 ? 0 : 100),
+                  icon: Icon(volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded),
                 ),
-              ),
-              SizedBox(width: 44, child: Text('${volume.round()}%')),
-            ]),
+                Expanded(
+                  child: Slider(
+                    value: volume.clamp(0, 200).toDouble(),
+                    max: 200,
+                    activeColor: volume > 100 ? const Color(0xFFFF8A3D) : kAccent,
+                    onChanged: onVolume,
+                  ),
+                ),
+                SizedBox(width: 44, child: Text('${volume.round()}%')),
+              ]),
+            ),
             label(ar ? 'الإضاءة' : 'Brightness'),
             Row(children: [
               IconButton(
