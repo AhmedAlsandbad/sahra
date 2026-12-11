@@ -20,13 +20,22 @@ class DominantColor {
     if (_cache.length >= 256) _cache.remove(_cache.keys.first);
     final result = _compute(url);
     _cache[url] = result;
+    // Don't memoise failures: a transient network/decode error would pin
+    // the ambient tint to null for the whole session. Evict so a later
+    // visit retries (the image layer negative-caches dead links itself).
+    result.then((color) {
+      if (color == null && identical(_cache[url], result)) _cache.remove(url);
+    }).ignore();
     return result;
   }
 
   static Future<Color?> _compute(String url) async {
     try {
       final bytes = await DiskCachedImage.bytesOf(url);
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 24);
+      // A 24px tint never justifies decoding a huge payload; absurdly large
+      // artwork (or a mislabelled file) is skipped rather than decoded.
+      if (bytes.length > 12 * 1024 * 1024) return null;
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 24, targetHeight: 24);
       try {
         final frame = await codec.getNextFrame();
         try {

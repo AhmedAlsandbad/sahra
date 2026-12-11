@@ -74,7 +74,7 @@ class DetailHeader extends StatelessWidget {
                     boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 28, offset: Offset(0, 12))],
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: NetImage(poster, decodeWidth: 340, fallbackText: title),
+                  child: NetImage(poster, decodeWidth: 340, fallbackText: title, filterQuality: FilterQuality.medium),
                 ),
               ),
             ),
@@ -92,6 +92,7 @@ class DetailHeader extends StatelessWidget {
                     child: NetImage(logo,
                         fit: BoxFit.contain,
                         decodeWidth: 440,
+                        filterQuality: FilterQuality.medium,
                         alignment: AlignmentDirectional.centerStart.resolve(dir)),
                   )
                 else
