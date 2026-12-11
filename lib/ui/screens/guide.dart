@@ -94,9 +94,12 @@ class _GuideScreenState extends State<GuideScreen> {
   /// Frees the preview's connection before the real player opens.
   Future<void> _play(MediaItem ch) async {
     _hoverTimer?.cancel();
-    if (_previewChannel != null) {
+    if (_previewChannel != null || _preview.isOpen) {
       setState(() => _previewChannel = null);
       await _preview.close();
+      // One-connection accounts: give the provider a moment to drop the
+      // preview's stream, so the real one isn't refused as a second viewer.
+      if (_maxConnections < 2) await Future<void>.delayed(const Duration(milliseconds: 800));
     }
     if (mounted) playLive(context, ch, list: _channels);
   }
