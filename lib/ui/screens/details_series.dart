@@ -41,6 +41,11 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   late final _preview = DetailPreview(isCurrent: () => mounted && (ModalRoute.of(context)?.isCurrent ?? false));
   Map<String, dynamic>? _details;
   List<EpisodeInfo> _episodes = const [];
+  // Derived episode lookups, rebuilt in [_apply] when episodes load, so the
+  // grid builder and season picker don't rescan [_episodes] per tile/build.
+  Map<int, int> _episodeIndex = const {};
+  Map<int, List<EpisodeInfo>> _bySeason = const {};
+  List<int> _seasons = const [];
   TmdbInfo? _tmdb;
   List<MediaItem> _related = const [];
   bool _loading = true;
@@ -83,6 +88,15 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   void _apply(Map<String, dynamic> d) {
     _details = d;
     _episodes = parseEpisodes(d);
+    _episodeIndex = {
+      for (var i = 0; i < _episodes.length; i++) _episodes[i].id: i,
+    };
+    final bySeason = <int, List<EpisodeInfo>>{};
+    for (final e in _episodes) {
+      (bySeason[e.season] ??= []).add(e);
+    }
+    _bySeason = bySeason;
+    _seasons = bySeason.keys.toList()..sort();
     app.progress.setSeriesTotal(widget.item.id, _episodes.length);
     _onTraktChanged();
     if (_episodes.isNotEmpty && (_season == null || !_episodes.any((e) => e.season == _season))) {
@@ -190,7 +204,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 40.0;
     final info = _info;
-    final seasons = _episodes.map((e) => e.season).toSet().toList()..sort();
+    final seasons = _seasons;
 
     final genre = (_tmdb?.genres.isNotEmpty ?? false)
         ? _tmdb!.genres.take(3).join(' / ')
@@ -221,17 +235,26 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               : started
                   ? '${s.resume} ${s.se(next.season, next.number)}'
                   : '${s.play} ${s.se(next.season, next.number)}';
-          final eps = _episodes.where((e) => e.season == _season).toList();
+          final eps = _bySeason[_season] ?? const <EpisodeInfo>[];
           // Providers often reuse the show poster for every episode: detect it
           // and show clean numbered tiles instead of the same image 13 times.
           final repetitive = eps.length > 2 && eps.map((e) => e.image).toSet().length <= 1;
-          final watchedCount = _episodes.where((e) => progress[e.id]?.watched ?? false).length;
+          // Per-season watched counts in one pass over all episodes, instead
+          // of rescanning the full list for every season pill.
+          final seasonDone = <int, int>{};
+          var watchedCount = 0;
+          for (final e in _episodes) {
+            if (progress[e.id]?.watched ?? false) {
+              watchedCount++;
+              seasonDone[e.season] = (seasonDone[e.season] ?? 0) + 1;
+            }
+          }
           String seasonLabel(int n) {
-            final inSeason = _episodes.where((e) => e.season == n).toList();
-            final done = inSeason.where((e) => progress[e.id]?.watched ?? false).length;
+            final total = _bySeason[n]?.length ?? 0;
+            final done = seasonDone[n] ?? 0;
             if (done == 0) return '${s.season} $n';
-            if (done == inSeason.length) return '${s.season} $n  ✓';
-            return '${s.season} $n  ($done/${inSeason.length})';
+            if (done == total) return '${s.season} $n  ✓';
+            return '${s.season} $n  ($done/$total)';
           }
 
           return CustomScrollView(
@@ -299,7 +322,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                         SectionHeader(title: s.ar ? 'الحلقات' : 'Episodes', count: _episodes.isEmpty ? null : _episodes.length),
                         if (_season != null && _episodes.isNotEmpty)
                           Builder(builder: (context) {
-                            final inSeason = _episodes.where((e) => e.season == _season).toList();
+                            final inSeason = _bySeason[_season] ?? const <EpisodeInfo>[];
                             final allDone = inSeason.every((e) => progress[e.id]?.watched ?? false);
                             return TextButton.icon(
                               onPressed: () {
@@ -376,7 +399,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                     itemCount: eps.length,
                     itemBuilder: (context, i) {
                       final e = eps[i];
-                      final idx = _episodes.indexOf(e);
+                      final idx = _episodeIndex[e.id] ?? -1;
                       final tm = _stills[_season]?[e.number];
                       return RepaintBoundary(
                         child: _EpisodeTile(

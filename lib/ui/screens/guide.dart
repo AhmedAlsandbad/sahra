@@ -538,21 +538,27 @@ class _ProgramCell extends StatelessWidget {
         if (live) Positioned(left: 0, top: 0, bottom: 0, child: Container(width: 3, color: kAccent)),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
-          child: Opacity(
-            opacity: past ? 0.5 : 1,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                BidiText(p.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, fontWeight: live ? FontWeight.w700 : FontWeight.w600, color: kText)),
-                const SizedBox(height: 2),
-                Text('${hm(p.start)} – ${hm(p.end)}',
-                    maxLines: 1, style: TextStyle(fontSize: 11.5, color: live ? kAccent : kMuted)),
-              ],
-            ),
+          // Past programmes dim via text alpha instead of an Opacity
+          // save-layer per cell; alpha-blended text over the cell
+          // background composites identically to 0.5 opacity.
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              BidiText(p.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: live ? FontWeight.w700 : FontWeight.w600,
+                      color: past ? kText.withValues(alpha: 0.5) : kText)),
+              const SizedBox(height: 2),
+              Text('${hm(p.start)} – ${hm(p.end)}',
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      color: live ? kAccent : (past ? kMuted.withValues(alpha: 0.5) : kMuted))),
+            ],
           ),
         ),
       ]),

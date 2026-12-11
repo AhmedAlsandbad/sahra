@@ -35,7 +35,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
   List<MediaItem> _items = const [];
   String _sel = _recentId;
   SortMode _sort = SortMode.recent;
-  String _folderFilter = '';
+  // Folder filter lives in a notifier listened to only by the folder list,
+  // so typing in it doesn't rebuild the poster grid.
+  final _folderFilter = ValueNotifier<String>('');
   String _itemFilter = '';
   int _version = -1;
   bool _drawer = false;
@@ -157,6 +159,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
     _filterTimer?.cancel();
     _scroll.dispose();
     _folderScroll.dispose();
+    _folderFilter.dispose();
     _itemFilterController.dispose();
     super.dispose();
   }
@@ -193,8 +196,6 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   Widget _folders(BuildContext context) {
     final s = S.of(context);
-    final f = normalizeForSearch(_folderFilter);
-    final cats = f.isEmpty ? _cats : _cats.where((c) => (_catNorm[c.id] ?? normalizeForSearch(c.name)).contains(f)).toList();
     final total = _counts.values.fold<int>(0, (a, b) => a + b);
 
     Widget tile(String id, String label, {IconData? icon, int? count}) => FolderTile(
@@ -215,7 +216,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
         child: TextField(
-          onChanged: (v) => setState(() => _folderFilter = v),
+          onChanged: (v) => _folderFilter.value = v,
           decoration: InputDecoration(
             isDense: true,
             hintText: s.filterCategories,
@@ -224,23 +225,32 @@ class _BrowseScreenState extends State<BrowseScreen> {
         ),
       ),
       Expanded(
-        child: ListView.builder(
-          controller: _folderScroll,
-          padding: const EdgeInsets.only(bottom: 24),
-          itemCount: cats.length + 3,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return tile(_recentId, s.ar ? 'أضيف حديثاً' : 'Recently added', icon: Icons.new_releases_rounded);
-            }
-            if (index == 1) return tile(_allId, s.all, icon: Icons.apps_rounded, count: total);
-            if (index == 2) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Divider(height: 1, color: kStroke),
-              );
-            }
-            final c = cats[index - 3];
-            return tile(c.id, c.title, count: _counts[c.id]);
+        child: ValueListenableBuilder<String>(
+          valueListenable: _folderFilter,
+          builder: (context, filter, _) {
+            final f = normalizeForSearch(filter);
+            final cats = f.isEmpty
+                ? _cats
+                : _cats.where((c) => (_catNorm[c.id] ?? normalizeForSearch(c.name)).contains(f)).toList();
+            return ListView.builder(
+              controller: _folderScroll,
+              padding: const EdgeInsets.only(bottom: 24),
+              itemCount: cats.length + 3,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return tile(_recentId, s.ar ? 'أضيف حديثاً' : 'Recently added', icon: Icons.new_releases_rounded);
+                }
+                if (index == 1) return tile(_allId, s.all, icon: Icons.apps_rounded, count: total);
+                if (index == 2) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    child: Divider(height: 1, color: kStroke),
+                  );
+                }
+                final c = cats[index - 3];
+                return tile(c.id, c.title, count: _counts[c.id]);
+              },
+            );
           },
         ),
       ),

@@ -39,7 +39,12 @@ class _LiveScreenState extends State<LiveScreen> {
   Set<int> _favs = {};
   String? _sel;
   List<MediaItem> _channels = const [];
-  String _folderFilter = '';
+  // Folder filter lives in a notifier listened to only by the folder list,
+  // so typing in it doesn't rebuild the channel grid.
+  final _folderFilter = ValueNotifier<String>('');
+  // Normalized category names, rebuilt with [_cats] so the folder filter
+  // doesn't re-normalize every name on every keystroke.
+  Map<String, String> _catNorm = const {};
   String _channelFilter = '';
   final _scroll = SmoothScrollController();
   final _folderScroll = SmoothScrollController();
@@ -106,6 +111,7 @@ class _LiveScreenState extends State<LiveScreen> {
         .categories(MediaKind.live)
         .where((c) => !hidden.contains('live:${c.id}'))
         .toList();
+    _catNorm = {for (final c in _cats) c.id: normalizeForSearch(c.name)};
     _counts = app.catalog.categoryCounts(MediaKind.live);
     _totalLive = app.catalog.liveCount();
     _countCache.clear();
@@ -182,6 +188,7 @@ class _LiveScreenState extends State<LiveScreen> {
   void dispose() {
     _scroll.dispose();
     _folderScroll.dispose();
+    _folderFilter.dispose();
     _filterTimer?.cancel();
     _channelFilterController.dispose();
     super.dispose();
@@ -218,8 +225,6 @@ class _LiveScreenState extends State<LiveScreen> {
 
   Widget _folders(BuildContext context) {
     final s = S.of(context);
-    final f = normalizeForSearch(_folderFilter);
-    final cats = f.isEmpty ? _cats : _cats.where((c) => normalizeForSearch(c.name).contains(f)).toList();
     final recent = app.prefs.recentLive.length;
 
     Widget tile(String id, String label, {IconData? icon, int? count}) => FolderTile(
@@ -234,7 +239,7 @@ class _LiveScreenState extends State<LiveScreen> {
       Padding(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
         child: TextField(
-          onChanged: (v) => setState(() => _folderFilter = v),
+          onChanged: (v) => _folderFilter.value = v,
           decoration: InputDecoration(
             isDense: true,
             hintText: s.filterCategories,
@@ -243,22 +248,31 @@ class _LiveScreenState extends State<LiveScreen> {
         ),
       ),
       Expanded(
-        child: ListView.builder(
-          controller: _folderScroll,
-          padding: const EdgeInsets.only(bottom: 24),
-          itemCount: cats.length + 4,
-          itemBuilder: (context, index) {
-            if (index == 0) return tile(_allId, s.ar ? 'كل القنوات' : 'All channels', icon: Icons.live_tv_rounded, count: _totalLive);
-            if (index == 1) return tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length);
-            if (index == 2) return tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent);
-            if (index == 3) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Divider(height: 1, color: kStroke),
-              );
-            }
-            final category = cats[index - 4];
-            return tile(category.id, category.title, count: _counts[category.id]);
+        child: ValueListenableBuilder<String>(
+          valueListenable: _folderFilter,
+          builder: (context, filter, _) {
+            final f = normalizeForSearch(filter);
+            final cats = f.isEmpty
+                ? _cats
+                : _cats.where((c) => (_catNorm[c.id] ?? normalizeForSearch(c.name)).contains(f)).toList();
+            return ListView.builder(
+              controller: _folderScroll,
+              padding: const EdgeInsets.only(bottom: 24),
+              itemCount: cats.length + 4,
+              itemBuilder: (context, index) {
+                if (index == 0) return tile(_allId, s.ar ? 'كل القنوات' : 'All channels', icon: Icons.live_tv_rounded, count: _totalLive);
+                if (index == 1) return tile(_favId, s.favorites, icon: Icons.star_rounded, count: _favs.length);
+                if (index == 2) return tile(_recentId, s.recentChannels, icon: Icons.history_rounded, count: recent);
+                if (index == 3) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    child: Divider(height: 1, color: kStroke),
+                  );
+                }
+                final category = cats[index - 4];
+                return tile(category.id, category.title, count: _counts[category.id]);
+              },
+            );
           },
         ),
       ),
