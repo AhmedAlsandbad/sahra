@@ -584,15 +584,15 @@ class TraktService {
     final snapshot = watchedSnapshot;
     if (snapshot == null) return null;
     _ensureWatchIndexes(snapshot);
+    return _movieWatchIndex[id];
+  }
+
   /// TMDB ids of every watched movie, for batch badge lookups.
   Set<int> get watchedMovieTmdbIds {
     final snapshot = watchedSnapshot;
     if (snapshot == null) return const {};
     _ensureWatchIndexes(snapshot);
     return _movieWatchIndex.keys.toSet();
-  }
-
-    return _movieWatchIndex[id];
   }
 
   bool movieWatched(String? tmdb) => movieWatchedAt(tmdb) != null;

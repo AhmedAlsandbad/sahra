@@ -35,9 +35,6 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   bool _autoScrolled = false;
   bool _autoScrolling = false;
   bool _userScrolled = false;
-  Map<int, int> _episodeIndex = const {};
-  Map<int, List<EpisodeInfo>> _bySeason = const {};
-  List<int> _seasons = const [];
 
   static const _rowExtent = 142.0;
 
@@ -323,7 +320,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
             if (done == 0) return '${s.season} $n';
             if (done == total) return '${s.season} $n · ✓';
             // LTR-isolate the count so RTL ordering stays "Season 2 · 3/10".
-            return '${s.season} $n · ⁦$done/$total⁩';
+            return '${s.season} $n · \u2066$done/$total\u2069';
           }
           if (wide && !_autoScrolled && started && next != null && next.season == _season && q.isEmpty) {
             _autoScrolled = true;
@@ -350,7 +347,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   actions: [
                     PlayButton(
                       label: label,
-                      progress: resumable ? nextProg!.fraction : null,
+                      progress: resumable ? nextProg.fraction : null,
                       onPressed: next == null ? null : () => _play(nextIdx, ask: false),
                     ),
                     if (resumable)

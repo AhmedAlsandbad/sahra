@@ -221,7 +221,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   actions: [
                     PlayButton(
                       label: canResume ? s.resume : s.play,
-                      progress: canResume ? saved!.fraction : null,
+                      progress: canResume ? saved.fraction : null,
                       onPressed: () => _playWith(() => _selected.id == it.id
                           ? playMovie(context, it, _details, ask: false)
                           : playMovie(context, _selected, null)),
@@ -282,7 +282,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                         ]),
                       if (canResume)
                         Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(s.minutesLeft(saved!.minutesLeft),
+                          Text(s.minutesLeft(saved.minutesLeft),
                               style: TextStyle(color: kMuted)),
                           const SizedBox(width: 6),
                           TextButton.icon(

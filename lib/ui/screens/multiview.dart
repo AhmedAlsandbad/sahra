@@ -45,7 +45,7 @@ enum _Layout {
   IconData get icon => switch (this) {
         _Layout.grid => Icons.grid_view_rounded,
         _Layout.mainSide => Icons.view_sidebar_rounded,
-        _Layout.sideBySide => Icons.view_column_2_rounded,
+        _Layout.sideBySide => Icons.vertical_split_rounded,
         _Layout.threeUp => Icons.view_column_rounded,
       };
 }
@@ -597,7 +597,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                 Icon(l.icon, size: 18, color: l == _layout ? kAccent : null),
                 const SizedBox(width: 10),
                 Text(l.label(s.ar)),
-                if (l == _layout) ...[const Spacer(), const Icon(Icons.check_rounded, size: 16, color: kAccent)],
+                if (l == _layout) ...[const Spacer(), Icon(Icons.check_rounded, size: 16, color: kAccent)],
               ]),
             ),
         ],

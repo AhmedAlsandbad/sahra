@@ -137,28 +137,17 @@ class _LiveScreenState extends State<LiveScreen> {
     final want = list.take(_epgFetched).map((m) => m.id).where((id) => !_epgCache.containsKey(id)).toList();
     if (want.isEmpty) return;
     final now = DateTime.now();
-    final from = now.millisecondsSinceEpoch;
-    final to = now.add(const Duration(hours: 8)).millisecondsSinceEpoch;
+    final to = now.add(const Duration(hours: 8));
     for (final id in want) {
       _epgCache[id] = const [];
     }
+    // One batch query per chunk via the repo (same SQL the guide uses);
+    // rows only need now/next/later, so cap at 3 programmes per channel.
     for (var i = 0; i < want.length; i += 400) {
       final chunk = want.sublist(i, i + 400 > want.length ? want.length : i + 400);
-      final rows = app.epg.db.raw.select(
-        'SELECT * FROM epg WHERE stream_id IN (${List.filled(chunk.length, '?').join(',')}) '
-        'AND stop > ? AND start < ? ORDER BY stream_id, start',
-        [...chunk, from, to],
-      );
-      for (final r in rows) {
-        final p = EpgProgram(
-          r['stream_id'] as int,
-          DateTime.fromMillisecondsSinceEpoch(r['start'] as int),
-          DateTime.fromMillisecondsSinceEpoch(r['stop'] as int),
-          r['title'] as String,
-          r['descr'] as String?,
-        );
-        final cur = _epgCache[p.streamId]!;
-        if (cur.length < 3) _epgCache[p.streamId] = [...cur, p];
+      final batch = app.epg.forChannels(chunk, now, to);
+      for (final entry in batch.entries) {
+        _epgCache[entry.key] = entry.value.take(3).toList();
       }
     }
   }

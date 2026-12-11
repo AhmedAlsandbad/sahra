@@ -138,7 +138,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel> {
                       child: Text(r.language.toUpperCase(),
                           style: TypeScale.label.copyWith(color: r.language == 'ar' ? kAccent : kText)),
                     ),
-                    title: Text('⁦${r.release}⁩', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    title: Text('\u2066${r.release}\u2069', maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                       [
                         s.ar ? '${r.downloads} تحميل' : '${r.downloads} downloads',

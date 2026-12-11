@@ -96,7 +96,7 @@ class _SahraAppState extends State<SahraApp> {
     // Rebuilt on language change only, so the menu titles follow the app
     // language without rebuilding on account/theme notifications.
     return ValueListenableBuilder<Locale>(
-      listenable: app.localeListenable,
+      valueListenable: app.localeListenable,
       builder: (_, __, child) => MacMenuBar(child: child!),
       child: materialApp,
     );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show SocketException;
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -56,7 +57,7 @@ class XtreamApi {
         ...extra,
       });
 
-  Future<List<int>> _getBytes(Map<String, String> query,
+  Future<Uint8List> _getBytes(Map<String, String> query,
       {Duration timeout = const Duration(seconds: 90)}) async {
     final res = await _client.get(_uri(query), headers: _headers).timeout(timeout);
     if (res.statusCode != 200) {

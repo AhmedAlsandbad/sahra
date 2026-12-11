@@ -348,8 +348,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 return RepaintBoundary(
                   child: PosterCard(
                     item: it,
-                    // Grid cells reach the 180pt maxCrossAxisExtent above.
-                    decodeWidth: 180,
+                    // Decode at the density's cell extent, not a fixed size.
+                    decodeWidth: _extent,
                     onTap: () => openItem(context, app.catalog.item(it.kind, it.id) ?? it),
                   ),
                 );

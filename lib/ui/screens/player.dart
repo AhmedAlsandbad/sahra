@@ -395,7 +395,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     try {
       final dynamic native = player.platform;
-      await Future.wait([
+      await Future.wait<void>([
         native.setProperty('scale', cheap ? 'bilinear' : 'spline36'),
         native.setProperty('cscale', cheap ? 'bilinear' : 'spline36'),
         native.setProperty('dscale', cheap ? 'bilinear' : 'mitchell'),
@@ -901,7 +901,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (!mounted || _closing || session != _session) return;
     try {
       final w = player.state.width, h = player.state.height;
-      final cacheSecs = double.tryParse(await prop('demuxer-cache-duration') ?? '');
       if (w != null && h != null && w > 16 && h > 16) {
         final dynamic c = controller;
         await c.setSize(width: w - 2, height: h - 2);
@@ -3251,7 +3250,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               Row(children: [
                 Text('${_currentChannelNumber}',
                     textDirection: TextDirection.ltr,
-                    style: const TextStyle(color: kAccent, fontSize: 15, fontWeight: FontWeight.w800)),
+                    style: TextStyle(color: kAccent, fontSize: 15, fontWeight: FontWeight.w800)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(current.title,
@@ -3781,20 +3780,18 @@ class _OverlayButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool primary;
 
   const _OverlayButton({
     super.key,
     required this.icon,
     required this.label,
     required this.onTap,
-    this.primary = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: primary ? Colors.white : mediaPalette.surface2.withValues(alpha: 0.85),
+      color: mediaPalette.surface2.withValues(alpha: 0.85),
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
@@ -3803,16 +3800,16 @@ class _OverlayButton extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: 22, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: primary ? Colors.white : Color(0x80FFFFFF)),
+            border: Border.all(color: const Color(0x80FFFFFF)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(macIcon(icon), color: primary ? kInk : kOnMedia),
+              Icon(macIcon(icon), color: kOnMedia),
               SizedBox(width: 10),
               Text(label,
-                  style: TextStyle(
-                    color: primary ? kInk : kOnMedia,
+                  style: const TextStyle(
+                    color: kOnMedia,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   )),
@@ -3949,7 +3946,7 @@ class _TracksPanelState extends State<_TracksPanel> {
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
-        valueListenable: tracksTick,
+        valueListenable: widget.tracksTick,
         builder: (context, _, __) => _buildPanel(context),
       );
 
@@ -3977,7 +3974,7 @@ class _TracksPanelState extends State<_TracksPanel> {
             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
             child: Row(children: [
               if (_busyKey == key)
-                const SizedBox(
+                SizedBox(
                     width: 18,
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2, color: kAccent))

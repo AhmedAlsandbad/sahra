@@ -124,12 +124,12 @@ class DiskCachedImage extends ImageProvider<DiskCachedImage> {
       final request = http.Request('GET', Uri.parse(url));
       final res = await _client.send(request).timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) {
-        unawaited(res.stream.drain<void>().ignore());
+        res.stream.drain<void>().ignore();
         throw HttpException('Image HTTP ${res.statusCode}', uri: Uri.parse(url));
       }
       final declared = res.contentLength;
       if (declared != null && declared > _maxPayloadBytes) {
-        unawaited(res.stream.drain<void>().ignore());
+        res.stream.drain<void>().ignore();
         throw HttpException('Image too large ($declared bytes)', uri: Uri.parse(url));
       }
       final type = res.headers['content-type']?.split(';').first.trim().toLowerCase();
@@ -137,11 +137,11 @@ class DiskCachedImage extends ImageProvider<DiskCachedImage> {
           type.isNotEmpty &&
           !type.startsWith('image/') &&
           type != 'application/octet-stream') {
-        unawaited(res.stream.drain<void>().ignore());
+        res.stream.drain<void>().ignore();
         throw HttpException('Image content-type $type', uri: Uri.parse(url));
       }
       if (type == 'image/svg+xml') {
-        unawaited(res.stream.drain<void>().ignore());
+        res.stream.drain<void>().ignore();
         throw HttpException('Image content-type $type', uri: Uri.parse(url));
       }
       final builder = BytesBuilder(copy: false);
