@@ -35,7 +35,7 @@ void main() {
 
   test('slider fraction skips the overlay inset and clamps', () {
     expect(sliderFraction(16, 216), 0);
-    expect(sliderFraction(116, 216), closeTo(0.5, 1e-9));
+    expect(sliderFraction(108, 216), closeTo(0.5, 1e-9));
     expect(sliderFraction(500, 216), 1);
     expect(sliderFraction(-5, 216), 0);
     expect(sliderFraction(10, 20), 0);
