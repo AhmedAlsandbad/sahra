@@ -1,15 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/layout.dart';
 import '../../core/normalize.dart';
 import '../../core/smart_names.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
+import '../../data/epg_repo.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
+import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/folder_tile.dart';
 import '../widgets/smooth_scroll.dart';
@@ -25,6 +28,10 @@ class LiveScreen extends StatefulWidget {
   @override
   State<LiveScreen> createState() => _LiveScreenState();
 }
+
+enum _LiveView { grid, list }
+
+enum _LiveSort { provider, number, name }
 
 const _favId = '__fav__';
 const _recentId = '__recent__';
@@ -53,10 +60,177 @@ class _LiveScreenState extends State<LiveScreen> {
   final Map<String, int> _countCache = {};
   Timer? _filterTimer;
 
+  // View + sort, persisted in kv (same pattern as settings toggles).
+  late _LiveView _view;
+  late _LiveSort _sort;
+
+  // Now/next EPG for list rows: batch-fetched per minute bucket, never
+  // queried per row in build. _epgFetched caps how many channels of a huge
+  // category we load up front; scrolling extends it.
+  final Map<int, List<EpgProgram>> _epgCache = {};
+  int _epgMinute = -1;
+  int _epgFetched = 0;
+  List<MediaItem> _visibleList = const [];
+
+  // Digit-entry zap (type a channel number, pause, it plays).
+  String _zapDigits = '';
+  bool _zapMiss = false;
+  Timer? _zapTimer;
+
   @override
   void initState() {
     super.initState();
+    _view = app.db.getKv('live_view') == 'list' ? _LiveView.list : _LiveView.grid;
+    _sort = switch (app.db.getKv('live_sort')) {
+      'number' => _LiveSort.number,
+      'name' => _LiveSort.name,
+      _ => _LiveSort.provider,
+    };
     _scroll.addListener(_loadMoreOnScroll);
+    _scroll.addListener(_extendEpgOnScroll);
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  void _setView(_LiveView v) {
+    if (v == _view) return;
+    app.db.setKv('live_view', v.name);
+    setState(() => _view = v);
+  }
+
+  void _setSort(_LiveSort v) {
+    if (v == _sort) return;
+    app.db.setKv('live_sort', v.name);
+    setState(() => _sort = v);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  List<ChannelGroup> _sorted(List<ChannelGroup> groups) {
+    if (_sort == _LiveSort.provider) return groups;
+    final decorated = [for (var i = 0; i < groups.length; i++) (i, groups[i])];
+    decorated.sort((a, b) {
+      final c = switch (_sort) {
+        _LiveSort.number => (a.$2.primary.channelNum ?? 1 << 30)
+            .compareTo(b.$2.primary.channelNum ?? 1 << 30),
+        _LiveSort.name => a.$2.primary.norm.compareTo(b.$2.primary.norm),
+        _LiveSort.provider => 0,
+      };
+      return c != 0 ? c : a.$1.compareTo(b.$1); // stable: provider order ties
+    });
+    return [for (final e in decorated) e.$2];
+  }
+
+  /// Batch-loads now/next for the first [_epgFetched] channels of [list]
+  /// (one IN query per 400 ids). Cached per minute; rows only read the map.
+  void _ensureEpg(List<MediaItem> list) {
+    final minute = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+    if (minute != _epgMinute) {
+      _epgMinute = minute;
+      _epgCache.clear();
+      _epgFetched = 0;
+    }
+    if (_epgFetched == 0) _epgFetched = 1000;
+    final want = list.take(_epgFetched).map((m) => m.id).where((id) => !_epgCache.containsKey(id)).toList();
+    if (want.isEmpty) return;
+    final now = DateTime.now();
+    final from = now.millisecondsSinceEpoch;
+    final to = now.add(const Duration(hours: 8)).millisecondsSinceEpoch;
+    for (final id in want) {
+      _epgCache[id] = const [];
+    }
+    for (var i = 0; i < want.length; i += 400) {
+      final chunk = want.sublist(i, i + 400 > want.length ? want.length : i + 400);
+      final rows = app.epg.db.raw.select(
+        'SELECT * FROM epg WHERE stream_id IN (${List.filled(chunk.length, '?').join(',')}) '
+        'AND stop > ? AND start < ? ORDER BY stream_id, start',
+        [...chunk, from, to],
+      );
+      for (final r in rows) {
+        final p = EpgProgram(
+          r['stream_id'] as int,
+          DateTime.fromMillisecondsSinceEpoch(r['start'] as int),
+          DateTime.fromMillisecondsSinceEpoch(r['stop'] as int),
+          r['title'] as String,
+          r['descr'] as String?,
+        );
+        final cur = _epgCache[p.streamId]!;
+        if (cur.length < 3) _epgCache[p.streamId] = [...cur, p];
+      }
+    }
+  }
+
+  void _extendEpgOnScroll() {
+    if (!mounted || _view != _LiveView.list || !_scroll.hasClients) return;
+    if (_scroll.position.extentAfter > 1200 || _epgFetched >= _visibleList.length) return;
+    setState(() => _epgFetched += 1000);
+  }
+
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent || !mounted) return false;
+    // Only while this tab is the visible one (inactive tabs get TickerMode
+    // off) and no text field is being typed in.
+    try {
+      if (!TickerMode.getNotifier(context).value) return false;
+    } catch (_) {
+      // No TickerMode ancestor (tests): treat as visible.
+    }
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext?.findAncestorWidgetOfExactType<EditableText>() != null) return false;
+    if (event.logicalKey == LogicalKeyboardKey.escape && _zapDigits.isNotEmpty) {
+      _zapTimer?.cancel();
+      setState(() {
+        _zapDigits = '';
+        _zapMiss = false;
+      });
+      return true;
+    }
+    final digit = _digitOf(event.logicalKey);
+    if (digit == null) return false;
+    _zapTimer?.cancel();
+    setState(() {
+      _zapMiss = false;
+      _zapDigits = (_zapDigits + digit).length > 5 ? digit : _zapDigits + digit;
+    });
+    _zapTimer = Timer(const Duration(milliseconds: 1200), _commitZap);
+    return true;
+  }
+
+  String? _digitOf(LogicalKeyboardKey k) {
+    const digits = [
+      LogicalKeyboardKey.digit0, LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+      LogicalKeyboardKey.digit9,
+    ];
+    const numpad = [
+      LogicalKeyboardKey.numpad0, LogicalKeyboardKey.numpad1, LogicalKeyboardKey.numpad2,
+      LogicalKeyboardKey.numpad3, LogicalKeyboardKey.numpad4, LogicalKeyboardKey.numpad5,
+      LogicalKeyboardKey.numpad6, LogicalKeyboardKey.numpad7, LogicalKeyboardKey.numpad8,
+      LogicalKeyboardKey.numpad9,
+    ];
+    final i = digits.indexOf(k);
+    if (i >= 0) return '$i';
+    final j = numpad.indexOf(k);
+    return j >= 0 ? '$j' : null;
+  }
+
+  void _commitZap() {
+    if (!mounted || _zapDigits.isEmpty) return;
+    final n = int.tryParse(_zapDigits);
+    final hit = _visibleList.where((m) => m.channelNum == n).firstOrNull;
+    if (hit == null) {
+      setState(() => _zapMiss = true);
+      _zapTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted) {
+          setState(() {
+            _zapDigits = '';
+            _zapMiss = false;
+          });
+        }
+      });
+      return;
+    }
+    setState(() => _zapDigits = '');
+    _play(hit, _visibleList);
   }
 
   void _loadMoreOnScroll() {
@@ -134,6 +308,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   void _select(String id) {
     _filterTimer?.cancel();
+    _epgFetched = 0;
     setState(() {
       _drawer = false;
       _sel = id;
@@ -180,6 +355,8 @@ class _LiveScreenState extends State<LiveScreen> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _zapTimer?.cancel();
     _scroll.dispose();
     _folderScroll.dispose();
     _filterTimer?.cancel();
@@ -272,10 +449,14 @@ class _LiveScreenState extends State<LiveScreen> {
     final f = normalizeForSearch(_channelFilter);
     final raw = _sel == _allId || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
     // Smart playlists: one card per channel, its SD/HD/FHD/4K copies grouped.
-    final groups = _groupsFor(raw);
+    final groups = _sorted(_groupsFor(raw));
     final list = [for (final g in groups) g.primary];
+    _visibleList = list;
+    if (_view == _LiveView.list) _ensureEpg(list);
 
-    return CustomScrollView(
+    return Stack(children: [
+      FocusTraversalGroup(
+        child: CustomScrollView(
       controller: _scroll,
       slivers: [
         SliverPadding(
@@ -308,6 +489,60 @@ class _LiveScreenState extends State<LiveScreen> {
                   icon: const Icon(Icons.grid_view_rounded),
                   label: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview'),
                 ),
+                SegmentedButton<_LiveView>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: [
+                    ButtonSegment(
+                      value: _LiveView.grid,
+                      icon: const Icon(Icons.grid_view_rounded, size: 18),
+                      tooltip: s.ar ? 'شبكة' : 'Grid',
+                    ),
+                    ButtonSegment(
+                      value: _LiveView.list,
+                      icon: const Icon(Icons.view_list_rounded, size: 18),
+                      tooltip: s.ar ? 'قائمة مع الدليل' : 'List with guide',
+                    ),
+                  ],
+                  selected: {_view},
+                  onSelectionChanged: (v) => _setView(v.first),
+                ),
+                PopupMenuButton<_LiveSort>(
+                  tooltip: s.ar ? 'ترتيب القنوات' : 'Sort channels',
+                  initialValue: _sort,
+                  onSelected: _setSort,
+                  itemBuilder: (_) => [
+                    for (final (value, label) in [
+                      (_LiveSort.provider, s.ar ? 'ترتيب المزوّد' : 'Provider order'),
+                      (_LiveSort.number, s.ar ? 'رقم القناة' : 'Channel number'),
+                      (_LiveSort.name, s.ar ? 'الاسم' : 'Name'),
+                    ])
+                      PopupMenuItem(
+                        value: value,
+                        child: Row(children: [
+                          Icon(_sort == value ? Icons.check_rounded : Icons.sort_rounded, size: 18),
+                          const SizedBox(width: 10),
+                          Text(label),
+                        ]),
+                      ),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: kStroke),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.sort_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Text(switch (_sort) {
+                        _LiveSort.provider => s.ar ? 'المزوّد' : 'Provider',
+                        _LiveSort.number => s.ar ? 'الرقم' : 'Number',
+                        _LiveSort.name => s.ar ? 'الاسم' : 'Name',
+                      }),
+                    ]),
+                  ),
+                ),
                 SizedBox(
                   width: (MediaQuery.sizeOf(context).width - 2 * side).clamp(0.0, 260.0),
                   child: TextField(
@@ -335,6 +570,26 @@ class _LiveScreenState extends State<LiveScreen> {
                   )
                 : EmptyState(icon: Icons.search_off_rounded, title: s.noResults),
           )
+        else if (_view == _LiveView.list)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 8, side, 48),
+            sliver: SliverFixedExtentList.builder(
+              itemExtent: 78,
+              itemCount: list.length,
+              itemBuilder: (c, i) {
+                final m = list[i];
+                return _ChannelRow(
+                  item: m,
+                  variants: groups[i].variants,
+                  programmes: _epgCache[m.id] ?? const [],
+                  favorite: _favs.contains(m.id),
+                  ar: s.ar,
+                  onTap: () => _play(m, list),
+                  onFavorite: () => _toggleFav(m),
+                );
+              },
+            ),
+          )
         else
           SliverPadding(
             padding: EdgeInsets.fromLTRB(side, 12, side, 48),
@@ -361,7 +616,221 @@ class _LiveScreenState extends State<LiveScreen> {
               },
             ),
           ),
-      ],
+        ],
+        ),
+      ),
+      if (_zapDigits.isNotEmpty)
+        Positioned(
+          top: 24,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+              decoration: BoxDecoration(
+                color: kScrim,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: _zapMiss ? kLive : kAccent, width: 1.5),
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(_zapDigits,
+                      style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w700, color: kOnMedia)),
+                ),
+                Text(
+                  _zapMiss
+                      ? (s.ar ? 'مفيش قناة بالرقم ده هنا' : 'No channel with that number here')
+                      : (s.ar ? 'استنى لحظة وهيشتغل…' : 'Playing in a moment…'),
+                  style: const TextStyle(color: kOnMediaMuted, fontSize: 12),
+                ),
+              ]),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Dense TiviMate-style channel row: number, logo, name, what's on now
+/// (with progress), what's next, quality badge, favourite star on hover.
+/// Programmes come from the screen's batch cache — no SQL in build.
+class _ChannelRow extends StatefulWidget {
+  final MediaItem item;
+  final List<MediaItem> variants;
+  final List<EpgProgram> programmes;
+  final bool favorite;
+  final bool ar;
+  final VoidCallback onTap;
+  final VoidCallback onFavorite;
+  const _ChannelRow({
+    required this.item,
+    required this.variants,
+    required this.programmes,
+    required this.favorite,
+    required this.ar,
+    required this.onTap,
+    required this.onFavorite,
+  });
+
+  @override
+  State<_ChannelRow> createState() => _ChannelRowState();
+}
+
+class _ChannelRowState extends State<_ChannelRow> {
+  bool _hover = false;
+  bool _focused = false;
+
+  String _time(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.item;
+    final now = DateTime.now();
+    final current = widget.programmes.where((p) => p.isLiveAt(now)).firstOrNull;
+    final next = widget.programmes.where((p) => p.start.isAfter(now)).firstOrNull;
+    final fraction = current == null
+        ? null
+        : (now.difference(current.start).inSeconds /
+                current.end.difference(current.start).inSeconds.clamp(1, 1 << 30))
+            .clamp(0.0, 1.0);
+    final qualities = widget.variants.length > 1
+        ? {for (final v in widget.variants) qualityLabel(v.quality)}.join(' · ')
+        : qualityLabel(m.quality);
+    final radius = BorderRadius.circular(12);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: InkWell(
+          borderRadius: radius,
+          splashFactory: NoSplash.splashFactory,
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          onFocusChange: (f) => setState(() => _focused = f),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            decoration: BoxDecoration(
+              color: _hover || _focused ? kSurface2 : Colors.transparent,
+              borderRadius: radius,
+              border: Border.all(color: _focused ? kAccent : Colors.transparent, width: 1.5),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(children: [
+              SizedBox(
+                width: 44,
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    m.channelNum?.toString() ?? '—',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: kMuted, fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 58,
+                height: 44,
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(9)),
+                child: NetImage(m.image, fit: BoxFit.contain, decodeWidth: 116, fallbackText: m.title),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Flexible(
+                        child: Text(m.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: kStroke),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text(qualities, style: TextStyle(color: kMuted, fontSize: 10.5)),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 3),
+                    Text(
+                      current?.title ?? (widget.ar ? 'مفيش دليل برامج' : 'No guide data'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: current == null ? kMuted : kText, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (current != null) ...[
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Text('${_time(current.start)} – ${_time(current.end)}',
+                            style: TextStyle(color: kMuted, fontSize: 12)),
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: fraction,
+                          minHeight: 4,
+                          backgroundColor: kStroke,
+                          color: kAccent,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                    ],
+                    Text(
+                      next == null
+                          ? ''
+                          : '${widget.ar ? 'التالي' : 'Next'}: ${next.title} · ${_time(next.start)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: (_hover || _focused || widget.favorite)
+                    ? IconButton(
+                        tooltip: widget.ar ? 'المفضلة' : 'Favourite',
+                        icon: Icon(
+                          widget.favorite ? Icons.star_rounded : Icons.star_outline_rounded,
+                          color: widget.favorite ? kAccent : kMuted,
+                          size: 21,
+                        ),
+                        onPressed: widget.onFavorite,
+                      )
+                    : null,
+              ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
