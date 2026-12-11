@@ -44,9 +44,6 @@ jobs:
           flutter create --platforms=windows --org app.sahra --project-name sahra .
           bash tool/patch_platforms.sh
       - run: flutter pub get
-      - name: Analyze (report only)
-        shell: bash
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
       - name: Build Windows
         shell: bash
         run: |
@@ -96,9 +93,18 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: dist/*
+      - name: Artifact sizes
+        shell: pwsh
+        run: |
+          "### Windows artifacts" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "| File | Size (MB) |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          "| --- | ---: |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-ChildItem dist | ForEach-Object {
+            "| $($_.Name) | $([math]::Round($_.Length / 1MB, 2)) |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
 
   macos:
-    needs: windows
+    needs: prepare
     permissions:
       contents: write
     runs-on: macos-15
@@ -113,8 +119,6 @@ jobs:
           flutter create --platforms=macos,ios --org app.sahra --project-name sahra .
           bash tool/patch_platforms.sh
       - run: flutter pub get
-      - name: Analyze (report only)
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib || true
       - name: Build macOS
         run: |
           set +e
@@ -161,6 +165,17 @@ jobs:
           files: |
             Sahra-macOS.dmg
             Sahra-macOS.zip
+      - name: Artifact sizes
+        run: |
+          {
+            echo "### macOS artifacts"
+            echo "| File | Size |"
+            echo "| --- | ---: |"
+            echo "| Sahra-macOS.dmg | $(du -h Sahra-macOS.dmg | cut -f1) |"
+            echo "| Sahra-macOS.zip | $(du -h Sahra-macOS.zip | cut -f1) |"
+            APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+            echo "| $(basename "$APP") (unzipped) | $(du -sh "$APP" | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: [windows, macos]
