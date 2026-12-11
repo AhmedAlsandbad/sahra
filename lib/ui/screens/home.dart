@@ -125,7 +125,7 @@ class _HomeBodyState extends State<_HomeBody> {
     }());
   }
 
-  void _openMultiview(BuildContext context, List<MediaItem> channels) {
+  void _openMultiview(BuildContext context, List<MediaItem> channels, {String? layout}) {
     final seen = <int>{};
     final pool = [
       for (final m in [
@@ -136,7 +136,7 @@ class _HomeBodyState extends State<_HomeBody> {
         if (seen.add(m.id)) m,
     ];
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => MultiviewScreen(initial: channels, pool: pool),
+      builder: (_) => MultiviewScreen(initial: channels, pool: pool, initialLayout: layout),
     ));
   }
 
@@ -468,7 +468,7 @@ class _HomeBodyState extends State<_HomeBody> {
                 key: ValueKey(saved.key),
                 saved: saved,
                 channels: channels,
-                onTap: () => _openMultiview(c, channels),
+                onTap: () => _openMultiview(c, channels, layout: saved.layout),
                 onRemove: () => _removeMultiview(c, saved),
               );
             },

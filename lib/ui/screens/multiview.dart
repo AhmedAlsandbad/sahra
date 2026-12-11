@@ -14,22 +14,56 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../platform/mac_bridge.dart';
 import '../../state/app_state.dart';
+import '../../state/prefs.dart' show SavedMultiview;
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/reconnect_chip.dart';
 import '../widgets/mac_icons.dart';
 
+/// Tile arrangements, UHF-style. Names match SavedMultiview.layout strings.
+enum _Layout {
+  grid('grid'),
+  mainSide('main_side'),
+  sideBySide('side_by_side'),
+  threeUp('three_up');
+
+  final String id;
+  const _Layout(this.id);
+
+  static _Layout fromId(String? id) => SavedMultiview.layouts.contains(id)
+      ? values.firstWhere((l) => l.id == id)
+      : _Layout.grid;
+
+  String label(bool ar) => switch (this) {
+        _Layout.grid => ar ? 'شبكة ٢×٢' : '2x2 grid',
+        _Layout.mainSide => ar ? 'رئيسية + جنب' : 'Main + side',
+        _Layout.sideBySide => ar ? 'جنب بعض' : 'Side by side',
+        _Layout.threeUp => ar ? 'تلاتة في صف' : 'Three up',
+      };
+
+  IconData get icon => switch (this) {
+        _Layout.grid => Icons.grid_view_rounded,
+        _Layout.mainSide => Icons.view_sidebar_rounded,
+        _Layout.sideBySide => Icons.view_column_2_rounded,
+        _Layout.threeUp => Icons.view_column_rounded,
+      };
+}
+
 /// Watch up to 4 live channels at once. Only the focused tile plays sound.
 class MultiviewScreen extends StatefulWidget {
   final List<MediaItem> initial;
   final List<MediaItem> pool;
-  const MultiviewScreen({super.key, required this.initial, required this.pool});
+  final String? initialLayout;
+  const MultiviewScreen({super.key, required this.initial, required this.pool, this.initialLayout});
 
   @override
   State<MultiviewScreen> createState() => _MultiviewScreenState();
 }
 
 class _Slot {
+  // Stable identity so swapping tiles moves the existing Video element (and
+  // its texture) instead of recreating it: streams never reopen on a swap.
+  final Key key = UniqueKey();
   final Player player;
   final VideoController controller;
   MediaItem? channel;
@@ -59,6 +93,16 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   // tiles pause instead of decoding behind it.
   bool _covered = false;
   Timer? _watchdog;
+  late _Layout _layout = _Layout.fromId(widget.initialLayout);
+  // Tile chrome fades out after a few idle seconds, like a TV player.
+  bool _chrome = true;
+  Timer? _chromeTimer;
+  double _volume = 100;
+  // Now-playing programme per channel id, refreshed on a minute timer
+  // (never queried in build).
+  Map<int, String> _nowTitles = const {};
+  Timer? _epgTimer;
+  List<MediaItem> _favPicks = const [];
 
   @override
   void initState() {
@@ -72,6 +116,50 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     }
     if (_slots.isEmpty) _addSlot(null);
     _applyAudio();
+    _favPicks = app.catalog.favorites().where((m) => m.kind == MediaKind.live).take(4).toList();
+    _refreshEpg();
+    _epgTimer = Timer.periodic(const Duration(seconds: 60), (_) => _refreshEpg());
+    _pokeChrome();
+  }
+
+  void _refreshEpg() {
+    final now = DateTime.now();
+    final titles = <int, String>{};
+    for (final slot in _slots) {
+      final ch = slot.channel;
+      if (ch == null || titles.containsKey(ch.id)) continue;
+      try {
+        final list = app.epg.forChannel(ch.id, now, now.add(const Duration(minutes: 1)));
+        if (list.isNotEmpty) titles[ch.id] = list.first.title;
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _nowTitles = titles);
+  }
+
+  void _pokeChrome() {
+    _chromeTimer?.cancel();
+    if (!_chrome && mounted) setState(() => _chrome = true);
+    _chromeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && !_covered) setState(() => _chrome = false);
+    });
+  }
+
+  /// Swaps two tiles by moving their slots: the keyed Video elements move
+  /// with them, so neither stream reopens.
+  void _swap(int a, int b) {
+    if (a == b || a >= _slots.length || b >= _slots.length) return;
+    setState(() {
+      final tmp = _slots[a];
+      _slots[a] = _slots[b];
+      _slots[b] = tmp;
+      if (_focus == a) {
+        _focus = b;
+      } else if (_focus == b) {
+        _focus = a;
+      }
+    });
+    _applyAudio();
+    _pokeChrome();
   }
 
   _Slot _addSlot(MediaItem? ch) {
@@ -121,6 +209,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
 
   void _play(_Slot slot, MediaItem ch) {
     slot.channel = ch;
+    _refreshEpg();
     slot.retry?.cancel();
     slot.policy.start(DateTime.now());
     app.prefs.addRecentLive(ch.id);
@@ -178,7 +267,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       final p = _slots[i].player;
       unawaited(() async {
         try {
-          await p.setVolume(focused ? 100 : 0);
+          await p.setVolume(focused ? _volume : 0);
         } catch (_) {}
         try {
           final dynamic native = p.platform;
@@ -263,7 +352,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     );
     // Not disposed here: the dialog's field still uses it while closing.
     if (name == null || !mounted) return;
-    app.prefs.saveMultiview(name, [for (final c in channels) c.id]);
+    app.prefs.saveMultiview(name, [for (final c in channels) c.id], layout: _layout.id);
     app.layoutTick.value++;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
       content: Text(s.ar ? 'اتحفظت، هتلاقيها في الرئيسية.' : 'Saved. You can reopen it from Home.'),
@@ -307,6 +396,8 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       } catch (_) {}
     }
     _watchdog?.cancel();
+    _chromeTimer?.cancel();
+    _epgTimer?.cancel();
     app.playbackFinished();
     MacBridge.keepAwake(this, false);
     for (final s in _slots) {
@@ -320,12 +411,12 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     final n = _slots.length;
-    final cols = n == 1 ? 1 : 2;
-    final rows = n <= 2 ? 1 : 2;
 
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
+        const SingleActivator(LogicalKeyboardKey.keyL): () => setState(
+            () => _layout = _Layout.values[(_layout.index + 1) % _Layout.values.length]),
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_fullscreen) {
             _toggleFullscreen();
@@ -352,6 +443,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                   title: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   actions: [
+                    _layoutMenu(s),
                     if (n < _max)
                       TextButton.icon(
                         onPressed: () => _pick(null),
@@ -371,52 +463,123 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                     ),
                   ],
                 ),
-          body: LayoutBuilder(builder: (context, c) {
-            final w = c.maxWidth / cols;
-            final h = c.maxHeight / rows;
-            return Stack(children: [
-              for (var i = 0; i < n; i++)
-                Positioned(
-                  left: (i % cols) * w,
-                  top: (i ~/ cols) * h,
-                  width: w,
-                  height: h,
-                  child: _tile(context, i),
-                ),
-            ]);
-          }),
+          body: MouseRegion(
+            onHover: (_) => _pokeChrome(),
+            child: LayoutBuilder(builder: (context, c) {
+              final rects = _rects(Size(c.maxWidth, c.maxHeight), n);
+              return Stack(children: [
+                for (var i = 0; i < n; i++)
+                  Positioned.fromRect(
+                    key: _slots[i].key,
+                    rect: rects[i],
+                    child: _tile(context, i),
+                  ),
+                // Fullscreen hides the app bar; keep layout + exit reachable
+                // while tile chrome is up.
+                if (_fullscreen)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: _chromeWrap(Row(mainAxisSize: MainAxisSize.min, children: [
+                      _layoutMenu(s, dark: true),
+                      _iconBtn(Icons.fullscreen_exit_rounded, _toggleFullscreen),
+                    ])),
+                  ),
+              ]);
+            }),
+          ),
         ),
       ),
     );
   }
 
+
+  /// Tile rectangles for the current layout preset.
+  List<Rect> _rects(Size size, int n) {
+    final w = size.width, h = size.height;
+    switch (_layout) {
+      case _Layout.grid:
+        final cols = n == 1 ? 1 : 2;
+        final rows = n <= 2 ? 1 : 2;
+        return [
+          for (var i = 0; i < n; i++)
+            Rect.fromLTWH((i % cols) * w / cols, (i ~/ cols) * h / rows, w / cols, h / rows),
+        ];
+      case _Layout.sideBySide:
+        return [for (var i = 0; i < n; i++) Rect.fromLTWH(i * w / n, 0, w / n, h)];
+      case _Layout.threeUp:
+        final cols = n < 3 ? n : 3;
+        final rows = (n / cols).ceil();
+        return [
+          for (var i = 0; i < n; i++)
+            Rect.fromLTWH((i % cols) * w / cols, (i ~/ cols) * h / rows, w / cols, h / rows),
+        ];
+      case _Layout.mainSide:
+        if (n == 1) return [Rect.fromLTWH(0, 0, w, h)];
+        final mainW = w * 0.7;
+        final sideH = h / (n - 1);
+        return [
+          Rect.fromLTWH(0, 0, mainW, h),
+          for (var i = 1; i < n; i++) Rect.fromLTWH(mainW, (i - 1) * sideH, w - mainW, sideH),
+        ];
+    }
+  }
+
+  Widget _layoutMenu(S s, {bool dark = false}) => PopupMenuButton<_Layout>(
+        tooltip: s.ar ? 'ترتيب الشاشات' : 'Layout',
+        initialValue: _layout,
+        onSelected: (l) => setState(() => _layout = l),
+        itemBuilder: (_) => [
+          for (final l in _Layout.values)
+            PopupMenuItem(
+              value: l,
+              child: Row(children: [
+                Icon(l.icon, size: 18, color: l == _layout ? kAccent : null),
+                const SizedBox(width: 10),
+                Text(l.label(s.ar)),
+                if (l == _layout) ...[const Spacer(), const Icon(Icons.check_rounded, size: 16, color: kAccent)],
+              ]),
+            ),
+        ],
+        icon: Icon(macIcon(_layout.icon), color: dark ? kOnMedia : null),
+        style: dark ? IconButton.styleFrom(backgroundColor: const Color(0x99000000)) : null,
+      );
+
+  /// Fades tile chrome out when idle; hidden chrome takes no taps.
+  Widget _chromeWrap(Widget child) => IgnorePointer(
+        ignoring: !_chrome,
+        child: AnimatedOpacity(
+          opacity: _chrome ? 1 : 0,
+          duration: const Duration(milliseconds: 250),
+          child: child,
+        ),
+      );
+
   Widget _tile(BuildContext context, int i) {
     final s = S.of(context);
     final slot = _slots[i];
     final focused = i == _focus;
-    return GestureDetector(
-      onTap: () => setState(() {
-        _focus = i;
-        _applyAudio();
-      }),
-      onDoubleTap: slot.channel == null ? null : () => _expand(slot),
+    final ch = slot.channel;
+    final tile = GestureDetector(
+      onTap: () {
+        setState(() {
+          _focus = i;
+          _applyAudio();
+        });
+        _pokeChrome();
+      },
+      onDoubleTap: ch == null ? null : () => _expand(slot),
       child: Container(
         margin: const EdgeInsets.all(2),
         decoration: BoxDecoration(
           border: Border.all(color: focused ? kAccent : Colors.transparent, width: 2),
         ),
         child: Stack(fit: StackFit.expand, children: [
-          if (slot.channel == null)
-            Center(
-              child: OutlinedButton.icon(
-                onPressed: () => _pick(i),
-                icon: const Icon(Icons.add_rounded),
-                label: Text(s.ar ? 'اختار قناة' : 'Pick a channel'),
-              ),
-            )
+          if (ch == null)
+            _emptyTile(s, i)
           else
             Video(controller: slot.controller, controls: NoVideoControls, fill: Colors.black),
-          if (slot.channel != null && slot.policy.recovering)
+          if (ch != null && slot.policy.recovering)
             Align(
               alignment: const Alignment(0, 0.7),
               child: ReconnectChip(
@@ -425,29 +588,166 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                 onRetry: slot.policy.showManualRetry ? () => _reopen(slot) : null,
               ),
             ),
-          if (slot.channel != null)
+          if (ch != null)
             Positioned(
               left: 8,
               top: 8,
               right: 8,
-              child: Row(children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kOnMedia),
-                    const SizedBox(width: 6),
-                    Text(slot.channel!.title,
-                        style: const TextStyle(color: kOnMedia, fontSize: 12.5, fontWeight: FontWeight.w700)),
-                  ]),
+              child: _chromeWrap(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kOnMedia),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                          Text(ch.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: kOnMedia, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          if (_nowTitles[ch.id] case final now?)
+                            Text(now,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Color(0xB3FFFFFF), fontSize: 11)),
+                        ]),
+                      ),
+                    ]),
+                  ),
                 ),
                 const Spacer(),
                 _iconBtn(Icons.swap_horiz_rounded, () => _pick(i)),
                 _iconBtn(Icons.open_in_full_rounded, () => _expand(slot)),
                 _iconBtn(Icons.close_rounded, () => _remove(i)),
-              ]),
+              ])),
+            ),
+          // Focused tile volume, while chrome is up.
+          if (ch != null && focused)
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: _chromeWrap(Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(20)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 16, color: kOnMedia),
+                  SizedBox(
+                    width: 110,
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                      ),
+                      child: Slider(
+                        value: _volume,
+                        min: 0,
+                        max: 100,
+                        activeColor: kAccent,
+                        inactiveColor: const Color(0x55FFFFFF),
+                        onChanged: (v) {
+                          setState(() => _volume = v);
+                          _pokeChrome();
+                          unawaited(() async {
+                            try {
+                              await slot.player.setVolume(v);
+                            } catch (_) {}
+                          }());
+                        },
+                      ),
+                    ),
+                  ),
+                ]),
+              )),
             ),
         ]),
+      ),
+    );
+    // Long-press drag to swap tiles. The feedback is a label card, not the
+    // video itself, so no second texture/stream is ever created; on drop
+    // the slots (and their keyed Video elements) simply trade places.
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (d) => d.data != i,
+      onAcceptWithDetails: (d) => _swap(d.data, i),
+      builder: (context, candidates, _) => LongPressDraggable<int>(
+        data: i,
+        feedback: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xE61A1A1A),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: kAccent, width: 1.5),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.drag_indicator_rounded, size: 16, color: kOnMedia),
+              const SizedBox(width: 6),
+              Text(ch?.title ?? (s.ar ? 'شاشة فاضية' : 'Empty tile'),
+                  style: const TextStyle(color: kOnMedia, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+        ),
+        childWhenDragging: Opacity(opacity: 0.35, child: tile),
+        child: candidates.isEmpty
+            ? tile
+            : Stack(fit: StackFit.expand, children: [
+                tile,
+                IgnorePointer(
+                  child: Container(
+                    margin: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(border: Border.all(color: kAccent, width: 3)),
+                  ),
+                ),
+              ]),
+      ),
+    );
+  }
+
+  Widget _emptyTile(S s, int i) {
+    return ColoredBox(
+      color: const Color(0xFF101010),
+      child: Center(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(macIcon(Icons.grid_view_rounded), size: 40, color: const Color(0x66FFFFFF)),
+            const SizedBox(height: 10),
+            Text(s.ar ? 'اختار قناة' : 'Pick a channel',
+                style: const TextStyle(color: kOnMedia, fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(s.ar ? 'أو اسحب شاشة هنا للتبديل' : 'Or drag a tile here to swap',
+                style: const TextStyle(color: Color(0x99FFFFFF), fontSize: 12)),
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final fav in _favPicks)
+                  ActionChip(
+                    avatar: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: NetImage(fav.image, fit: BoxFit.contain, decodeWidth: 44),
+                    ),
+                    label: Text(fav.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onPressed: () => setState(() {
+                      _play(_slots[i], fav);
+                      _focus = i;
+                      _applyAudio();
+                    }),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _pick(i),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(s.ar ? 'كل القنوات' : 'All channels'),
+                ),
+              ],
+            ),
+          ]),
+        ),
       ),
     );
   }
