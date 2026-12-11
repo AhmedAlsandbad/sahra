@@ -482,7 +482,7 @@ final List<_Screen> _screens = [
     name: '18-settings-appearance',
     build: () => SahraApp(initialTab: 'settings'),
     act: (tester) async {
-      await tester.tap(find.byType(ChoiceChip).at(2));
+      await tester.tap(find.byKey(const ValueKey('settings-section-appearance')));
       await tester.pump(const Duration(milliseconds: 400));
     },
     app: true,
