@@ -557,4 +557,29 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void bumpProgress() => progressTick.value++;
+
+  Set<int> _watchedMovieIds = const {};
+  int _watchedMovieIdsKey = -1;
+
+  /// Local ids of watched movies (local progress + Trakt), computed once
+  /// per progress/Trakt/catalog change so poster cards do a set lookup
+  /// instead of a SQL query + Trakt check per card per rebuild.
+  Set<int> get watchedMovieIds {
+    final key = progressTick.value * 1000000 + traktTick.value * 1000 + catalogTick.value;
+    if (_watchedMovieIdsKey == key) return _watchedMovieIds;
+    _watchedMovieIdsKey = key;
+    final ids = progress.watchedMovieIds();
+    final tmdbIds = trakt.watchedMovieTmdbIds.toList();
+    // Map Trakt TMDB ids to local item ids in chunks (items.tmdb is text).
+    for (var i = 0; i < tmdbIds.length; i += 400) {
+      final chunk = tmdbIds.sublist(i, i + 400 > tmdbIds.length ? tmdbIds.length : i + 400);
+      final marks = List.filled(chunk.length, '?').join(',');
+      for (final r in db.raw.select(
+          "SELECT id FROM items WHERE kind = 'movie' AND tmdb IN ($marks)",
+          [for (final id in chunk) '$id'])) {
+        if (r['id'] is int) ids.add(r['id'] as int);
+      }
+    }
+    return _watchedMovieIds = ids;
+  }
 }

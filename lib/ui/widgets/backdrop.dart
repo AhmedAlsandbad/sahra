@@ -96,7 +96,7 @@ class _ArtBackdropState extends State<ArtBackdrop> {
                 // A dead provider link falls back to the poster-colour wash
                 // instead of a film glyph in the middle of the billboard.
                 NetImage(hd ?? fallback, alignment: Alignment.topCenter, decodeWidth: 1280,
-                    fallback: wash)
+                    maxPhysicalWidth: 1920, fallback: wash)
               else if (ambient != null)
                 wash
               else

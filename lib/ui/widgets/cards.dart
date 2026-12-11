@@ -103,6 +103,11 @@ class PosterCard extends StatelessWidget {
   final double? progress;
   final String? badge;
 
+  /// Watched check badge (movies). Callers with a precomputed set pass it
+  /// in; null falls back to AppState's cached watched-id set. Either way
+  /// it's a set lookup — never a per-card query.
+  final bool? watched;
+
   /// Logical-pixel decode width for the poster; NetImage scales it by the
   /// device pixel ratio. Cards display at ~160-180pt, so the default covers
   /// the usual slots without decoding a 2x bitmap. Pass a larger value only
@@ -114,6 +119,7 @@ class PosterCard extends StatelessWidget {
       required this.onTap,
       this.progress,
       this.badge,
+      this.watched,
       this.decodeWidth = 170});
 
   @override
@@ -155,33 +161,21 @@ class PosterCard extends StatelessWidget {
                       start: 8,
                       child: _Badge(text: item.rating.toStringAsFixed(1), icon: Icons.star_rounded),
                     ),
-                  if (item.kind == MediaKind.movie)
+                  if (item.kind == MediaKind.movie &&
+                      (watched ?? AppState.instance.watchedMovieIds.contains(item.id)))
                     PositionedDirectional(
                       top: 8,
                       end: 8,
-                      child: ListenableBuilder(
-                        listenable: Listenable.merge([
-                          AppState.instance.traktTick,
-                          AppState.instance.progressTick,
-                        ]),
-                        builder: (context, _) {
-                          final app = AppState.instance;
-                          final local = app.progress.get(movieKey(item.id))?.watched ?? false;
-                          if (!local && !app.trakt.movieWatched(item.tmdb)) {
-                            return const SizedBox.shrink();
-                          }
-                          return Tooltip(
-                            message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: kAccent,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
-                            ),
-                          );
-                        },
+                      child: Tooltip(
+                        message: S.of(context).ar ? 'تمت المشاهدة' : 'Watched',
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: kAccent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(Icons.check_rounded, size: 18, color: kOnAccent),
+                        ),
                       ),
                     ),
                   if (badge != null)

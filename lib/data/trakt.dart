@@ -509,11 +509,16 @@ class TraktService {
     }
   }
 
-  int? movieWatchedAt(String? tmdb) {
-    final id = int.tryParse(tmdb ?? '');
-    if (id == null || id <= 0) return null;
+  /// TMDB ids of every watched movie, for batch badge lookups.
+  Set<int> get watchedMovieTmdbIds {
+    if (watchedSnapshot == null) return const {};
+    _ensureMovieIndex();
+    return _movieWatchIndex.keys.toSet();
+  }
+
+  void _ensureMovieIndex() {
     final snapshot = watchedSnapshot;
-    if (snapshot == null) return null;
+    if (snapshot == null) return;
     if (!identical(_movieIndexSnapshot, snapshot)) {
       _movieWatchIndex.clear();
       final movies = snapshot['movies'];
@@ -530,6 +535,13 @@ class TraktService {
       }
       _movieIndexSnapshot = snapshot;
     }
+  }
+
+  int? movieWatchedAt(String? tmdb) {
+    final id = int.tryParse(tmdb ?? '');
+    if (id == null || id <= 0) return null;
+    if (watchedSnapshot == null) return null;
+    _ensureMovieIndex();
     return _movieWatchIndex[id];
   }
 

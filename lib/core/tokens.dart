@@ -26,7 +26,7 @@ abstract final class Motion {
   static const fast = Duration(milliseconds: 150);
   static const medium = Duration(milliseconds: 240);
   static const slow = Duration(milliseconds: 420);
-  static const crossfade = Duration(milliseconds: 900);
+  static const crossfade = Duration(milliseconds: 600);
 
   /// Material 3 "emphasized" easing.
   static const Curve emphasized = Cubic(0.2, 0, 0, 1);
