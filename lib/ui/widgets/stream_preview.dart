@@ -9,9 +9,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 /// It opens lazily on first use and closes itself after [idle] without
 /// activity, so it holds a provider connection only while it is on screen.
 class PreviewPlayer {
-  PreviewPlayer({this.idle = const Duration(seconds: 12)});
+  PreviewPlayer({this.idle = const Duration(seconds: 12), this.width = 480});
 
   final Duration idle;
+
+  /// Decode width cap: previews render in a thumbnail or a header strip,
+  /// so decoding full HD/4K frames for them is wasted work. The details
+  /// header passes a larger width than seek/guide thumbnails.
+  final int width;
   Player? _player;
   VideoController? _controller;
   String? _url;
@@ -43,6 +48,10 @@ class PreviewPlayer {
         for (final e in <String, String>{
           'aid': 'no',
           'sid': 'no',
+          'hwdec': 'auto-safe',
+          // Downscale before the frame reaches the texture: a 480px-wide
+          // thumbnail doesn't need 1080p/4K frames uploaded and composited.
+          'vf': 'scale=$width:-2',
           'hr-seek': 'no',
           'cache-secs': live ? '4' : '2',
           'demuxer-max-bytes': '8MiB',
@@ -140,7 +149,8 @@ class DetailPreview {
   /// Whether the page is the visible route; checked every second.
   final bool Function() isCurrent;
   final Duration length;
-  final PreviewPlayer player = PreviewPlayer(idle: const Duration(minutes: 10));
+  // Header strip is much wider than a thumbnail, so cap it higher.
+  final PreviewPlayer player = PreviewPlayer(idle: const Duration(minutes: 10), width: 960);
   Timer? _start;
   Timer? _end;
   Timer? _watch;

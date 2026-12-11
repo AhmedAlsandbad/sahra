@@ -33,9 +33,10 @@ void openItem(BuildContext context, MediaItem item) {
 Future<void> _play(BuildContext context, PlayRequest r) =>
     Navigator.of(context, rootNavigator: true).push(_fade(PlayerScreen(request: r)));
 
-void playLive(BuildContext context, MediaItem item, {List<MediaItem>? list}) {
-  _play(context, liveRequest(item, list: list));
-}
+/// Opens the live player; completes when it closes, so callers underneath
+/// (multiview) can pause while it is on top and resume after.
+Future<void> playLive(BuildContext context, MediaItem item, {List<MediaItem>? list}) =>
+    _play(context, liveRequest(item, list: list));
 
 PlayRequest liveRequest(MediaItem item, {List<MediaItem>? list}) {
   _app.prefs.addRecentLive(item.id);
