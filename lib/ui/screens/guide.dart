@@ -33,6 +33,9 @@ class _GuideScreenState extends State<GuideScreen> {
   late final DateTime _from;
   late final DateTime _to;
   late List<MediaItem> _channels;
+  // Whole page's programmes, loaded in one batch query per page (never a
+  // SELECT per row inside itemBuilder).
+  Map<int, List<EpgProgram>> _programs = const {};
   int _page = 0;
   int _loadGeneration = 0;
   bool _loading = true;
@@ -60,6 +63,7 @@ class _GuideScreenState extends State<GuideScreen> {
     _to = _from.add(const Duration(hours: 9));
     _vLeft.addListener(() => _sync(_vLeft, _vRight));
     _vRight.addListener(() => _sync(_vRight, _vLeft));
+    _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
     _load();
     if (_previewEnabled) {
       app.maxConnections().then((n) => _maxConnections = n);
@@ -120,7 +124,14 @@ class _GuideScreenState extends State<GuideScreen> {
         await refreshEpgInBackground(app.db.path, acc, channels.map((c) => c.id).toList());
       } catch (_) {}
     }
-    if (mounted && generation == _loadGeneration) setState(() => _loading = false);
+    if (mounted && generation == _loadGeneration) {
+      // Refresh ran on another isolate; drop the cards' now/next memo too.
+      app.epg.invalidateCache();
+      setState(() {
+        _programs = app.epg.forChannels(channels.map((c) => c.id).toList(), _from, _to);
+        _loading = false;
+      });
+    }
   }
 
   void _goToPage(int page) {
@@ -128,6 +139,7 @@ class _GuideScreenState extends State<GuideScreen> {
     setState(() {
       _page = page;
       _channels = widget.channels.skip(page * _pageSize).take(_pageSize).toList();
+      _programs = app.epg.forChannels(_channels.map((c) => c.id).toList(), _from, _to);
       _loading = true;
     });
     if (_vLeft.hasClients) _vLeft.jumpTo(0);
@@ -299,7 +311,7 @@ class _GuideScreenState extends State<GuideScreen> {
                             onExit: (_) => _hover(null),
                             child: _ProgramRow(
                               channel: _channels[i],
-                              programs: app.epg.forChannel(_channels[i].id, _from, _to),
+                              programs: _programs[_channels[i].id] ?? const [],
                               x: _x,
                               from: _from,
                               to: _to,
