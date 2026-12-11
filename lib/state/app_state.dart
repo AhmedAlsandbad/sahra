@@ -60,7 +60,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Account? account;
   XtreamApi? _api;
-  Locale locale = const Locale('ar');
+
+  /// Locale as its own listenable so locale-only surfaces (the macOS menu
+  /// bar) don't rebuild on every account/theme notification.
+  final localeListenable = ValueNotifier<Locale>(const Locale('ar'));
+  Locale get locale => localeListenable.value;
+  set locale(Locale v) => localeListenable.value = v;
 
   final catalogTick = ValueNotifier<int>(0);
   final progressTick = ValueNotifier<int>(0);
@@ -71,6 +76,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final navigatorKey = GlobalKey<NavigatorState>();
 
   Timer? _catalogRefreshTimer;
+  Timer? _traktDeferred;
   int _activePlayers = 0;
   Future<void>? _catalogSyncDone;
 
@@ -185,16 +191,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }, onError: (_) {}));
     }
     _scheduleCatalogRefresh();
-    if (trakt.connected) {
+    if (trakt.connected) _deferTraktSync(acc, db);
+    return true;
+  }
+
+  /// Trakt watched/playback/watchlist used to fire alongside the catalog
+  /// sync on every activation — up to six requests plus JSON work competing
+  /// with the first frame. Catalog goes first; Trakt follows after a short
+  /// delay and once any running sync settles. Identity guards make a
+  /// playlist switch in the meantime a no-op (the timer is also cancelled
+  /// in [_deactivate]).
+  void _deferTraktSync(Account acc, Db activatedDb) {
+    _traktDeferred?.cancel();
+    _traktDeferred = Timer(const Duration(seconds: 5), () async {
+      while (sync.value.running) {
+        await _catalogSyncDone;
+        if (account != acc || !identical(db, activatedDb)) return;
+      }
+      if (account != acc || !identical(db, activatedDb) || !trakt.connected) return;
       unawaited(syncTraktWatched());
       unawaited(syncTraktWatchlist());
-    }
-    return true;
+    });
   }
 
   /// Stops background work on the current playlist and closes its players.
   Future<Db?> _deactivate() async {
     _catalogRefreshTimer?.cancel();
+    _traktDeferred?.cancel();
+    _traktDeferred = null;
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     // Let the current sync finish before its database goes away.
     await _catalogSyncDone;

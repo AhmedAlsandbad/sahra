@@ -30,11 +30,38 @@ import 'ui/widgets/account_switcher.dart';
 import 'ui/widgets/mac_icons.dart';
 import 'ui/widgets/shortcuts_sheet.dart';
 
-class SahraApp extends StatelessWidget {
+class SahraApp extends StatefulWidget {
   /// Section to open first ('home', 'series', 'movies', 'live', 'search',
   /// 'settings'); used by the screenshot tests.
   final String? initialTab;
   SahraApp({super.key, this.initialTab});
+
+  @override
+  State<SahraApp> createState() => _SahraAppState();
+}
+
+class _SahraAppState extends State<SahraApp> {
+  bool get _isMac => !kIsWeb && Platform.isMacOS;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isMac) {
+      // Title-bar colour follows the palette. A listener, not build():
+      // build must stay side-effect free, and MacBridge already dedupes
+      // unchanged colours, so firing on every notification is cheap.
+      AppState.instance.addListener(_applyWindowChrome);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyWindowChrome());
+    }
+  }
+
+  void _applyWindowChrome() => unawaited(MacBridge.applyWindowChrome(kBg));
+
+  @override
+  void dispose() {
+    if (_isMac) AppState.instance.removeListener(_applyWindowChrome);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,21 +82,23 @@ class SahraApp extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
+        // Keyed by account only: a theme change rebuilds in place (every
+        // palette colour is read in build via kBg/kAccent/...), so scroll
+        // position, selected tab and search state survive it. Including the
+        // palette id here used to destroy the whole Shell on every toggle.
         home: KeyedSubtree(
-          key: ValueKey('${Palette.current.id}-${app.activeAccount?.id}'),
-          child: app.activeAccount == null ? LoginScreen() : Shell(initialTab: initialTab),
+          key: ValueKey(app.activeAccount?.id),
+          child: app.activeAccount == null ? LoginScreen() : Shell(initialTab: widget.initialTab),
         ),
       ),
     );
-    if (kIsWeb || !Platform.isMacOS) return materialApp;
-    // Rebuilt on language change so the menu titles follow the app language.
-    return ListenableBuilder(
-      listenable: app,
-      builder: (_, __) {
-        // Title bar follows the theme colour (no-op when unchanged).
-        unawaited(MacBridge.applyWindowChrome(kBg));
-        return MacMenuBar(child: materialApp);
-      },
+    if (!_isMac) return materialApp;
+    // Rebuilt on language change only, so the menu titles follow the app
+    // language without rebuilding on account/theme notifications.
+    return ValueListenableBuilder<Locale>(
+      listenable: app.localeListenable,
+      builder: (_, __, child) => MacMenuBar(child: child!),
+      child: materialApp,
     );
   }
 }

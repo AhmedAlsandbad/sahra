@@ -182,8 +182,18 @@ const kFontFamily = 'Plex';
 /// Fallback for symbols the UI font lacks (★ ⌘ ✓ ▶ arrows).
 const kFontFallback = ['SahraSymbols'];
 
+/// ThemeData is immutable and palettes are const, so build each palette's
+/// theme once and reuse it: the root builder runs on every account/locale/
+/// theme notification and used to rebuild the whole ThemeData (seed colour
+/// scheme included) each time.
+final _themeCache = <Palette, ThemeData>{};
+
 ThemeData buildTheme([Palette? palette]) {
   final p = palette ?? Palette.current;
+  return _themeCache.putIfAbsent(p, () => _buildTheme(p));
+}
+
+ThemeData _buildTheme(Palette p) {
   final dark = p.isDark;
   final scheme = ColorScheme.fromSeed(
     seedColor: p.accent,
