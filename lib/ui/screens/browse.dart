@@ -19,7 +19,12 @@ import '../widgets/ui_kit.dart';
 /// with counts, and a poster grid for the selected folder.
 class BrowseScreen extends StatefulWidget {
   final MediaKind kind;
-  const BrowseScreen({super.key, required this.kind});
+
+  /// Open pre-scoped from a home shelf's "see all": a category id, or a
+  /// sort over the whole kind when only [initialSort] is given.
+  final String? initialCategoryId;
+  final SortMode? initialSort;
+  const BrowseScreen({super.key, required this.kind, this.initialCategoryId, this.initialSort});
 
   @override
   State<BrowseScreen> createState() => _BrowseScreenState();
@@ -62,6 +67,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialCategoryId != null) {
+      _sel = widget.initialCategoryId!;
+    } else if (widget.initialSort != null) {
+      _sel = _allId;
+    }
+    if (widget.initialSort != null) _sort = widget.initialSort!;
     _scroll.addListener(_loadMoreOnScroll);
   }
 
