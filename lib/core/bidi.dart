@@ -1,15 +1,28 @@
 import 'package:flutter/widgets.dart';
 
-final _rtl = RegExp(r'[֐-ࣿיִ-﷿ﹰ-﻿]');
-final _ltr = RegExp(r'[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]');
-
 /// Direction of the first strong (letter) character in [text], or null if
 /// it has none (digits / symbols only).
+///
+/// Plain code-unit range checks (this runs per title/programme in build):
+/// RTL = Hebrew/Arabic blocks U+0590–U+08FF plus presentation forms
+/// U+FB1D–U+FDFF and U+FE70–U+FEFF; LTR = Latin U+0041–U+005A/U+0061–U+007A
+/// and U+00C0–U+024F, Greek U+0370–U+03FF, Cyrillic U+0400–U+04FF.
+/// Surrogate halves fall in none of these ranges, so astral characters are
+/// skipped exactly as with the old per-rune regex.
 TextDirection? contentDirection(String text) {
-  for (final r in text.runes) {
-    final ch = String.fromCharCode(r);
-    if (_rtl.hasMatch(ch)) return TextDirection.rtl;
-    if (_ltr.hasMatch(ch)) return TextDirection.ltr;
+  for (final c in text.codeUnits) {
+    if ((c >= 0x0590 && c <= 0x08FF) ||
+        (c >= 0xFB1D && c <= 0xFDFF) ||
+        (c >= 0xFE70 && c <= 0xFEFF)) {
+      return TextDirection.rtl;
+    }
+    if ((c >= 0x41 && c <= 0x5A) ||
+        (c >= 0x61 && c <= 0x7A) ||
+        (c >= 0x00C0 && c <= 0x024F) ||
+        (c >= 0x0370 && c <= 0x03FF) ||
+        (c >= 0x0400 && c <= 0x04FF)) {
+      return TextDirection.ltr;
+    }
   }
   return null;
 }
