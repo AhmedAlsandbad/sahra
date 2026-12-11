@@ -272,7 +272,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _configured = _configure();
     _open(current);
     _poke();
-    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkLiveStall());
+    // 1s watchdog: with a 5s stall timeout, a 2s tick could add up to 2s of
+    // frozen picture before recovery even starts. The check is a no-op
+    // unless a live channel is playing/recovering.
+    _watchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkLiveStall());
   }
 
   // ---------------------------------------------------------------- playback

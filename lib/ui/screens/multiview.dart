@@ -107,7 +107,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   @override
   void initState() {
     super.initState();
-    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _checkStalls());
+    _watchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkStalls());
     // Defer catalog refresh while tiles are playing, like the main player.
     app.playbackStarted();
     MacBridge.keepAwake(this, true); // macOS: no display sleep while watching
@@ -195,7 +195,10 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       'demuxer-readahead-secs': '5',
       'network-timeout': '20',
       'hwdec': 'auto-safe',
-      'stream-lavf-o': 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
+      // No lavf-level reconnect: LiveReconnectPolicy owns recovery (same
+      // as the main player's live profile). Two layers reopening at once
+      // can double-open and burn provider connection slots.
+      'stream-lavf-o': 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0',
     };
     try {
       final dynamic native = p.platform;
@@ -242,12 +245,19 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     slot.retry?.cancel();
     final ch = slot.channel;
     if (!mounted || _covered || ch == null || !_slots.contains(slot)) return;
-    slot.policy.onReopened(DateTime.now());
     unawaited(() async {
       try {
         await slot.player.open(Media(app.api.liveUrl(ch.id)));
       } catch (_) {}
-      if (mounted && slot.channel == ch) _applyAudio();
+      // Report the reopen only once open() returns, like the main player:
+      // until then the policy stays "waiting", so the watchdog and
+      // duplicate error signals can't start a second attempt. The stall
+      // clock then anchors to the first position advance, not this moment.
+      if (mounted && slot.channel == ch && _slots.contains(slot)) {
+        slot.policy.onReopened(DateTime.now());
+        _applyAudio();
+        setState(() {});
+      }
     }());
     setState(() {});
   }

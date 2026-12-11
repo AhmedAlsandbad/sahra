@@ -59,6 +59,7 @@ class _GuideScreenState extends State<GuideScreen> {
   final PreviewPlayer _preview = PreviewPlayer(idle: const Duration(minutes: 3));
   MediaItem? _previewChannel;
   Timer? _hoverTimer;
+  Timer? _previewKeepAlive;
   int _maxConnections = 1;
   bool get _previewEnabled => app.db.getKv('seek_preview') != '0';
 
@@ -92,7 +93,12 @@ class _GuideScreenState extends State<GuideScreen> {
       _hoverTimer = Timer(const Duration(milliseconds: 350), _stopPreview);
       return;
     }
-    if (ch.id == _previewChannel?.id) return;
+    if (ch.id == _previewChannel?.id) {
+      // Same channel, but the preview may have idle-expired under a
+      // stationary cursor: reopen instead of leaving a dead tile.
+      if (!_preview.isOpen) _startPreview(ch);
+      return;
+    }
     _hoverTimer = Timer(const Duration(milliseconds: 600), () => _startPreview(ch));
   }
 
@@ -100,9 +106,24 @@ class _GuideScreenState extends State<GuideScreen> {
     if (!mounted || !_previewAllowed || app.account == null) return;
     setState(() => _previewChannel = ch);
     unawaited(_preview.open(app.api.liveUrl(ch.id), live: true));
+    // While the tile is on screen, keep it alive: touch well inside the
+    // 3-minute idle window, and reopen if it expired anyway (e.g. the
+    // open failed) so the tile never sits dead under the cursor.
+    _previewKeepAlive?.cancel();
+    _previewKeepAlive = Timer.periodic(const Duration(seconds: 30), (_) {
+      final current = _previewChannel;
+      if (!mounted || current == null) return;
+      if (_preview.isOpen) {
+        _preview.touch();
+      } else if (_previewAllowed && app.account != null) {
+        unawaited(_preview.open(app.api.liveUrl(current.id), live: true));
+      }
+    });
   }
 
   void _stopPreview() {
+    _previewKeepAlive?.cancel();
+    _previewKeepAlive = null;
     if (_previewChannel == null) return;
     if (mounted) setState(() => _previewChannel = null);
     unawaited(_preview.close());
@@ -111,6 +132,8 @@ class _GuideScreenState extends State<GuideScreen> {
   /// Frees the preview's connection before the real player opens.
   Future<void> _play(MediaItem ch) async {
     _hoverTimer?.cancel();
+    _previewKeepAlive?.cancel();
+    _previewKeepAlive = null;
     if (_previewChannel != null || _preview.isOpen) {
       setState(() => _previewChannel = null);
       await _preview.close();
@@ -197,6 +220,10 @@ class _GuideScreenState extends State<GuideScreen> {
 
   void _goToPage(int page) {
     if (page < 0 || page >= _pageCount || page == _page) return;
+    // The previewed channel belongs to the old page; don't keep streaming
+    // it (and holding the connection) over the new one.
+    _hoverTimer?.cancel();
+    _stopPreview();
     setState(() {
       _page = page;
       _channels = _visible.skip(page * _pageSize).take(_pageSize).toList();
@@ -361,6 +388,7 @@ class _GuideScreenState extends State<GuideScreen> {
   @override
   void dispose() {
     _hoverTimer?.cancel();
+    _previewKeepAlive?.cancel();
     _preview.dispose();
     _vLeft.dispose();
     _vRight.dispose();

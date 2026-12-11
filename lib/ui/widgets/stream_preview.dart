@@ -9,7 +9,10 @@ import 'package:media_kit_video/media_kit_video.dart';
 /// It opens lazily on first use and closes itself after [idle] without
 /// activity, so it holds a provider connection only while it is on screen.
 class PreviewPlayer {
-  PreviewPlayer({this.idle = const Duration(seconds: 12), this.width = 480});
+  // Default idle is the seek thumbnail's: 5s after hover ends is plenty to
+  // reuse the connection for another hover, without holding a provider
+  // slot for 12s. Guide/detail previews pass their own longer idle.
+  PreviewPlayer({this.idle = const Duration(seconds: 5), this.width = 480});
 
   final Duration idle;
 
@@ -31,7 +34,7 @@ class PreviewPlayer {
   /// Opens [url] muted. Live streams play; VOD stays paused for seeking,
   /// unless [start] is given: then it plays from there (a silent preview).
   Future<void> open(String url, {bool live = false, Duration? start}) async {
-    _touch();
+    touch();
     if (_url == url && _player != null) return _opening ?? Future.value();
     await close();
     final p = Player(configuration: PlayerConfiguration(bufferSize: 8 * 1024 * 1024));
@@ -83,7 +86,7 @@ class PreviewPlayer {
 
   /// Seeks the paused preview, debounced so dragging doesn't flood the server.
   void seek(Duration at) {
-    _touch();
+    touch();
     _seekDebounce?.cancel();
     _seekDebounce = Timer(const Duration(milliseconds: 140), () async {
       final p = _player;
@@ -95,7 +98,10 @@ class PreviewPlayer {
     });
   }
 
-  void _touch() {
+  /// Keeps the preview (and its provider connection) alive for another
+  /// [idle] window. The guide calls this while its preview tile is on
+  /// screen so the tile never expires under the user's cursor.
+  void touch() {
     _idleTimer?.cancel();
     _idleTimer = Timer(idle, () => unawaited(close()));
   }
@@ -144,9 +150,11 @@ class PreviewVideo extends StatelessWidget {
 /// clip of the title itself after a pause, plays it once, and stops when the
 /// page is covered or the user presses Play.
 class DetailPreview {
-  DetailPreview({required this.isCurrent, this.length = const Duration(seconds: 75)});
+  DetailPreview({required this.isCurrent, this.length = const Duration(seconds: 60)});
 
-  /// Whether the page is the visible route; checked every second.
+  /// Whether the page is the visible route. There is no RouteObserver in
+  /// the app to hang RouteAware on, so this is polled — every 2s, which is
+  /// plenty to stop a muted clip shortly after the page is covered.
   final bool Function() isCurrent;
   final Duration length;
   // Header strip is much wider than a thumbnail, so cap it higher.
@@ -164,7 +172,7 @@ class DetailPreview {
     _started = true;
     _start = Timer(delay, () async {
       if (!isCurrent() || !await allowed() || !isCurrent()) return;
-      _watch = Timer.periodic(const Duration(seconds: 1), (_) {
+      _watch = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!isCurrent()) unawaited(stop());
       });
       _end = Timer(length, () => unawaited(stop()));

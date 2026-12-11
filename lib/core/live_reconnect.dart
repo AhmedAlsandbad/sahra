@@ -11,7 +11,7 @@
 /// - [showManualRetry] turns on once [manualRetryAfter] attempts failed.
 class LiveReconnectPolicy {
   LiveReconnectPolicy({
-    this.stallTimeout = const Duration(seconds: 8),
+    this.stallTimeout = const Duration(seconds: 5),
     this.healthyResetAfter = const Duration(seconds: 30),
     this.maxDelay = const Duration(seconds: 15),
     this.manualRetryAfter = 5,
@@ -27,6 +27,17 @@ class LiveReconnectPolicy {
   DateTime? _lastProgressAt;
   Duration? _lastPosition;
   DateTime? _healthySince;
+  // After an open/reopen/resume the stall clock is anchored to the first
+  // position *advance*, not to when open() returned: until that advance
+  // lands, the deadline is [_awaitingSince] + [stallTimeout] (a stream that
+  // opens but never delivers frames still times out), and the advance
+  // itself becomes the new progress anchor.
+  bool _awaitingAdvance = false;
+  DateTime? _awaitingSince;
+  // Frames started flowing while a reconnect was still in flight (the
+  // player only reports the reopen after open() completes).
+  bool _advancedWhileWaiting = false;
+  DateTime? _advancedWhileWaitingAt;
 
   /// Reconnect attempts since playback was last healthy for
   /// [healthyResetAfter].
@@ -58,6 +69,10 @@ class LiveReconnectPolicy {
     _healthySince = null;
     _lastPosition = null;
     _lastProgressAt = now;
+    _awaitingAdvance = true;
+    _awaitingSince = now;
+    _advancedWhileWaiting = false;
+    _advancedWhileWaitingAt = null;
   }
 
   /// Reports a failure. Returns the delay before the next attempt, or null
@@ -67,14 +82,31 @@ class LiveReconnectPolicy {
     _waiting = true;
     _attempts++;
     _healthySince = null;
+    _awaitingAdvance = false;
+    _awaitingSince = null;
+    _advancedWhileWaiting = false;
+    _advancedWhileWaitingAt = null;
     return delayFor(_attempts);
   }
 
-  /// The stream was reopened; it now has [stallTimeout] to make progress.
+  /// The stream was reopened. This does not reset the progress clock by
+  /// itself: the stream has [stallTimeout] from [now] to produce its first
+  /// position advance, and that advance is what re-anchors the clock. If
+  /// frames already advanced while the reopen was in flight, that progress
+  /// is kept instead of being wiped.
   void onReopened(DateTime now) {
     _waiting = false;
+    if (_advancedWhileWaiting) {
+      _awaitingAdvance = false;
+      _awaitingSince = null;
+      _healthySince ??= _advancedWhileWaitingAt;
+      _advancedWhileWaiting = false;
+      _advancedWhileWaitingAt = null;
+      return;
+    }
     _lastPosition = null;
-    _lastProgressAt = now;
+    _awaitingAdvance = true;
+    _awaitingSince = now;
   }
 
   /// Position update from the player.
@@ -86,7 +118,13 @@ class LiveReconnectPolicy {
     // progress; only a change after that counts.
     if (first) return;
     _lastProgressAt = now;
-    if (_waiting) return;
+    if (_waiting) {
+      _advancedWhileWaiting = true;
+      _advancedWhileWaitingAt ??= now;
+      return;
+    }
+    _awaitingAdvance = false;
+    _awaitingSince = null;
     _healthySince ??= now;
     if (_attempts > 0 && now.difference(_healthySince!) >= healthyResetAfter) _attempts = 0;
   }
@@ -94,15 +132,17 @@ class LiveReconnectPolicy {
   /// Playback resumed after a user pause: restart the stall clock.
   void resumed(DateTime now) {
     _lastPosition = null;
-    _lastProgressAt = now;
+    _awaitingAdvance = true;
+    _awaitingSince = now;
   }
 
   /// True when the stream should be playing but hasn't moved for
   /// [stallTimeout]. Never true while paused by the user or while a
   /// reconnect is pending.
   bool isStalled(DateTime now, {required bool wantsPlayback}) {
-    final last = _lastProgressAt;
-    if (_waiting || !wantsPlayback || last == null) return false;
-    return now.difference(last) > stallTimeout;
+    if (_waiting || !wantsPlayback) return false;
+    final anchor = _awaitingAdvance ? _awaitingSince : _lastProgressAt;
+    if (anchor == null) return false;
+    return now.difference(anchor) > stallTimeout;
   }
 }
