@@ -215,6 +215,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   late final Future<void> _configured;
   Future<void> _openQueue = Future<void>.value();
+  // Last live/VOD tuning profile applied in _open; zapping within the same
+  // profile skips re-applying identical mpv properties. Null until first open.
+  String? _appliedProfileKey;
   // Live auto-reconnect (see LiveReconnectPolicy).
   final LiveReconnectPolicy _live = LiveReconnectPolicy();
   Timer? _reconnectTimer;
@@ -265,13 +268,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
     try {
       final dynamic native = player.platform;
-      await native.setProperty('brightness', '${_brightness.round()}');
-      if (app.db.getKv('sub_lang') == 'no') await native.setProperty('sid', 'no');
-      for (final e in props.entries) {
+      Future<void> setProp(String key, String value) async {
         try {
-          await native.setProperty(e.key, e.value);
+          await native.setProperty(key, value);
         } catch (_) {}
       }
+
+      // These properties are independent of each other, so apply them
+      // concurrently instead of paying a round-trip per property. Volume
+      // above 100 stays after the wait: it depends on 'volume-max' landing.
+      await Future.wait([
+        setProp('brightness', '${_brightness.round()}'),
+        if (app.db.getKv('sub_lang') == 'no') setProp('sid', 'no'),
+        for (final e in props.entries) setProp(e.key, e.value),
+      ]);
       if (_volume > 100) await native.setProperty('volume', '${_volume.round()}');
     } catch (_) {}
   }
@@ -423,44 +433,71 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final operation = _openQueue.then((_) async {
       if (session != _session || _closing) return;
     // Live favours a short buffer; on-demand favours a longer read-ahead.
+      // The profile only depends on live vs VOD, so zapping live->live (or
+      // episode->episode) skips re-applying the same properties.
+      final profileKey = r.isLive ? 'live' : 'vod';
       try {
         final dynamic native = player.platform;
-        final options = <String, String>{
-          'stream-lavf-o': r.isLive
-              ? 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0'
-              : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
-          'cache-secs': r.isLive ? '12' : '120',
-          'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
-          'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
-          'scale': r.isLive ? 'bilinear' : 'spline36',
-          'cscale': r.isLive ? 'bilinear' : 'spline36',
-          'dscale': r.isLive ? 'bilinear' : 'mitchell',
-          'demuxer-readahead-secs': r.isLive ? '10' : '60',
-          'cache-pause-initial': r.isLive ? 'no' : 'yes',
-        };
-        for (final option in options.entries) {
-          if (session != _session || _closing) return;
-          try {
-            await native.setProperty(option.key, option.value);
-          } catch (_) {}
+        if (_appliedProfileKey != profileKey) {
+          final options = <String, String>{
+            'stream-lavf-o': r.isLive
+                ? 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0'
+                : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
+            'cache-secs': r.isLive ? '12' : '120',
+            'demuxer-max-bytes': r.isLive ? '64MiB' : '256MiB',
+            'demuxer-max-back-bytes': r.isLive ? '16MiB' : '64MiB',
+            'scale': r.isLive ? 'bilinear' : 'spline36',
+            'cscale': r.isLive ? 'bilinear' : 'spline36',
+            'dscale': r.isLive ? 'bilinear' : 'mitchell',
+            'demuxer-readahead-secs': r.isLive ? '10' : '60',
+            'cache-pause-initial': r.isLive ? 'no' : 'yes',
+          };
+          for (final option in options.entries) {
+            if (session != _session || _closing) return;
+            try {
+              await native.setProperty(option.key, option.value);
+            } catch (_) {}
+          }
+          _appliedProfileKey = profileKey;
         }
+        // Resume: tell mpv where to start before opening, so it buffers at
+        // the resume point instead of buffering from 0 and re-buffering
+        // after a seek. 'none' resets it for live / from-the-start opens
+        // (same property the preview player uses). Set on every open: the
+        // value differs per title even when the profile above is cached.
+        try {
+          await native.setProperty(
+            'start',
+            !r.isLive && r.startMs > 0 ? (r.startMs / 1000).toStringAsFixed(3) : 'none',
+          );
+        } catch (_) {}
       } catch (_) {}
       if (session != _session || _closing) return;
-      await player.open(Media(r.url), play: r.startMs <= 0);
+      await player.open(Media(r.url), play: true);
       });
     _openQueue = operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     await operation;
     if (session != _session || _closing) return;
-    if (r.startMs > 0) {
-      if (player.state.duration == Duration.zero) {
+    if (!r.isLive && r.startMs > 0) {
+      // The mpv 'start' property should already have landed near the resume
+      // point (a keyframe may put it a few seconds early). Only if it
+      // clearly didn't take do we fall back to the old wait-seek-play.
+      bool nearResume() {
+        final posMs = player.state.position.inMilliseconds;
+        // Upper bound guards against a stale position from the previous title.
+        return posMs >= r.startMs - 10000 && posMs <= r.startMs + 45000;
+      }
+      if (!nearResume() && player.state.duration == Duration.zero) {
         await player.stream.duration
             .firstWhere((d) => d > Duration.zero)
             .timeout(Duration(seconds: 25), onTimeout: () => Duration.zero);
       }
       if (session != _session || _closing) return;
-      await player.seek(Duration(milliseconds: r.startMs));
-      if (session != _session || _closing) return;
-      await player.play();
+      if (!nearResume()) {
+        await player.seek(Duration(milliseconds: r.startMs));
+        if (session != _session || _closing) return;
+        await player.play();
+      }
     }
     if (session != _session || _closing) return;
     _ready = true;
