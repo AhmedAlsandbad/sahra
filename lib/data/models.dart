@@ -153,6 +153,30 @@ List<ChannelGroup> groupChannels(Iterable<MediaItem> items) {
   return out;
 }
 
+/// How many rows of [lookahead] (the rows right after a loaded page) to
+/// pull into the page so quality variants of already-loaded channels
+/// don't split across the page boundary: everything up to and including
+/// the furthest lookahead row whose smart-name group is already loaded.
+/// Rows in between come along (the keyset cursor can't skip them), so
+/// the result is a prefix length. 0 when Smart names is off or nothing
+/// in the lookahead belongs to a loaded group. Variants further away
+/// than the lookahead window still merge when their page loads, because
+/// grouping runs over all loaded rows — they just appear as a variant
+/// upgrade on the existing card rather than a second card.
+int groupCarryCount(Iterable<MediaItem> loaded, List<MediaItem> lookahead) {
+  if (!SmartNames.enabled || lookahead.isEmpty) return 0;
+  final keys = <String>{
+    for (final m in loaded)
+      if (channelGroupKey(m.name) case final k when k.isNotEmpty) k,
+  };
+  if (keys.isEmpty) return 0;
+  var carry = 0;
+  for (var i = 0; i < lookahead.length; i++) {
+    if (keys.contains(channelGroupKey(lookahead[i].name))) carry = i + 1;
+  }
+  return carry;
+}
+
 /// Collapses FHD/4K/SD copies of the same title, keeping the best quality
 /// copy at the position of the first one seen.
 List<MediaItem> dedupeItems(Iterable<MediaItem> items, {int? limit}) {

@@ -245,4 +245,96 @@ void _browseFilterTests() {
     expect(repo.search('al').length, 90);
     db.raw.dispose();
   });
+  test('live category paging stays in folder, filters in SQL, counts match', () {
+    final db = Db.open(':memory:');
+    var id = 0;
+    void add(String cat, int? num, String name) {
+      id++;
+      db.raw.execute(
+          'INSERT INTO items(kind, id, name, category_id, num, norm) VALUES(?, ?, ?, ?, ?, ?)',
+          ['live', id, name, cat, num, normalizeForSearch(name)]);
+    }
+
+    for (var i = 0; i < 50; i++) {
+      add('sports', i % 7, i % 4 == 0 ? 'beIN $i' : 'Sport $i');
+      add('news', i, 'News $i');
+    }
+    final repo = CatalogRepo(db);
+    final expected = db.raw
+        .select("SELECT id FROM items WHERE kind = 'live' AND category_id = 'sports' "
+            'ORDER BY num, name, id')
+        .map((r) => r['id'] as int)
+        .toList();
+    expect(repo.liveCount(categoryId: 'sports'), 50);
+    expect(repo.liveCount(), 100);
+
+    for (final size in [1, 7, 160]) {
+      final got = <int>[];
+      MediaItem? after;
+      while (true) {
+        final page = repo.livePage(categoryId: 'sports', limit: size, after: after);
+        if (page.isEmpty) break;
+        expect(page.every((m) => m.categoryId == 'sports'), isTrue);
+        got.addAll(page.map((e) => e.id));
+        after = page.last;
+      }
+      expect(got, expected, reason: 'page size $size');
+    }
+
+    final filtered = repo.livePage(categoryId: 'sports', filter: 'bein', limit: 100);
+    expect(filtered.length, repo.liveCount(categoryId: 'sports', filter: 'bein'));
+    expect(filtered.every((m) => m.name.contains('beIN')), isTrue);
+    expect(repo.livePage(categoryId: 'news', filter: 'bein'), isEmpty);
+    db.raw.dispose();
+  });
+
+  test('favorites filters by kind, limits, and skips heavy columns', () {
+    final db = Db.open(':memory:');
+    void add(String kind, int id, String name) {
+      db.raw.execute(
+          'INSERT INTO items(kind, id, name, backdrop, plot, genre, norm) VALUES(?, ?, ?, ?, ?, ?, ?)',
+          [kind, id, name, 'b.jpg', 'plot', 'Drama', normalizeForSearch(name)]);
+      db.raw.execute('INSERT INTO favorites(kind, id, added_at) VALUES(?, ?, ?)', [kind, id, id]);
+    }
+
+    add('live', 1, 'Channel One');
+    add('movie', 2, 'Film');
+    add('live', 3, 'Channel Two');
+    add('series', 4, 'Show');
+    final repo = CatalogRepo(db);
+
+    expect(repo.favorites().map((m) => m.id), [4, 3, 2, 1]);
+    expect(repo.favorites(kind: MediaKind.live).map((m) => m.id), [3, 1]);
+    expect(repo.favorites(limit: 2).map((m) => m.id), [4, 3]);
+    expect(repo.favorites(kind: MediaKind.live, limit: 1).single.id, 3);
+    final fav = repo.favorites().first;
+    expect(fav.backdrop, isNull);
+    expect(fav.plot, isNull);
+    expect(fav.genre, isNull);
+    db.raw.dispose();
+  });
+
+  test('group carry pulls boundary variants in; later pages merge, not split', () {
+    MediaItem ch(int id, String name) =>
+        MediaItem(kind: MediaKind.live, id: id, name: name, channelNum: id);
+    final loaded = [ch(1, 'MBC 1 HD'), ch(2, 'Other HD')];
+    // Variant of a loaded channel two rows past the boundary, with an
+    // unrelated row in between that must come along (prefix carry).
+    final lookahead = [ch(3, 'Filler'), ch(4, 'MBC 1 4K'), ch(5, 'Far Away')];
+    expect(groupCarryCount(loaded, lookahead), 2);
+    expect(groupCarryCount(loaded, [ch(6, 'Nope'), ch(7, 'Nada')]), 0);
+    expect(groupCarryCount(loaded, const []), 0);
+
+    // With the carry applied the group is whole on the first page...
+    final carried = groupChannels([...loaded, ...lookahead.take(2)]);
+    final mbc = carried.where((g) => g.primary.name.startsWith('MBC')).toList();
+    expect(mbc.length, 1);
+    expect(mbc.single.variants.map((v) => v.id), [4, 1]); // best quality first
+
+    // ...and a variant beyond the lookahead window still merges into the
+    // same card once its page loads, instead of duplicating it.
+    final merged = groupChannels([...loaded, ch(8, 'Filler 2'), ch(9, 'MBC 1 SD')]);
+    expect(merged.where((g) => g.primary.name.startsWith('MBC')).length, 1);
+    expect(merged.first.variants.map((v) => v.id), [1, 9]);
+  });
 }

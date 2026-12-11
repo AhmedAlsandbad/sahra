@@ -130,7 +130,7 @@ class _HomeBodyState extends State<_HomeBody> {
     final pool = [
       for (final m in [
         ...channels,
-        ...app.catalog.favorites().where((m) => m.kind == MediaKind.live),
+        ...app.catalog.favorites(kind: MediaKind.live),
         ...app.catalog.byIds(MediaKind.live, app.prefs.recentLive),
       ])
         if (seen.add(m.id)) m,
@@ -167,12 +167,14 @@ class _HomeBodyState extends State<_HomeBody> {
       for (final w in app.progress.watchingSeries(limit: 20))
         if (app.catalog.item(MediaKind.series, w.seriesId) case final m?) (m, w),
     ];
-    _favs = app.catalog.favorites().where((m) => m.kind != MediaKind.live).toList();
+    // One favourites query, split by kind here instead of querying twice.
+    final allFavs = app.catalog.favorites();
+    _favs = allFavs.where((m) => m.kind != MediaKind.live).toList();
     // Favourite channels first, then recently watched ones.
     final seen = <int>{};
     _live = [
       for (final m in [
-        ...app.catalog.favorites().where((m) => m.kind == MediaKind.live),
+        ...allFavs.where((m) => m.kind == MediaKind.live),
         ...app.catalog.byIds(MediaKind.live, app.prefs.recentLive),
       ])
         if (seen.add(m.id)) m,

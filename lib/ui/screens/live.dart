@@ -57,8 +57,8 @@ class _LiveScreenState extends State<LiveScreen> {
   final _folderScroll = SmoothScrollController();
   final _channelFilterController = TextEditingController();
   static const _pageSize = 160;
-  bool _allHasMore = false;
-  int _allTotal = 0;
+  bool _pagedHasMore = false;
+  int _pagedTotal = 0;
   int _totalLive = 0;
   // Filtered "All channels" counts, computed at most once per filter and
   // only when the first page doesn't already tell us the total.
@@ -238,28 +238,52 @@ class _LiveScreenState extends State<LiveScreen> {
     _play(hit, _visibleList);
   }
 
+  /// "All channels" and provider folders page through SQL; favourites and
+  /// recents are user-sized lists loaded whole.
+  bool get _isPaged => _sel != null && _sel != _favId && _sel != _recentId;
+  String? get _pagedCategoryId => _sel == _allId ? null : _sel;
+
   void _loadMoreOnScroll() {
-    if (!mounted || _sel != _allId || !_allHasMore || !_scroll.hasClients) return;
+    if (!mounted || !_isPaged || !_pagedHasMore || !_scroll.hasClients) return;
     if (_scroll.position.extentAfter > 800) return;
-    setState(() => _loadAllPage());
+    setState(() => _loadPage());
   }
 
-  void _loadAllPage({bool reset = false}) {
+  void _loadPage({bool reset = false}) {
     if (reset) _channels = <MediaItem>[];
+    final categoryId = _pagedCategoryId;
     final page = app.catalog.livePage(
       filter: _channelFilter,
+      categoryId: categoryId,
       limit: _pageSize + 1,
       after: _channels.isEmpty ? null : _channels.last,
     );
     _channels.addAll(page.take(_pageSize));
-    _allHasMore = page.length > _pageSize;
+    _pagedHasMore = page.length > _pageSize;
+    if (_pagedHasMore) {
+      // Carry the boundary group: pull in quality variants of loaded
+      // channels sitting just past the page end, so a channel doesn't
+      // visibly split into two cards (see groupCarryCount).
+      final lookahead = app.catalog.livePage(
+        filter: _channelFilter,
+        categoryId: categoryId,
+        limit: 65,
+        after: _channels.last,
+      );
+      final carry = groupCarryCount(_channels, lookahead.take(64).toList());
+      if (carry > 0) {
+        _channels.addAll(lookahead.take(carry));
+        _pagedHasMore = lookahead.length > carry;
+      }
+    }
     if (reset) {
-      if (!_allHasMore) {
-        _allTotal = _channels.length;
+      if (!_pagedHasMore) {
+        _pagedTotal = _channels.length;
       } else if (normalizeForSearch(_channelFilter).isEmpty) {
-        _allTotal = _totalLive;
+        _pagedTotal = categoryId == null ? _totalLive : (_counts[categoryId] ?? 0);
       } else {
-        _allTotal = _countCache[_channelFilter] ??= app.catalog.liveCount(filter: _channelFilter);
+        _pagedTotal = _countCache['$_sel|$_channelFilter'] ??=
+            app.catalog.liveCount(filter: _channelFilter, categoryId: categoryId);
       }
     }
   }
@@ -270,7 +294,8 @@ class _LiveScreenState extends State<LiveScreen> {
       if (!mounted) return;
       setState(() {
         _channelFilter = value;
-        if (_sel == _allId) _loadAllPage(reset: true);
+        // Paged views filter in SQL; favourites/recents filter in memory.
+        if (_isPaged) _loadPage(reset: true);
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     });
@@ -299,16 +324,16 @@ class _LiveScreenState extends State<LiveScreen> {
 
   void _load() {
     switch (_sel) {
-      case _allId:
-        _loadAllPage(reset: true);
       case _favId:
-        _channels = app.catalog.favorites().where((m) => m.kind == MediaKind.live).toList();
+        _channels = app.catalog.favorites(kind: MediaKind.live);
       case _recentId:
         _channels = app.catalog.byIds(MediaKind.live, app.prefs.recentLive);
       case null:
         _channels = const [];
       default:
-        _channels = app.catalog.items(MediaKind.live, categoryId: _sel);
+        // All channels and provider folders alike: keyset pages, never
+        // the whole folder materialised at once.
+        _loadPage(reset: true);
     }
   }
 
@@ -461,7 +486,7 @@ class _LiveScreenState extends State<LiveScreen> {
     final compact = MediaQuery.sizeOf(context).width < 600;
     final side = compact ? 18.0 : 28.0;
     final f = normalizeForSearch(_channelFilter);
-    final raw = _sel == _allId || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
+    final raw = _isPaged || f.isEmpty ? _channels : _channels.where((m) => m.norm.contains(f)).toList();
     // Smart playlists: one card per channel, its SD/HD/FHD/4K copies grouped.
     final groups = _sorted(_groupsFor(raw));
     final list = [for (final g in groups) g.primary];
@@ -482,8 +507,8 @@ class _LiveScreenState extends State<LiveScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FolderButton(label: _selName(s), onTap: () => setState(() => _drawer = true)),
-                Text(s.items(_sel == _allId ? _allTotal : list.length), style: TextStyle(color: kMuted)),
-                if (_sel == _allId && _allHasMore)
+                Text(s.items(_isPaged ? _pagedTotal : list.length), style: TextStyle(color: kMuted)),
+                if (_isPaged && _pagedHasMore)
                   Text(s.ar ? 'تم تحميل ${list.length}' : '${list.length} loaded', style: TextStyle(color: kMuted, fontSize: 12)),
                 OutlinedButton.icon(
                   onPressed: list.isEmpty
@@ -492,7 +517,7 @@ class _LiveScreenState extends State<LiveScreen> {
                             builder: (_) => GuideScreen(title: _selName(s), channels: list),
                           )),
                   icon: const Icon(Icons.view_timeline_rounded),
-                  label: Text(_sel == _allId && _allHasMore
+                  label: Text(_isPaged && _pagedHasMore
                       ? (s.ar ? 'دليل القنوات المحمّلة' : 'Guide for loaded channels')
                       : (s.ar ? 'دليل البرامج' : 'TV guide')),
                 ),
