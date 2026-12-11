@@ -441,7 +441,7 @@ class TraktService {
     if (pending != null) return pending;
     final at = int.tryParse(db.getKv('trakt_watched_at') ?? '') ?? 0;
     if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(hours: 6).inMilliseconds &&
-        db.getKv('trakt_watched_snapshot') != null) return Future.value(true);
+        db.hasKv('trakt_watched_snapshot')) return Future.value(true);
     final task = _refreshWatchedOnce();
     _watchedInFlight = task;
     task.whenComplete(() {
@@ -580,7 +580,7 @@ class TraktService {
     if (pending != null) return pending;
     final at = int.tryParse(db.getKv('trakt_playback_at') ?? '') ?? 0;
     if (!force && DateTime.now().millisecondsSinceEpoch - at < const Duration(minutes: 10).inMilliseconds &&
-        db.getKv('trakt_playback') != null) return Future.value(true);
+        db.hasKv('trakt_playback')) return Future.value(true);
     final task = _refreshPlaybackOnce();
     _playbackInFlight = task;
     task.whenComplete(() {
