@@ -51,13 +51,22 @@ jobs:
         shell: bash
         run: |
           set +e
-          flutter build windows --release --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build windows --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart\([0-9]+,[0-9]+\)|\.dart:[0-9]+:[0-9]+|Error:|error" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=build errors::$msg"
           fi
           exit $status
+      # Debug symbols split out of the release binary; keep them to decode
+      # crash stack traces from this build. Not shipped in the release.
+      - name: Upload Windows debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-Windows-symbols-build-${{ github.run_number }}
+          path: build/symbols
+          if-no-files-found: error
+          retention-days: 30
       - name: Microsoft Defender scan (fails the build if anything is flagged)
         shell: pwsh
         run: |
@@ -109,13 +118,22 @@ jobs:
       - name: Build macOS
         run: |
           set +e
-          flutter build macos --release --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build macos --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=build errors::$msg"
           fi
           exit $status
+      # Debug symbols split out of the release binary; keep them to decode
+      # crash stack traces from this build. Not shipped in the release.
+      - name: Upload macOS debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sahra-macOS-symbols-build-${{ github.run_number }}
+          path: build/symbols
+          if-no-files-found: error
+          retention-days: 30
       - name: Package
         run: |
           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
@@ -124,13 +142,25 @@ jobs:
         run: |
           mkdir -p /tmp/unzip && ditto -x -k Sahra-macOS.zip /tmp/unzip
           bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip/*.app | head -1)"
-      - name: Upload macOS file to draft release
+      - name: Package DMG
+        run: |
+          set -euo pipefail
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+          ditto "$APP" "$STAGE/$(basename "$APP")"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Sahra" -srcfolder "$STAGE" -ov -format UDZO Sahra-macOS.dmg
+          ls -lh Sahra-macOS.dmg Sahra-macOS.zip
+      - name: Upload macOS files to draft release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           draft: true
           fail_on_unmatched_files: true
-          files: Sahra-macOS.zip
+          files: |
+            Sahra-macOS.dmg
+            Sahra-macOS.zip
 
   release:
     needs: [windows, macos]
@@ -150,5 +180,5 @@ jobs:
             Automatic build from ${{ github.sha }}.
             - Windows: run Sahra-Setup.exe (no admin needed).
             - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
-            ${{ needs.macos.result == 'success' && '- macOS: unzip Sahra-macOS.zip and move Sahra.app to Applications.' || '' }}
+            ${{ needs.macos.result == 'success' && '- macOS: open Sahra-macOS.dmg and drag Sahra.app to Applications. (Sahra-macOS.zip is also available if you prefer it.)' || '' }}
             ${{ needs.macos.result == 'success' && '- macOS first launch: the app is not notarized, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click "Open Anyway". Or run in Terminal: `xattr -dr com.apple.quarantine /Applications/Sahra.app`' || '' }}
