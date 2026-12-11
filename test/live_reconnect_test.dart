@@ -35,20 +35,63 @@ void main() {
     expect(p.showManualRetry, isTrue);
   });
 
-  test('stall after 8s without progress, not while paused or waiting', () {
+  test('stall after 5s without progress, not while paused or waiting', () {
     final p = LiveReconnectPolicy()..start(t0);
     p.onPosition(const Duration(seconds: 1), at(1));
     p.onPosition(const Duration(seconds: 2), at(2));
-    expect(p.isStalled(at(9), wantsPlayback: true), isFalse);
-    expect(p.isStalled(at(11), wantsPlayback: true), isTrue);
-    expect(p.isStalled(at(11), wantsPlayback: false), isFalse, reason: 'user paused');
-    p.onFailure(at(11));
+    expect(p.isStalled(at(7), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(8), wantsPlayback: true), isTrue);
+    expect(p.isStalled(at(8), wantsPlayback: false), isFalse, reason: 'user paused');
+    p.onFailure(at(8));
     expect(p.isStalled(at(40), wantsPlayback: true), isFalse, reason: 'reconnect pending');
     p.onReopened(at(41));
-    expect(p.isStalled(at(48), wantsPlayback: true), isFalse);
-    expect(p.isStalled(at(50), wantsPlayback: true), isTrue);
+    expect(p.isStalled(at(46), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(47), wantsPlayback: true), isTrue);
     p.resumed(at(50));
     expect(p.isStalled(at(55), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(56), wantsPlayback: true), isTrue);
+  });
+
+  test('stall clock anchors to first advance after reopen, not open() return', () {
+    final p = LiveReconnectPolicy()..start(t0);
+    p.onPosition(const Duration(seconds: 1), at(1));
+    p.onPosition(const Duration(seconds: 2), at(2));
+    p.onFailure(at(3));
+    p.onReopened(at(10));
+    // A baseline position is not an advance: a stream that opens but never
+    // delivers frames still stalls 5s after the reopen.
+    p.onPosition(const Duration(seconds: 100), at(11));
+    expect(p.isStalled(at(15), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(16), wantsPlayback: true), isTrue);
+    expect(p.recovering, isTrue, reason: 'no advance yet, overlay stays');
+
+    // First advance re-anchors the clock: deadline is advance + 5s, not
+    // reopen + 5s (which would already have passed).
+    final q = LiveReconnectPolicy()..start(t0);
+    q.onPosition(const Duration(seconds: 1), at(1));
+    q.onPosition(const Duration(seconds: 2), at(2));
+    q.onFailure(at(3));
+    q.onReopened(at(10));
+    q.onPosition(const Duration(seconds: 100), at(11));
+    q.onPosition(const Duration(seconds: 101), at(14));
+    expect(q.recovering, isFalse, reason: 'advance clears recovering');
+    expect(q.isStalled(at(19), wantsPlayback: true), isFalse);
+    expect(q.isStalled(at(20), wantsPlayback: true), isTrue);
+  });
+
+  test('advance while reopen in flight is kept, not wiped by onReopened', () {
+    final p = LiveReconnectPolicy()..start(t0);
+    p.onPosition(const Duration(seconds: 1), at(1));
+    p.onPosition(const Duration(seconds: 2), at(2));
+    p.onFailure(at(3));
+    // Frames flow before open() returns and the player reports the reopen.
+    p.onPosition(const Duration(seconds: 50), at(5));
+    p.onPosition(const Duration(seconds: 51), at(6));
+    p.onReopened(at(7));
+    expect(p.recovering, isFalse);
+    expect(p.isStalled(at(11), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(12), wantsPlayback: true), isTrue,
+        reason: 'clock anchored to the advance at 6s, not reopen at 7s');
   });
 
   test('30s of healthy playback resets the backoff', () {
