@@ -29,11 +29,29 @@ class SeriesDetailsScreen extends StatefulWidget {
 
 class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   final _sc = SmoothScrollController();
+  final _epSearchCtrl = TextEditingController();
+  final _episodesHeaderKey = GlobalKey();
+  String _epQuery = '';
+  bool _autoScrolled = false;
+  bool _autoScrolling = false;
+  bool _userScrolled = false;
+  Map<int, int> _episodeIndex = const {};
+  Map<int, List<EpisodeInfo>> _bySeason = const {};
+  List<int> _seasons = const [];
+
+  static const _rowExtent = 142.0;
+
+  void _onScroll() {
+    if (!_autoScrolling && _sc.hasClients && _sc.offset > 80) _userScrolled = true;
+  }
+
   @override
   void dispose() {
     _preview.dispose();
     app.traktTick.removeListener(_onTraktChanged);
+    _sc.removeListener(_onScroll);
     _sc.dispose();
+    _epSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -69,6 +87,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    _sc.addListener(_onScroll);
     app.traktTick.addListener(_onTraktChanged);
     final cached = app.catalog.cachedDetails('series:${widget.item.id}');
     if (cached != null) _apply(cached);
@@ -102,6 +121,22 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     if (_episodes.isNotEmpty && (_season == null || !_episodes.any((e) => e.season == _season))) {
       _season = _episodes[nextEpisodeIndex(widget.item.id, _episodes)].season;
     }
+  }
+
+  /// Once, after layout: bring the next unwatched episode into view on wide
+  /// (row) layouts, unless the user has already scrolled themselves.
+  void _maybeAutoScroll(int indexInSeason) {
+    if (_userScrolled || !_sc.hasClients || indexInSeason < 2) return;
+    final ctx = _episodesHeaderKey.currentContext;
+    final box = ctx?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final headerTop = _sc.offset + box.localToGlobal(Offset.zero).dy;
+    final target = (headerTop + box.size.height + indexInSeason * _rowExtent - 150)
+        .clamp(0.0, _sc.position.maxScrollExtent);
+    if ((target - _sc.offset).abs() < 40) return;
+    _autoScrolling = true;
+    _sc.animateTo(target, duration: const Duration(milliseconds: 650), curve: Curves.easeOutCubic)
+        .whenComplete(() => _autoScrolling = false);
   }
 
   String _loadFailureMessage(S s) => switch (_loadIssue) {
@@ -205,6 +240,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     final side = compact ? 18.0 : 40.0;
     final info = _info;
     final seasons = _seasons;
+    final wide = MediaQuery.sizeOf(context).width >= 760;
 
     final genre = (_tmdb?.genres.isNotEmpty ?? false)
         ? _tmdb!.genres.take(3).join(' / ')
@@ -235,10 +271,17 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               : started
                   ? '${s.resume} ${s.se(next.season, next.number)}'
                   : '${s.play} ${s.se(next.season, next.number)}';
-          final eps = _bySeason[_season] ?? const <EpisodeInfo>[];
+          final epsAll = _bySeason[_season] ?? const <EpisodeInfo>[];
+          final q = normalizeForSearch(_epQuery.trim());
+          final eps = q.isEmpty
+              ? epsAll
+              : epsAll.where((e) =>
+                  '${e.number}'.contains(_epQuery.trim()) ||
+                  normalizeForSearch(episodeTitle(e.title, e.number, s.ar)).contains(q) ||
+                  normalizeForSearch(_stills[_season]?[e.number]?.name ?? '').contains(q)).toList();
           // Providers often reuse the show poster for every episode: detect it
           // and show clean numbered tiles instead of the same image 13 times.
-          final repetitive = eps.length > 2 && eps.map((e) => e.image).toSet().length <= 1;
+          final repetitive = epsAll.length > 2 && epsAll.map((e) => e.image).toSet().length <= 1;
           // Per-season watched counts in one pass over all episodes, instead
           // of rescanning the full list for every season pill.
           final seasonDone = <int, int>{};
@@ -253,8 +296,16 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
             final total = _bySeason[n]?.length ?? 0;
             final done = seasonDone[n] ?? 0;
             if (done == 0) return '${s.season} $n';
-            if (done == total) return '${s.season} $n  ✓';
-            return '${s.season} $n  ($done/$total)';
+            if (done == total) return '${s.season} $n · ✓';
+            // LTR-isolate the count so RTL ordering stays "Season 2 · 3/10".
+            return '${s.season} $n · ⁦$done/$total⁩';
+          }
+          if (wide && !_autoScrolled && started && next != null && next.season == _season && q.isEmpty) {
+            _autoScrolled = true;
+            final idxInSeason = epsAll.indexWhere((e) => e.id == next.id);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _maybeAutoScroll(idxInSeason);
+            });
           }
 
           return CustomScrollView(
@@ -311,6 +362,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
               // ---- Episodes header + season picker
               SliverToBoxAdapter(
                 child: Padding(
+                  key: _episodesHeaderKey,
                   padding: EdgeInsets.fromLTRB(side, 20, side, 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Wrap(
@@ -341,31 +393,93 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                     ),
                     if (seasons.isNotEmpty) ...[
                       const SizedBox(height: Space.m),
-                      // Season pills (scroll sideways when there are many).
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(children: [
-                          for (final n in seasons)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: Space.s),
-                              child: ChoiceChip(
-                                label: Text(seasonLabel(n)),
-                                selected: n == _season,
-                                showCheckmark: false,
-                                selectedColor: kText,
-                                backgroundColor: kSurface2,
-                                labelStyle: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: n == _season ? kBg : kText,
-                                ),
-                                side: BorderSide(color: n == _season ? kText : kStroke),
-                                onSelected: (_) {
-                                  setState(() => _season = n);
+                      if (seasons.length > 6)
+                        // Many seasons: a dropdown beats a long pill scroll.
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              color: kSurface2,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: kStroke),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<int>(
+                                value: _season,
+                                dropdownColor: kSurface2,
+                                borderRadius: BorderRadius.circular(12),
+                                style: TextStyle(color: kText, fontWeight: FontWeight.w600, fontSize: 14.5),
+                                icon: Icon(Icons.keyboard_arrow_down_rounded, color: kMuted),
+                                items: [
+                                  for (final n in seasons)
+                                    DropdownMenuItem(value: n, child: Text(seasonLabel(n))),
+                                ],
+                                onChanged: (n) {
+                                  if (n == null) return;
+                                  setState(() { _season = n; _epQuery = ''; _epSearchCtrl.clear(); });
                                   _loadStills(n);
                                 },
                               ),
                             ),
-                        ]),
+                          ),
+                        )
+                      else
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: [
+                            for (final n in seasons)
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(end: Space.s),
+                                child: ChoiceChip(
+                                  label: Text(seasonLabel(n)),
+                                  selected: n == _season,
+                                  showCheckmark: false,
+                                  selectedColor: kText,
+                                  backgroundColor: kSurface2,
+                                  labelStyle: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: n == _season ? kBg : kText,
+                                  ),
+                                  side: BorderSide(color: n == _season ? kText : kStroke),
+                                  onSelected: (_) {
+                                    setState(() { _season = n; _epQuery = ''; _epSearchCtrl.clear(); });
+                                    _loadStills(n);
+                                  },
+                                ),
+                              ),
+                          ]),
+                        ),
+                    ],
+                    if (epsAll.length > 30) ...[
+                      const SizedBox(height: Space.m),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: TextField(
+                          controller: _epSearchCtrl,
+                          onChanged: (v) => setState(() => _epQuery = v),
+                          decoration: InputDecoration(
+                            hintText: s.ar ? 'ابحث برقم أو اسم الحلقة' : 'Search by episode number or title',
+                            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                            suffixIcon: _epQuery.isEmpty
+                                ? null
+                                : IconButton(
+                                    icon: const Icon(Icons.close_rounded, size: 18),
+                                    onPressed: () => setState(() { _epQuery = ''; _epSearchCtrl.clear(); }),
+                                  ),
+                            filled: true,
+                            fillColor: kSurface2,
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: kStroke),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: kStroke),
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ]),
@@ -388,13 +502,50 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                               label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
                           ])),
                 )
+              else if (eps.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(40),
+                    child: Text(
+                      s.ar ? 'لا حلقات مطابقة لبحثك في هذا الموسم.' : 'No episodes in this season match your search.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kMuted),
+                    ),
+                  ),
+                )
+              else if (wide)
+                // Netflix-style rows on wide screens.
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(side, 8, side, 10),
+                  sliver: SliverFixedExtentList.builder(
+                    itemExtent: _SeriesDetailsScreenState._rowExtent,
+                    itemCount: eps.length,
+                    itemBuilder: (context, i) {
+                      final e = eps[i];
+                      final idx = _episodeIndex[e.id] ?? -1;
+                      final tm = _stills[_season]?[e.number];
+                      return RepaintBoundary(
+                        child: _EpisodeRow(
+                          ep: e,
+                          still: tm?.still ?? (repetitive ? null : e.image),
+                          tmdbName: tm?.name,
+                          tmdbPlot: tm?.overview,
+                          progress: progress[e.id],
+                          isNext: idx == nextIdx && started,
+                          onTap: () => _play(idx),
+                          onToggleWatched: () {
+                            _setWatched(e, !(progress[e.id]?.watched ?? false));
+                            app.bumpProgress();
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                )
               else
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(side, 8, side, 10),
                   sliver: SliverGrid.builder(
-                    // Height follows the 16:9 still plus room for the title
-                    // and two plot lines, so tiles never overflow at narrow
-                    // widths (a fixed aspect ratio did on phones).
                     gridDelegate: const _EpisodeGridDelegate(),
                     itemCount: eps.length,
                     itemBuilder: (context, i) {
@@ -437,9 +588,13 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   }
 }
 
+/// Netflix-style episode row for wide screens: number, 16:9 still, title,
+/// runtime, three-line synopsis, watched toggle and progress.
 class _EpisodeRow extends StatefulWidget {
   final EpisodeInfo ep;
-  final String? fallbackImage;
+  final String? still;
+  final String? tmdbName;
+  final String? tmdbPlot;
   final ProgressEntry? progress;
   final bool isNext;
   final VoidCallback onTap;
@@ -447,7 +602,9 @@ class _EpisodeRow extends StatefulWidget {
 
   const _EpisodeRow({
     required this.ep,
-    required this.fallbackImage,
+    required this.still,
+    required this.tmdbName,
+    required this.tmdbPlot,
     required this.progress,
     required this.isNext,
     required this.onTap,
@@ -469,6 +626,9 @@ class _EpisodeRowState extends State<_EpisodeRow> {
     final watched = p?.watched ?? false;
     final frac = watched ? 1.0 : (p == null || p.queued ? 0.0 : p.fraction);
     final mins = e.durationSecs != null ? (e.durationSecs! / 60).round() : null;
+    final title = widget.tmdbName ?? episodeTitle(e.title, e.number, s.ar);
+    final plot = widget.tmdbPlot ?? e.plot;
+    final tint = Palette.current.glow;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -477,81 +637,133 @@ class _EpisodeRowState extends State<_EpisodeRow> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: Duration(milliseconds: 150),
-          margin: EdgeInsets.symmetric(horizontal: 28, vertical: 4),
-          padding: EdgeInsets.all(12),
+          duration: const Duration(milliseconds: 150),
+          margin: const EdgeInsets.symmetric(vertical: 5),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: _hover || widget.isNext ? kSurface2 : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: widget.isNext ? kAccent.withValues(alpha: 0.5) : Colors.transparent),
+            border: Border.all(
+              color: widget.isNext ? kAccent.withValues(alpha: 0.55) : Colors.transparent,
+            ),
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               SizedBox(
-                width: 34,
-                child: Padding(
-                  padding: EdgeInsets.only(top: 30),
-                  child: Text('${e.number}',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 22, color: kMuted, fontWeight: FontWeight.w700)),
-                ),
+                width: 42,
+                child: Text('${e.number}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 22,
+                        color: widget.isNext ? kAccent : kMuted,
+                        fontWeight: FontWeight.w700)),
               ),
-              SizedBox(width: 10),
+              const SizedBox(width: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
-                  width: 180,
-                  height: 101,
+                  width: 190,
+                  height: 107,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      NetImage(e.image ?? widget.fallbackImage, decodeWidth: 180),
-                      if (_hover)
-                        ColoredBox(
-                          color: Color(0x66000000),
+                      if (widget.still != null)
+                        Opacity(
+                          opacity: watched ? 0.55 : 1,
+                          child: NetImage(widget.still, decodeWidth: 220),
+                        )
+                      else
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [tint, Color.lerp(tint, mediaPalette.bg, 0.7)!],
+                            ),
+                          ),
                           child: Center(
-                            child: Icon(Icons.play_circle_fill_rounded, size: 42, color: kOnMedia),
+                            child: Text('${e.number}',
+                                style: TextStyle(
+                                  fontSize: 44,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1,
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                )),
                           ),
                         ),
+                      AnimatedOpacity(
+                        opacity: _hover ? 1 : 0,
+                        duration: const Duration(milliseconds: 150),
+                        child: ColoredBox(
+                          color: const Color(0x66000000),
+                          child: Center(
+                            child: Icon(Icons.play_circle_fill_rounded, size: 46, color: kOnMedia),
+                          ),
+                        ),
+                      ),
                       if (frac > 0)
                         Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
                     ],
                   ),
                 ),
               ),
-              SizedBox(width: 16),
+              const SizedBox(width: 18),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Row(
                       children: [
-                        Expanded(
-                          child: Text(episodeTitle(e.title, e.number, s.ar),
+                        Flexible(
+                          child: BidiText(title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+                              style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: widget.isNext ? kAccent : kText)),
                         ),
+                        if (widget.isNext) ...[
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: kAccent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(s.nextEpisode,
+                                style: TextStyle(
+                                    color: kAccent, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                        const Spacer(),
                         if (mins != null && mins > 0)
-                          Text(s.minutes(mins), style: TextStyle(color: kMuted)),
+                          Text(s.minutes(mins), style: TextStyle(color: kMuted, fontSize: 13)),
                         IconButton(
-                          tooltip: watched ? 'Unwatched' : 'Watched',
+                          tooltip: watched
+                              ? (s.ar ? 'مش متشافة' : 'Unwatched')
+                              : (s.ar ? 'متشافة' : 'Watched'),
                           visualDensity: VisualDensity.compact,
                           onPressed: widget.onToggleWatched,
                           icon: Icon(
-                            watched ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
+                            watched
+                                ? Icons.check_circle_rounded
+                                : Icons.check_circle_outline_rounded,
                             color: watched ? kAccent : kMuted,
-                            size: 22,
+                            size: 23,
                           ),
                         ),
                       ],
                     ),
-                    if (e.plot != null)
-                      Text(e.plot!,
+                    if (plot != null && plot.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      BidiText(plot,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.5)),
+                    ],
                   ],
                 ),
               ),
