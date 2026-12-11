@@ -190,4 +190,59 @@ void _browseFilterTests() {
     expect(genres.map((g) => g.$1), containsAll(['Drama', 'Comedy', 'Thriller']));
     db.raw.dispose();
   });
+
+  test('search is two-phase: rank order kept, kind filter uses full budget', () {
+    final db = Db.open(':memory:');
+    void add(String kind, int id, String name) {
+      final norm = normalizeForSearch(name);
+      db.raw.execute(
+        'INSERT INTO items(kind, id, name, backdrop, plot, genre, num, title, dkey, q, norm) '
+        'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [kind, id, name, 'bd$id', 'long plot $id', 'Drama', id, name, 'k$kind$id', 3, norm],
+      );
+      db.raw.execute('INSERT INTO search(norm, kind, ref) VALUES(?, ?, ?)', [norm, kind, id]);
+    }
+
+    // Interleave kinds and vary title length so FTS rank is non-trivial.
+    for (var i = 1; i <= 30; i++) {
+      add('movie', i, 'Alpha ${'extra ' * (i % 5)}Film $i');
+      add('series', i, 'Alpha ${'more ' * (i % 3)}Show $i');
+      add('live', i, 'Alpha Channel $i');
+    }
+    add('movie', 99, 'Beta Only');
+    final repo = CatalogRepo(db);
+
+    // Rank order identical to the old joined query.
+    final reference = db.raw
+        .select('SELECT items.kind AS k, items.id AS i FROM search '
+            'JOIN items ON items.kind = search.kind AND items.id = search.ref '
+            "WHERE search MATCH ? ORDER BY search.rank LIMIT 300", [ftsQuery('alpha')])
+        .map((r) => '${r['k']}:${r['i']}')
+        .toList();
+    final got = repo.search('alpha').map((m) => '${m.kind.key}:${m.id}').toList();
+    expect(got, reference);
+    expect(got.length, 90);
+
+    // Kind filter: same relative order as filtering the unfiltered list,
+    // and a small limit spends the whole budget on that kind (the old
+    // Dart-side filtering would have kept only the live share of 10).
+    final liveOnly = repo.search('alpha', kind: MediaKind.live);
+    expect(liveOnly.map((m) => m.id),
+        [for (final g in got) if (g.startsWith('live:')) int.parse(g.split(':')[1])]);
+    expect(repo.search('alpha', limit: 10, kind: MediaKind.live).length, 10);
+    expect(repo.search('alpha', limit: 10, kind: MediaKind.live).every((m) => m.kind == MediaKind.live), isTrue);
+
+    // Narrow hydration: plot dropped, card columns kept.
+    final first = repo.search('alpha', limit: 1).single;
+    expect(first.plot, isNull);
+    expect(first.backdrop, isNotNull);
+    expect(first.genre, 'Drama');
+    expect(repo.search('alpha', limit: 1, kind: MediaKind.live).single.channelNum, isNotNull);
+
+    // One-character first token still answers (Arabic typing) but capped.
+    expect(repo.search('a').length, 60);
+    expect(repo.search('a', limit: 10).length, 10);
+    expect(repo.search('al').length, 90);
+    db.raw.dispose();
+  });
 }
