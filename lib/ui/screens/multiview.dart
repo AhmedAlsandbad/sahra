@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../core/live_reconnect.dart';
+import '../../core/multiview_texture.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -66,6 +67,10 @@ class _Slot {
   final Key key = UniqueKey();
   final Player player;
   final VideoController controller;
+  // Texture bucket currently applied to the controller (null = uncapped),
+  // plus a sequence guard so rapid layout toggles can't land out of order.
+  (int, int)? textureBucket;
+  int textureSeq = 0;
   MediaItem? channel;
   // mpv tuning; the first open waits for it, like the main player.
   Future<void> configured = Future.value();
@@ -115,6 +120,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       _addSlot(ch);
     }
     if (_slots.isEmpty) _addSlot(null);
+    _syncTextureSizes();
     _applyAudio();
     _favPicks = app.catalog.favorites().where((m) => m.kind == MediaKind.live).take(4).toList();
     _refreshEpg();
@@ -158,13 +164,48 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         _focus = a;
       }
     });
+    // A swap can move a tile into/out of the hero role: re-bucket.
+    _syncTextureSizes();
     _applyAudio();
     _pokeChrome();
   }
 
+  /// Caps each tile's video texture at its layout bucket. Uses
+  /// [VideoController.setSize] on the existing controller, so changing
+  /// layout/count/role never recreates a controller or reopens a stream;
+  /// tiles whose bucket is unchanged are untouched.
+  void _syncTextureSizes() {
+    for (var i = 0; i < _slots.length; i++) {
+      final slot = _slots[i];
+      final bucket = multiviewTextureBucket(_layout.id, _slots.length, i);
+      if (bucket == slot.textureBucket) continue;
+      final seq = ++slot.textureSeq;
+      unawaited(() async {
+        try {
+          await slot.controller.setSize(width: bucket?.$1, height: bucket?.$2);
+          // Only record success, and only if no newer bucket superseded
+          // this one while the platform call was in flight.
+          if (seq == slot.textureSeq) slot.textureBucket = bucket;
+        } catch (_) {
+          // Leave the old bucket recorded so the next sync retries.
+        }
+      }());
+    }
+  }
+
   _Slot _addSlot(MediaItem? ch) {
     final p = Player(configuration: PlayerConfiguration(bufferSize: 24 * 1024 * 1024));
-    final slot = _Slot(p, VideoController(p));
+    // Start at the bucket for the position this tile will occupy, so the
+    // first frame is already capped; _syncTextureSizes corrects the
+    // existing tiles (and this one, if more follow) afterwards.
+    final bucket = multiviewTextureBucket(_layout.id, _slots.length + 1, _slots.length);
+    final slot = _Slot(
+      p,
+      VideoController(
+        p,
+        configuration: VideoControllerConfiguration(width: bucket?.$1, height: bucket?.$2),
+      ),
+    )..textureBucket = bucket;
     _slots.add(slot);
     slot.subs
       ..add(p.stream.error.listen((e) {
@@ -334,6 +375,8 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     s.player.dispose();
     if (_focus >= _slots.length) _focus = _slots.isEmpty ? 0 : _slots.length - 1;
     if (_slots.isEmpty) _addSlot(null);
+    // Remaining tiles grow into the freed space: raise their buckets.
+    _syncTextureSizes();
     _applyAudio();
     setState(() {});
   }
@@ -380,6 +423,8 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         if (_slots.length < _max) {
           _addSlot(ch);
           _focus = _slots.length - 1;
+          // Existing tiles shrink to make room: lower their buckets.
+          _syncTextureSizes();
         }
       } else {
         _play(_slots[index], ch);
@@ -425,8 +470,10 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
-        const SingleActivator(LogicalKeyboardKey.keyL): () => setState(
-            () => _layout = _Layout.values[(_layout.index + 1) % _Layout.values.length]),
+        const SingleActivator(LogicalKeyboardKey.keyL): () {
+          setState(() => _layout = _Layout.values[(_layout.index + 1) % _Layout.values.length]);
+          _syncTextureSizes();
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_fullscreen) {
             _toggleFullscreen();
@@ -538,7 +585,10 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   Widget _layoutMenu(S s, {bool dark = false}) => PopupMenuButton<_Layout>(
         tooltip: s.ar ? 'ترتيب الشاشات' : 'Layout',
         initialValue: _layout,
-        onSelected: (l) => setState(() => _layout = l),
+        onSelected: (l) {
+          setState(() => _layout = l);
+          _syncTextureSizes();
+        },
         itemBuilder: (_) => [
           for (final l in _Layout.values)
             PopupMenuItem(
