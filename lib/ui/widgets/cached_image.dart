@@ -92,6 +92,9 @@ class NetImage extends StatelessWidget {
   final String? fallbackText;
   final Alignment alignment;
 
+  /// Shown instead of the "no artwork" card when the URL is missing or fails.
+  final Widget? fallback;
+
   NetImage(
     this.url, {
     super.key,
@@ -99,11 +102,12 @@ class NetImage extends StatelessWidget {
     this.decodeWidth,
     this.fallbackText,
     this.alignment = Alignment.center,
+    this.fallback,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (!_validUrl(url)) return _Fallback(fallbackText);
+    if (!_validUrl(url)) return fallback ?? _Fallback(fallbackText);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     ImageProvider provider = DiskCachedImage(url!);
     if (decodeWidth != null) {
@@ -123,7 +127,7 @@ class NetImage extends StatelessWidget {
           child: child,
         );
       },
-      errorBuilder: (_, __, ___) => _Fallback(fallbackText),
+      errorBuilder: (_, __, ___) => fallback ?? _Fallback(fallbackText),
     );
   }
 }
