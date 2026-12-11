@@ -190,14 +190,16 @@ final class SahraMacBridge: NSObject {
   /// the traffic lights clear.
   private func applyWindowChrome(_ a: [String: Any]) -> Double {
     guard let w = window else { return 0 }
+    var light = false
     if let argb = (a["color"] as? NSNumber)?.int64Value {
-      w.backgroundColor = NSColor(
-        srgbRed: CGFloat((argb >> 16) & 0xFF) / 255,
-        green: CGFloat((argb >> 8) & 0xFF) / 255,
-        blue: CGFloat(argb & 0xFF) / 255,
-        alpha: 1)
+      let r = CGFloat((argb >> 16) & 0xFF) / 255
+      let g = CGFloat((argb >> 8) & 0xFF) / 255
+      let b = CGFloat(argb & 0xFF) / 255
+      w.backgroundColor = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+      light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
     }
-    w.appearance = NSAppearance(named: .darkAqua)
+    // Light theme gets the light (Aqua) title bar and menus, dark gets Dark Aqua.
+    w.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
     w.titlebarAppearsTransparent = true
     w.titleVisibility = .hidden
     if a["fullSize"] as? Bool ?? false {

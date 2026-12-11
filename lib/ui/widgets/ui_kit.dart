@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
+import 'mac_icons.dart';
 
 /// One piece of a "2024 · ★ 8.1 · 4K · Drama" line.
 class MetaItem {
@@ -72,13 +73,13 @@ class GlassButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FilledButton.icon(
       style: FilledButton.styleFrom(
-        backgroundColor: Colors.white.withValues(alpha: 0.16),
+        backgroundColor: kFg.withValues(alpha: Palette.current.isDark ? 0.16 : 0.08),
         foregroundColor: kText,
         minimumSize: const Size(0, 50),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.22)),
+        side: BorderSide(color: kFg.withValues(alpha: Palette.current.isDark ? 0.22 : 0.12)),
       ),
       onPressed: onPressed,
-      icon: Icon(icon),
+      icon: Icon(macIcon(icon)),
       label: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
     );
   }
@@ -108,7 +109,7 @@ class Glass extends StatelessWidget {
           decoration: BoxDecoration(
             color: kSurface.withValues(alpha: opacity),
             borderRadius: radius,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            border: Border.all(color: kFg.withValues(alpha: 0.10)),
           ),
           child: Padding(padding: padding, child: child),
         ),
@@ -128,9 +129,9 @@ class LiveBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(color: kLive, borderRadius: BorderRadius.circular(5)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 6, height: 6, decoration: const BoxDecoration(color: kText, shape: BoxShape.circle)),
+        Container(width: 6, height: 6, decoration: BoxDecoration(color: kText, shape: BoxShape.circle)),
         const SizedBox(width: 4),
-        Text(label, style: const TextStyle(color: kText, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+        Text(label, style: TextStyle(color: kText, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
       ]),
     );
   }
@@ -169,7 +170,7 @@ class EmptyState extends StatelessWidget {
                     color: kSurface2,
                     border: Border.all(color: kStroke),
                   ),
-                  child: Icon(icon, size: 30, color: kAccent),
+                  child: Icon(macIcon(icon), size: 30, color: kAccent),
                 ),
               ),
             ),
@@ -220,7 +221,7 @@ class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final base = kSurface2;
-    final hi = Color.lerp(kSurface2, Colors.white, 0.06)!;
+    final hi = Color.lerp(kSurface2, kFg, 0.06)!;
     return RepaintBoundary(
       child: AnimatedBuilder(
         animation: _c,

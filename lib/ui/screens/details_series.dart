@@ -15,6 +15,7 @@ import '../widgets/cards.dart';
 import '../widgets/dominant_color.dart';
 import '../widgets/ui_kit.dart';
 import 'details_common.dart';
+import '../widgets/stream_preview.dart';
 import '../widgets/smooth_scroll.dart';
 import '../../core/bidi.dart';
 
@@ -30,12 +31,14 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   final _sc = SmoothScrollController();
   @override
   void dispose() {
+    _preview.dispose();
     app.traktTick.removeListener(_onTraktChanged);
     _sc.dispose();
     super.dispose();
   }
 
   final app = AppState.instance;
+  late final _preview = DetailPreview(isCurrent: () => mounted && (ModalRoute.of(context)?.isCurrent ?? false));
   Map<String, dynamic>? _details;
   List<EpisodeInfo> _episodes = const [];
   TmdbInfo? _tmdb;
@@ -110,6 +113,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     }
     if (!mounted) return;
     setState(() => _loading = false);
+    _schedulePreview();
 
     final tmdb = await app.tmdb.fetch(
       type: 'tv',
@@ -129,15 +133,29 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
     });
   }
 
-  void _play(int index, {bool fromStart = false, bool ask = true}) => playEpisode(
-        context,
-        show: widget.item,
-        details: _details,
-        episodes: _episodes,
-        index: index,
-        fromStart: fromStart,
-        ask: ask,
-      );
+  /// Silent preview from the first episode (no spoilers past the pilot).
+  void _schedulePreview() {
+    if (_episodes.isEmpty) return;
+    final first = _episodes.reduce((a, b) =>
+        (a.season < b.season || (a.season == b.season && a.number <= b.number)) ? a : b);
+    final minutes = (first.durationSecs ?? 0) ~/ 60;
+    _preview.schedule(app.api.episodeUrl(first.id, first.ext), previewStart(minutes > 0 ? minutes : null),
+        allowed: app.titlePreviewAllowed);
+  }
+
+  Future<void> _play(int index, {bool fromStart = false, bool ask = true}) async {
+    await _preview.stopBeforePlay(app.maxConnections());
+    if (!mounted) return;
+    await playEpisode(
+      context,
+      show: widget.item,
+      details: _details,
+      episodes: _episodes,
+      index: index,
+      fromStart: fromStart,
+      ask: ask,
+    );
+  }
 
   void _setWatched(EpisodeInfo e, bool watched) {
     final it = widget.item;
@@ -226,6 +244,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   hd: _tmdb?.backdrop,
                   poster: poster,
                   logo: _tmdb?.logo,
+                  video: HeaderPreviewVideo(preview: _preview.player),
                   meta: meta,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? it.plot,
                   actions: [
@@ -251,7 +270,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                       icon: _fav ? Icons.check_rounded : Icons.add_rounded,
                       label: _fav ? s.removeFav : s.addFav,
                       onPressed: () => setState(
-                          () => _fav = app.catalog.toggleFavorite(MediaKind.series, it.id)),
+                          () => _fav = app.toggleMyList(MediaKind.series, it.id)),
                     ),
                   ],
                   below: started
@@ -314,7 +333,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                                 backgroundColor: kSurface2,
                                 labelStyle: TextStyle(
                                   fontWeight: FontWeight.w600,
-                                  color: n == _season ? kInk : kText,
+                                  color: n == _season ? kBg : kText,
                                 ),
                                 side: BorderSide(color: n == _season ? kText : kStroke),
                                 onSelected: (_) {
@@ -340,7 +359,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                             Text(_loadFailed
                                 ? _loadFailureMessage(s)
                                 : (s.ar ? 'المزود لم يرجع حلقات لهذا المسلسل.' : 'The provider returned no episodes for this series.'),
-                              textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+                              textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
                             const SizedBox(height: 12),
                             OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded),
                               label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
@@ -469,7 +488,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                         ColoredBox(
                           color: Color(0x66000000),
                           child: Center(
-                            child: Icon(Icons.play_circle_fill_rounded, size: 42, color: kText),
+                            child: Icon(Icons.play_circle_fill_rounded, size: 42, color: kOnMedia),
                           ),
                         ),
                       if (frac > 0)
@@ -550,7 +569,7 @@ class _SeriesProgressSummary extends StatelessWidget {
               value: frac,
               minHeight: 5,
               color: kAccent,
-              backgroundColor: Color(0x33FFFFFF),
+              backgroundColor: kFg.withValues(alpha: 0.15),
             ),
           ),
           if (nextTitle != null) ...[
@@ -558,7 +577,7 @@ class _SeriesProgressSummary extends StatelessWidget {
             Text('${s.nextEpisode}: $nextTitle',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white70, fontSize: 13.5)),
+                style: TextStyle(color: kMuted, fontSize: 13.5)),
           ],
         ],
       ),
@@ -640,7 +659,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                 decoration: BoxDecoration(
                   borderRadius: radius,
                   border: Border.all(
-                    color: widget.isNext ? kAccent : (_hover ? Colors.white38 : kStroke),
+                    color: widget.isNext ? kAccent : (_hover ? kFg.withValues(alpha: 0.38) : kStroke),
                     width: widget.isNext ? 2 : 1,
                   ),
                 ),
@@ -655,7 +674,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                           gradient: LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: [tint, Color.lerp(tint, kBg, 0.7)!],
+                            colors: [tint, Color.lerp(tint, mediaPalette.bg, 0.7)!],
                           ),
                         ),
                         child: Center(
@@ -671,9 +690,9 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                     AnimatedOpacity(
                       opacity: _hover ? 1 : 0,
                       duration: const Duration(milliseconds: 150),
-                      child: const ColoredBox(
+                      child: ColoredBox(
                         color: Color(0x55000000),
-                        child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 54, color: kText)),
+                        child: Center(child: Icon(Icons.play_circle_fill_rounded, size: 54, color: kOnMedia)),
                       ),
                     ),
                     if (widget.still != null)
@@ -684,7 +703,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
                           child: Text('${e.number}',
-                              style: const TextStyle(color: kText, fontWeight: FontWeight.w700, fontSize: 13)),
+                              style: TextStyle(color: kOnMedia, fontWeight: FontWeight.w700, fontSize: 13)),
                         ),
                       ),
                     PositionedDirectional(
@@ -704,7 +723,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(6)),
-                          child: Text(s.minutes(mins), style: const TextStyle(color: kText, fontSize: 11.5)),
+                          child: Text(s.minutes(mins), style: TextStyle(color: kOnMedia, fontSize: 11.5)),
                         ),
                       ),
                     if (frac > 0) Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(frac)),
@@ -723,7 +742,7 @@ class _EpisodeTileState extends State<_EpisodeTile> {
               BidiText(plot,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
+                  style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
             ],
           ]),
         ),

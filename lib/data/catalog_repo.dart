@@ -17,7 +17,7 @@ class CatalogRepo {
   bool get isStale {
     final at = int.tryParse(db.getKv('synced_at') ?? '');
     if (at == null) return true;
-    return DateTime.now().millisecondsSinceEpoch - at > const Duration(hours: 12).inMilliseconds;
+    return DateTime.now().millisecondsSinceEpoch - at > const Duration(hours: 6).inMilliseconds;
   }
 
   DateTime? get syncedAt {
@@ -262,6 +262,12 @@ class CatalogRepo {
     return r.isEmpty ? null : MediaItem.fromRow(r.first);
   }
 
+  /// First item of [kind] whose provider TMDB id is [tmdb].
+  MediaItem? itemByTmdb(MediaKind kind, String tmdb) {
+    final r = db.raw.select('SELECT * FROM items WHERE kind = ? AND tmdb = ? LIMIT 1', [kind.key, tmdb]);
+    return r.isEmpty ? null : MediaItem.fromRow(r.first);
+  }
+
   /// Global full-text search across live, movies and series.
   List<MediaItem> search(String query, {int limit = 300}) {
     final match = ftsQuery(query);
@@ -294,6 +300,13 @@ class CatalogRepo {
     }
     db.raw.execute('INSERT INTO favorites(kind, id, added_at) VALUES(?, ?, ?)',
         [kind.key, id, DateTime.now().millisecondsSinceEpoch]);
+    return true;
+  }
+
+  /// Adds to My List without toggling; returns true if it was added.
+  bool addFavorite(MediaKind kind, int id) {
+    if (isFavorite(kind, id)) return false;
+    toggleFavorite(kind, id);
     return true;
   }
 

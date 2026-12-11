@@ -11,6 +11,7 @@ import 'cached_image.dart';
 import 'item_menu.dart';
 import 'ui_kit.dart';
 import '../../core/bidi.dart';
+import 'mac_icons.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
 class Hoverable extends StatefulWidget {
@@ -85,7 +86,7 @@ class _HoverableState extends State<Hoverable> {
                 gradient: _hover || _focused ? _sheen : null,
                 border: _focused
                     ? Border.all(color: kAccent, width: 2.5)
-                    : Border.all(color: Colors.white.withValues(alpha: _hover ? 0.22 : 0.06)),
+                    : Border.all(color: kFg.withValues(alpha: _hover ? 0.22 : 0.06)),
               ),
               child: widget.child,
             ),
@@ -176,7 +177,7 @@ class PosterCard extends StatelessWidget {
                     PositionedDirectional(
                       bottom: 10,
                       end: 8,
-                      child: _Badge(text: badge!, color: kText),
+                      child: _Badge(text: badge!, color: kOnMedia),
                     ),
                   if (progress != null && progress! > 0)
                     Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(progress!)),
@@ -277,7 +278,7 @@ class ChannelCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 11.5, color: kMuted)),
+                        style: TextStyle(fontSize: 11.5, color: kMuted)),
                   ],
                 ],
               ),
@@ -291,7 +292,7 @@ class ChannelCard extends StatelessWidget {
                   visualDensity: VisualDensity.compact,
                   iconSize: 20,
                   onPressed: onGuide,
-                  icon: const Icon(Icons.view_timeline_outlined, color: Color(0xCCFFFFFF)),
+                  icon: Icon(Icons.view_timeline_outlined, color: kText.withValues(alpha: 0.8)),
                 ),
               ),
             if (onFavorite != null)
@@ -303,7 +304,7 @@ class ChannelCard extends StatelessWidget {
                   iconSize: 20,
                   onPressed: onFavorite,
                   icon: Icon(favorite ? Icons.star_rounded : Icons.star_outline_rounded,
-                      color: favorite ? kAccent : const Color(0x80FFFFFF)),
+                      color: favorite ? kAccent : kMuted),
                 ),
               ),
             if (fraction != null)
@@ -328,7 +329,7 @@ class ChannelCard extends StatelessWidget {
                 child: Center(
                   child: Tooltip(
                     message: S.of(context).ar ? 'كليك يمين لاختيار الجودة' : 'Right-click to pick a quality',
-                    child: _Badge(text: qualities, color: kText),
+                    child: _Badge(text: qualities, color: kOnMedia),
                   ),
                 ),
               ),
@@ -418,9 +419,9 @@ class ContinueCard extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            const Icon(Icons.play_arrow_rounded, color: kText, size: 20),
+                            Icon(Icons.play_arrow_rounded, color: kOnMedia, size: 20),
                             const SizedBox(width: 4),
-                            Text(action, style: const TextStyle(color: kText, fontWeight: FontWeight.w700)),
+                            Text(action, style: TextStyle(color: kOnMedia, fontWeight: FontWeight.w700)),
                           ]),
                         ),
                       ),
@@ -490,8 +491,8 @@ class _Badge extends StatelessWidget {
         border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (icon != null) ...[Icon(icon, size: 13, color: kAccent), const SizedBox(width: 2)],
-        Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color ?? kText)),
+        if (icon != null) ...[Icon(macIcon(icon!), size: 13, color: kAccent), const SizedBox(width: 2)],
+        Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color ?? kOnMedia)),
       ]),
     );
   }
@@ -561,7 +562,7 @@ class _ShelfRowState extends State<ShelfRow> {
               highlightColor: Colors.transparent,
               focusColor: Colors.transparent,
               onTap: () => _page(dir),
-              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kText)),
+              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
             ),
           ),
         ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
+import 'mac_icons.dart';
 
 /// Sidebar folder row: rounded, with an accent bar on the active item and the
 /// item count in a small pill.
@@ -52,7 +53,7 @@ class _FolderTileState extends State<FolderTile> {
             decoration: BoxDecoration(
               color: a
                   ? kAccent.withValues(alpha: 0.14)
-                  : (_hover ? Colors.white.withValues(alpha: 0.05) : Colors.transparent),
+                  : (_hover ? kFg.withValues(alpha: 0.05) : Colors.transparent),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(children: [
@@ -74,7 +75,7 @@ class _FolderTileState extends State<FolderTile> {
                   color: a ? kAccent : kSurface2,
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(widget.icon, size: 17, color: a ? kOnAccent : kMuted),
+                child: Icon(macIcon(widget.icon), size: 17, color: a ? kOnAccent : kMuted),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -83,7 +84,7 @@ class _FolderTileState extends State<FolderTile> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 14,
-                      color: a || _hover ? Colors.white : const Color(0xCCFFFFFF),
+                      color: a || _hover ? kText : kText.withValues(alpha: 0.8),
                       fontWeight: a ? FontWeight.w700 : FontWeight.w600,
                     )),
               ),
@@ -95,7 +96,7 @@ class _FolderTileState extends State<FolderTile> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text('${widget.count}',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: a ? Colors.white : kMuted)),
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: a ? kText : kMuted)),
                 ),
             ]),
           ),
@@ -211,7 +212,7 @@ class FolderButton extends StatelessWidget {
                   style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(width: 6),
-            const Icon(Icons.keyboard_arrow_down_rounded, size: 26, color: Colors.white70),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 26, color: kMuted),
           ]),
         ),
       ),

@@ -157,7 +157,7 @@ class AccountList extends StatelessWidget {
                 subtitle: Text('\u2066${accountSubtitle(a)}\u2069',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                    style: TextStyle(color: kMuted, fontSize: 12.5)),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (a.id == activeId)
                     Container(

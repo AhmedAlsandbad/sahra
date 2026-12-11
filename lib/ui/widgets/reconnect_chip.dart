@@ -31,7 +31,7 @@ class ReconnectChip extends StatelessWidget {
               ar ? 'بنعيد الاتصال… ($attempt)' : 'Reconnecting… ($attempt)',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kText, fontWeight: FontWeight.w600),
+              style: TextStyle(color: kText, fontWeight: FontWeight.w600),
             ),
           ),
           if (onRetry != null) ...[

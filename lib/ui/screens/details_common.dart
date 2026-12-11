@@ -15,6 +15,7 @@ import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/ui_kit.dart';
 import '../../core/bidi.dart';
+import '../widgets/mac_icons.dart';
 
 /// Netflix-style detail header: HD backdrop, title logo, meta, actions.
 class DetailHeader extends StatelessWidget {
@@ -28,6 +29,9 @@ class DetailHeader extends StatelessWidget {
   final List<Widget> actions;
   final Widget? below;
 
+  /// Silent preview clip shown over the backdrop (see DetailPreview).
+  final Widget? video;
+
   DetailHeader({
     super.key,
     required this.title,
@@ -39,6 +43,7 @@ class DetailHeader extends StatelessWidget {
     this.plot,
     this.actions = const [],
     this.below,
+    this.video,
   });
 
   @override
@@ -54,7 +59,7 @@ class DetailHeader extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          ArtBackdrop(hd: hd, fallback: backdrop, poster: poster),
+          ArtBackdrop(hd: hd, fallback: backdrop, poster: poster, video: video),
           if (poster != null && hd != null && size.width >= 1050)
             PositionedDirectional(
               end: 48,
@@ -93,7 +98,7 @@ class DetailHeader extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
-                          color: kText, shadows: const [Shadow(blurRadius: 24, color: Colors.black54)])),
+                          color: kText, shadows: Palette.current.isDark ? const [Shadow(blurRadius: 24, color: Colors.black54)] : null)),
                 SizedBox(height: 12),
                 if (meta.isNotEmpty)
                   MetaLine(
@@ -134,12 +139,12 @@ class PlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FilledButton(
-      style: FilledButton.styleFrom(backgroundColor: kText, foregroundColor: kInk),
+      style: FilledButton.styleFrom(backgroundColor: kText, foregroundColor: kBg),
       onPressed: onPressed,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.play_arrow_rounded, size: 28),
+          Icon(macIcon(Icons.play_arrow_rounded), size: 28),
           SizedBox(width: 6),
           Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
@@ -152,8 +157,8 @@ class PlayButton extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: progress,
                   minHeight: 4,
-                  backgroundColor: Color(0x33000000),
-                  color: Colors.black,
+                  backgroundColor: kBg.withValues(alpha: 0.25),
+                  color: kBg,
                 ),
               ),
             ),
@@ -178,7 +183,7 @@ class SecondaryButton extends StatelessWidget {
         foregroundColor: kText,
       ),
       onPressed: onPressed,
-      icon: Icon(icon),
+      icon: Icon(macIcon(icon)),
       label: Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
     );
   }
@@ -406,7 +411,7 @@ class DetailScaffold extends StatelessWidget {
                         side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
                         fixedSize: const Size(46, 46),
                       ),
-                      icon: const Icon(Icons.arrow_back_rounded, color: kText),
+                      icon: Icon(macIcon(Icons.arrow_back_rounded), color: kOnMedia),
                       onPressed: back,
                     ),
                   ),
@@ -449,7 +454,7 @@ class _InitialAvatar extends StatelessWidget {
             colors: [Color.lerp(c, Colors.white, 0.12)!, c]),
         border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
       ),
-      child: Text(letter, style: TextStyle(fontSize: size * 0.4, fontWeight: FontWeight.w700, color: kText)),
+      child: Text(letter, style: TextStyle(fontSize: size * 0.4, fontWeight: FontWeight.w700, color: kOnMedia)),
     );
   }
 }

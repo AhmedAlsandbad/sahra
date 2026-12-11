@@ -140,7 +140,7 @@ class SearchScreenState extends State<SearchScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (!compact) Text(s.searchShortcut, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                if (!compact) Text(s.searchShortcut, style: TextStyle(color: kMuted, fontSize: 12.5)),
                 const SizedBox(height: 14),
                 Wrap(spacing: 8, children: [
                   for (final (k, label, n) in [
@@ -172,7 +172,7 @@ class SearchScreenState extends State<SearchScreen> {
               Icon(Icons.search_rounded, size: 52, color: kAccent.withValues(alpha: 0.6)),
               const SizedBox(height: 12),
               Text(s.ar ? 'ابحث عن فيلم أو مسلسل أو قناة' : 'Find a movie, series or channel',
-                  style: const TextStyle(color: kMuted, fontSize: 16)),
+                  style: TextStyle(color: kMuted, fontSize: 16)),
             ])),
           )
         else if (_searching)
@@ -180,7 +180,7 @@ class SearchScreenState extends State<SearchScreen> {
         else if (visibleCount == 0)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(child: Text(s.noResults, style: const TextStyle(color: kMuted))),
+            child: Center(child: Text(s.noResults, style: TextStyle(color: kMuted))),
           ),
         if (_type == null || _type == MediaKind.series) ...section(s.series, series),
         if (_type == null || _type == MediaKind.movie) ...section(s.movies, movies),

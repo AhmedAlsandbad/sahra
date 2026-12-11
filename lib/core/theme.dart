@@ -13,6 +13,9 @@ class Palette {
   final Color accent;
   final Color onAccent;
   final Color glow; // login / empty-state gradient tint
+  final Brightness brightness;
+  final Color text; // primary text
+  final Color muted; // secondary text
 
   const Palette({
     required this.id,
@@ -23,7 +26,12 @@ class Palette {
     required this.accent,
     required this.onAccent,
     required this.glow,
+    this.brightness = Brightness.dark,
+    this.text = const Color(0xFFF2F4F8),
+    this.muted = const Color(0xFF9EA6B8),
   });
+
+  bool get isDark => brightness == Brightness.dark;
 
   /// Night navy + amber (default): blue-tinted near-black layers, one
   /// warm accent used sparingly.
@@ -109,9 +117,31 @@ class Palette {
     glow: Color(0xFF0B2A4F),
   );
 
-  static const all = [sahra, graphite, red, royal, oled, midnight, streaming, studio];
+  /// macOS light mode: Apple's light greys, white cards and system blue.
+  static const light = Palette(
+    id: 'light',
+    brightness: Brightness.light,
+    bg: Color(0xFFF5F5F7),
+    surface: Color(0xFFFFFFFF),
+    surface2: Color(0xFFE8E8ED),
+    stroke: Color(0xFFD2D2D7),
+    accent: Color(0xFF007AFF),
+    onAccent: Colors.white,
+    glow: Color(0xFFD3E4FF),
+    text: Color(0xFF1D1D1F),
+    muted: Color(0xFF5E5E66),
+  );
+
+  static const all = [sahra, graphite, light, red, royal, oled, midnight, streaming, studio];
+
+  /// Theme id that follows the system: light in light mode, Mac Graphite in dark.
+  static const autoId = 'auto';
 
   static Palette byId(String? id) => all.firstWhere((p) => p.id == id, orElse: () => sahra);
+
+  /// The palette for a saved theme id, given the system's current mode.
+  static Palette resolve(String? id, Brightness system) =>
+      id == autoId ? (system == Brightness.light ? light : graphite) : byId(id);
 
   static Palette current = sahra;
 }
@@ -122,8 +152,19 @@ Color get kSurface2 => Palette.current.surface2;
 Color get kStroke => Palette.current.stroke;
 Color get kAccent => Palette.current.accent;
 Color get kOnAccent => Palette.current.onAccent;
-/// Primary text (slightly warm white, softer than pure #FFF on dark).
-const kText = Color(0xFFF2F4F8);
+/// Primary text: soft white on dark themes, near-black on light.
+Color get kText => Palette.current.text;
+
+/// Ink for thin overlays (hover fills, hairlines): white on dark, black on light.
+Color get kFg => Palette.current.isDark ? Colors.white : Colors.black;
+
+/// Text and icons drawn over video or artwork, which stay dark in every theme.
+const kOnMedia = Color(0xFFF2F4F8);
+const kOnMediaMuted = Color(0xFFB4BBC9);
+
+/// Panels of the player and other video screens: the current palette when it
+/// is dark, Mac Graphite when the app is light, so video never sits on white.
+Palette get mediaPalette => Palette.current.isDark ? Palette.current : Palette.graphite;
 
 /// Semantic colours (used instead of ad-hoc hex values in widgets).
 const kLive = Color(0xFFE5484D); // LIVE badges, destructive actions
@@ -132,8 +173,8 @@ const kSuccess = Color(0xFF3DDC84);
 const kInk = Color(0xFF0B0E14); // dark ink on light buttons / logo tiles
 const kScrim = Color(0xC70B0E14); // badges and chips over artwork
 
-/// Secondary text; ≥ 7:1 on every background layer.
-const kMuted = Color(0xFF9EA6B8);
+/// Secondary text; ≥ 7:1 on every dark background layer, ≥ 5:1 on light.
+Color get kMuted => Palette.current.muted;
 
 /// Bundled UI font (see pubspec.yaml `fonts:`).
 const kFontFamily = 'Plex';
@@ -141,31 +182,33 @@ const kFontFamily = 'Plex';
 /// Fallback for symbols the UI font lacks (★ ⌘ ✓ ▶ arrows).
 const kFontFallback = ['SahraSymbols'];
 
-ThemeData buildTheme() {
+ThemeData buildTheme([Palette? palette]) {
+  final p = palette ?? Palette.current;
+  final dark = p.isDark;
   final scheme = ColorScheme.fromSeed(
-    seedColor: kAccent,
-    brightness: Brightness.dark,
+    seedColor: p.accent,
+    brightness: p.brightness,
   ).copyWith(
-    primary: kAccent,
-    onPrimary: kOnAccent,
-    secondary: kAccent,
-    surface: kSurface,
-    onSurface: kText,
-    surfaceContainerHighest: kSurface2,
-    outline: kStroke,
-    outlineVariant: kStroke,
+    primary: p.accent,
+    onPrimary: p.onAccent,
+    secondary: p.accent,
+    surface: p.surface,
+    onSurface: p.text,
+    surfaceContainerHighest: p.surface2,
+    outline: p.stroke,
+    outlineVariant: p.stroke,
   );
   final radiusM = BorderRadius.circular(Radii.m);
 
   final base = ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
+    brightness: p.brightness,
     fontFamily: kFontFamily,
     fontFamilyFallback: kFontFallback,
     colorScheme: scheme,
-    scaffoldBackgroundColor: kBg,
-    canvasColor: kBg,
-    dividerColor: kStroke,
+    scaffoldBackgroundColor: p.bg,
+    canvasColor: p.bg,
+    dividerColor: p.stroke,
     splashFactory: InkSparkle.splashFactory,
     visualDensity: VisualDensity.standard,
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
@@ -175,16 +218,16 @@ ThemeData buildTheme() {
       TargetPlatform.windows: FadeSlidePageTransitionsBuilder(),
       TargetPlatform.linux: FadeSlidePageTransitionsBuilder(),
     }),
-    focusColor: kAccent.withValues(alpha: 0.18),
-    hoverColor: Colors.white.withValues(alpha: 0.04),
+    focusColor: p.accent.withValues(alpha: 0.18),
+    hoverColor: (dark ? Colors.white : Colors.black).withValues(alpha: 0.04),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: kSurface2,
-      hintStyle: const TextStyle(color: kMuted),
+      fillColor: p.surface2,
+      hintStyle: TextStyle(color: p.muted),
       contentPadding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: 14),
-      border: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kStroke)),
-      enabledBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kStroke)),
-      focusedBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: kAccent, width: 1.4)),
+      border: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: p.stroke)),
+      enabledBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: p.stroke)),
+      focusedBorder: OutlineInputBorder(borderRadius: radiusM, borderSide: BorderSide(color: p.accent, width: 1.4)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -197,72 +240,72 @@ ThemeData buildTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(0, 44),
-        foregroundColor: kText,
+        foregroundColor: p.text,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
         textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600),
-        side: BorderSide(color: kStroke),
+        side: BorderSide(color: p.stroke),
         shape: RoundedRectangleBorder(borderRadius: radiusM),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: kAccent,
+        foregroundColor: p.accent,
         textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: radiusM),
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: kSurface2,
-      side: BorderSide(color: kStroke),
+      backgroundColor: p.surface2,
+      side: BorderSide(color: p.stroke),
       shape: const StadiumBorder(),
-      labelStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600, color: kText),
+      labelStyle: TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600, color: p.text),
       padding: const EdgeInsets.symmetric(horizontal: Space.s, vertical: 6),
     ),
     cardTheme: CardThemeData(
-      color: kSurface,
+      color: p.surface,
       elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.l), side: BorderSide(color: kStroke)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.l), side: BorderSide(color: p.stroke)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: kSurface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.xl), side: BorderSide(color: kStroke)),
+      backgroundColor: p.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.xl), side: BorderSide(color: p.stroke)),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: kSurface,
+      backgroundColor: p.surface,
       showDragHandle: true,
-      dragHandleColor: kMuted.withValues(alpha: 0.5),
+      dragHandleColor: p.muted.withValues(alpha: 0.5),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: kSurface2,
-      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: kStroke)),
+      color: p.surface2,
+      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: p.stroke)),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: kSurface2,
-      contentTextStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: kText),
-      actionTextColor: kAccent,
-      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: kStroke)),
+      backgroundColor: p.surface2,
+      contentTextStyle: TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: p.text),
+      actionTextColor: p.accent,
+      shape: RoundedRectangleBorder(borderRadius: radiusM, side: BorderSide(color: p.stroke)),
     ),
     tooltipTheme: TooltipThemeData(
-      decoration: BoxDecoration(color: kSurface2, borderRadius: BorderRadius.circular(Radii.s), border: Border.all(color: kStroke)),
-      textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: kText, fontSize: 12.5),
+      decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(Radii.s), border: Border.all(color: p.stroke)),
+      textStyle: TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, color: p.text, fontSize: 12.5),
       waitDuration: const Duration(milliseconds: 400),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: kSurface,
-      indicatorColor: kAccent.withValues(alpha: 0.16),
+      backgroundColor: p.surface,
+      indicatorColor: p.accent.withValues(alpha: 0.16),
       labelTextStyle: WidgetStateProperty.all(const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontSize: 12, fontWeight: FontWeight.w600)),
     ),
-    progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kOnAccent : kMuted),
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccent : kSurface2),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.onAccent : p.muted),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.accent : p.surface2),
     ),
   );
 
   return base.copyWith(
-    textTheme: base.textTheme.apply(bodyColor: kText, displayColor: kText),
+    textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.text),
   );
 }
 

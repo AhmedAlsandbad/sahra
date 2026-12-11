@@ -17,6 +17,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/reconnect_chip.dart';
+import '../widgets/mac_icons.dart';
 
 /// Watch up to 4 live channels at once. Only the focused tile plays sound.
 class MultiviewScreen extends StatefulWidget {
@@ -266,7 +267,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
           appBar: _fullscreen
               ? null
               : AppBar(
-                  backgroundColor: kSurface,
+                  backgroundColor: mediaPalette.surface,
                   title: Text(s.ar ? 'مشاهدة متعددة' : 'Multiview',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   actions: [
@@ -353,10 +354,10 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kText),
+                    Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kOnMedia),
                     const SizedBox(width: 6),
                     Text(slot.channel!.title,
-                        style: const TextStyle(color: kText, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(color: kOnMedia, fontSize: 12.5, fontWeight: FontWeight.w700)),
                   ]),
                 ),
                 const Spacer(),
@@ -374,7 +375,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
         onPressed: f,
         iconSize: 18,
         style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
-        icon: Icon(icon, color: kText),
+        icon: Icon(macIcon(icon), color: kOnMedia),
       );
 }
 
@@ -443,7 +444,7 @@ class _ChannelPickerState extends State<_ChannelPicker> {
     final s = S.of(context);
     final list = _list;
     return Dialog(
-      backgroundColor: kSurface,
+      backgroundColor: mediaPalette.surface,
       child: SizedBox(
         width: 520,
         height: 600,

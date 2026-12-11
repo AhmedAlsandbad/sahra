@@ -83,12 +83,12 @@ Future<int?> askResume(BuildContext context, ProgressEntry? saved, String title)
             ClipRRect(
               borderRadius: BorderRadius.circular(3),
               child: LinearProgressIndicator(value: saved.fraction, minHeight: 5, color: kAccent,
-                  backgroundColor: const Color(0x33FFFFFF)),
+                  backgroundColor: kFg.withValues(alpha: 0.15)),
             ),
             const SizedBox(height: 6),
             Text(ar ? 'وقفت عند ${fmtClock(saved.positionMs)} · فاضل ${saved.minutesLeft} د'
                     : 'Stopped at ${fmtClock(saved.positionMs)} · ${saved.minutesLeft} min left',
-                style: const TextStyle(color: kMuted, fontSize: 13)),
+                style: TextStyle(color: kMuted, fontSize: 13)),
             const SizedBox(height: 20),
             FilledButton.icon(
               autofocus: true,

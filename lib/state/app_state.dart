@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:local_notifier/local_notifier.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -19,11 +21,12 @@ import '../data/tmdb.dart';
 import '../data/trakt.dart';
 import '../data/xtream_api.dart';
 import '../ui/widgets/cached_image.dart';
+import 'new_episodes.dart';
 import 'prefs.dart';
 import 'secure_secrets.dart';
 
 /// App-level commands from the macOS menu bar (and other global sources).
-enum AppCommand { settings, search, playPause, nextChannel, previousChannel, fullscreen, goHome, goSeries, goMovies, goLive }
+enum AppCommand { settings, search, playPause, nextChannel, previousChannel, fullscreen, goHome, goSeries, goMovies, goLive, shortcuts }
 
 class SyncState {
   final bool running;
@@ -33,7 +36,7 @@ class SyncState {
 
 /// App-wide state. `notifyListeners` only fires for account / locale changes;
 /// high-frequency signals use dedicated [ValueNotifier]s.
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState._();
   static final AppState instance = AppState._();
 
@@ -127,7 +130,11 @@ class AppState extends ChangeNotifier {
 
     locale = Locale(accounts.global.getKv('locale') ?? 'ar');
     SmartNames.enabled = accounts.global.getKv('smart_names') != '0';
-    Palette.current = Palette.byId(accounts.global.getKv('theme'));
+    _applyTheme();
+    if (!_watchingSystemTheme) {
+      _watchingSystemTheme = true;
+      WidgetsBinding.instance.addObserver(this);
+    }
     final id = accounts.activeId ?? (accounts.accounts.isEmpty ? null : accounts.accounts.first.id);
     if (id == null || !await _activate(id)) _bind(accounts.global);
   }
@@ -178,7 +185,10 @@ class AppState extends ChangeNotifier {
       }, onError: (_) {}));
     }
     _scheduleCatalogRefresh();
-    if (trakt.connected) unawaited(syncTraktWatched());
+    if (trakt.connected) {
+      unawaited(syncTraktWatched());
+      unawaited(syncTraktWatchlist());
+    }
     return true;
   }
 
@@ -292,9 +302,11 @@ class AppState extends ChangeNotifier {
     final finished = Completer<void>();
     _catalogSyncDone = finished.future;
     try {
+      final before = _followedStamps();
       await runCatalogSync(db.path, acc);
       db.setKv('synced_at', '${DateTime.now().millisecondsSinceEpoch}');
       sync.value = const SyncState();
+      if (before != null && account == acc) _alertNewEpisodes(before);
     } catch (e) {
       sync.value = SyncState(error: '$e');
     }
@@ -303,10 +315,127 @@ class AppState extends ChangeNotifier {
     _catalogSyncDone = null;
   }
 
+  Map<int, int>? _followedStamps() {
+    try {
+      return followedSeriesStamps(db);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// After a library refresh: a system notification for followed series
+  /// that got new episodes (Settings > Playback can turn it off).
+  void _alertNewEpisodes(Map<int, int> before) {
+    if (db.getKv('new_episode_alerts') == '0') return;
+    final after = _followedStamps();
+    if (after == null) return;
+    final ids = seriesWithNewEpisodes(before, after);
+    if (ids.isEmpty) return;
+    final titles = <String>[];
+    for (final id in ids) {
+      final item = catalog.item(MediaKind.series, id);
+      if (item != null) titles.add(item.title);
+    }
+    if (titles.isEmpty) return;
+    if (!(Platform.isMacOS || Platform.isWindows)) return;
+    final ar = locale.languageCode == 'ar';
+    try {
+      final n = LocalNotification(
+        title: ar ? 'حلقات جديدة' : 'New episodes',
+        body: newEpisodesBody(titles, ar: ar),
+      );
+      unawaited(n.show());
+    } catch (_) {}
+  }
+
   Future<bool> syncTraktWatched({bool force = false}) async {
-    final ok = await trakt.refreshWatched(force: force);
-    if (ok) traktTick.value++;
-    return ok;
+    final results = await Future.wait([
+      trakt.refreshWatched(force: force),
+      trakt.refreshPlayback(force: force),
+    ]);
+    if (results[1]) _importPlaybackMovies();
+    if (results.any((ok) => ok)) traktTick.value++;
+    return results[0];
+  }
+
+  /// Movies paused on another device show up in Continue Watching here.
+  /// Episodes need their series details, so they import when opened.
+  void _importPlaybackMovies() {
+    var changed = false;
+    try {
+      for (final p in trakt.playback) {
+        if (p.isEpisode) continue;
+        final item = catalog.itemByTmdb(MediaKind.movie, '${p.tmdb}');
+        if (item != null && _importMoviePlayback(item, '${p.tmdb}')) changed = true;
+      }
+    } catch (_) {}
+    if (changed) bumpProgress();
+  }
+
+  bool _importMoviePlayback(MediaItem item, String? tmdbId) {
+    final p = trakt.moviePlayback(tmdbId);
+    if (p == null) return false;
+    final key = movieKey(item.id);
+    final old = progress.get(key);
+    final at = remoteResumePosition(old, progress: p.progress, pausedAt: p.pausedAt, runtimeMs: p.runtimeMs);
+    if (at == null) return false;
+    progress.save(ProgressEntry(
+      key: key, kind: 'movie', itemId: item.id, title: old?.title ?? item.title,
+      image: old?.image ?? item.image, ext: old?.ext ?? item.ext,
+      positionMs: at.$1, durationMs: at.$2, updatedAt: p.pausedAt,
+    ));
+    return true;
+  }
+
+  /// Silent title-page previews: on by default on desktop, and never when
+  /// they would take the only connection from something already playing.
+  Future<bool> titlePreviewAllowed() async {
+    if (!(Platform.isMacOS || Platform.isWindows || Platform.isLinux)) return false;
+    if (db.getKv('detail_preview') == '0') return false;
+    if (!isPlaying) return true;
+    return await maxConnections() >= 2;
+  }
+
+  /// My List, mirrored to the Trakt watchlist when Trakt is connected.
+  bool toggleMyList(MediaKind kind, int id) {
+    final on = catalog.toggleFavorite(kind, id);
+    if (trakt.connected && (kind == MediaKind.movie || kind == MediaKind.series)) {
+      final item = catalog.item(kind, id);
+      if (item != null) {
+        unawaited(trakt.setWatchlisted(show: kind == MediaKind.series, tmdb: item.tmdb, title: item.title,
+            year: item.year ?? extractYear(item.name), on: on));
+      }
+    }
+    return on;
+  }
+
+  /// Refreshes the Trakt watchlist and adds titles that were newly put on it
+  /// elsewhere to My List. A title removed here stays removed: only titles
+  /// not seen on the watchlist before are added.
+  Future<bool> syncTraktWatchlist() async {
+    final ok = await trakt.refreshWatchlist();
+    if (!ok) return false;
+    try {
+      final remote = trakt.cachedWatchlist();
+      final raw = db.getKv('trakt_watchlist_seen');
+      final seen = raw == null ? <String>{} : (jsonDecode(raw) as List).map((e) => '$e').toSet();
+      var added = false;
+      final now = <String>{};
+      for (final e in remote) {
+        final tmdbId = e['tmdb'] as String?;
+        if (tmdbId == null) continue;
+        final key = '${e['type']}:$tmdbId';
+        now.add(key);
+        if (seen.contains(key)) continue;
+        final kind = e['type'] == 'show' ? MediaKind.series : MediaKind.movie;
+        final item = catalog.itemByTmdb(kind, tmdbId);
+        if (item != null && catalog.addFavorite(kind, item.id)) added = true;
+      }
+      db.setKv('trakt_watchlist_seen', jsonEncode(now.toList()));
+      if (added) bumpProgress();
+    } catch (_) {}
+    traktTick.value++;
+    return true;
   }
 
   /// Match by TMDB ID or an unambiguous exact title and year in Trakt history.
@@ -317,8 +446,8 @@ class AppState extends ChangeNotifier {
         ? '$id'
         : trakt.watchedShowTmdbByTitle(show.title, show.year ?? releaseYear ?? extractYear(show.name));
     final watched = trakt.watchedEpisodeTimes(matchedId);
-    if (watched.isEmpty) return 0;
-    var imported = 0;
+    var imported = _importEpisodePlayback(show, matchedId, episodes);
+    if (watched.isEmpty) return imported;
     for (final e in episodes) {
       final time = watched['${e.season}:${e.number}'];
       if (time == null) continue;
@@ -341,9 +470,31 @@ class AppState extends ChangeNotifier {
     return imported;
   }
 
+  int _importEpisodePlayback(MediaItem show, String? showTmdb, List<EpisodeInfo> episodes) {
+    final points = trakt.episodePlayback(showTmdb);
+    if (points.isEmpty) return 0;
+    var imported = 0;
+    for (final e in episodes) {
+      final p = points['${e.season}:${e.number}'];
+      if (p == null) continue;
+      final key = episodeKey(e.id);
+      final old = progress.get(key);
+      final at = remoteResumePosition(old, progress: p.progress, pausedAt: p.pausedAt, runtimeMs: p.runtimeMs);
+      if (at == null) continue;
+      progress.save(ProgressEntry(
+        key: key, kind: 'episode', itemId: e.id, seriesId: show.id,
+        season: e.season, episode: e.number, title: old?.title ?? show.title,
+        subtitle: old?.subtitle ?? 'S${e.season}:E${e.number}', image: old?.image ?? e.image ?? show.image,
+        ext: old?.ext ?? e.ext, positionMs: at.$1, durationMs: at.$2, updatedAt: p.pausedAt,
+      ));
+      imported++;
+    }
+    return imported;
+  }
+
   bool importTraktMovie(MediaItem item, String? tmdbId) {
     final time = trakt.movieWatchedAt(tmdbId);
-    if (time == null) return false;
+    if (time == null) return _importMoviePlayback(item, tmdbId);
     final key = movieKey(item.id);
     final old = progress.get(key);
     if (!shouldImportTraktWatch(old, time)) return false;
@@ -382,9 +533,26 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The saved theme id; [Palette.autoId] follows the system's light/dark mode.
+  String get themeId => accounts.global.getKv('theme') ?? Palette.sahra.id;
+
+  bool _watchingSystemTheme = false;
+
+  void _applyTheme() {
+    Palette.current = Palette.resolve(themeId, WidgetsBinding.instance.platformDispatcher.platformBrightness);
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    if (themeId != Palette.autoId) return;
+    final before = Palette.current;
+    _applyTheme();
+    if (!identical(before, Palette.current)) notifyListeners();
+  }
+
   void setTheme(String id) {
-    Palette.current = Palette.byId(id);
     accounts.global.setKv('theme', id);
+    _applyTheme();
     notifyListeners();
   }
 

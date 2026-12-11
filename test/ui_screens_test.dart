@@ -38,6 +38,7 @@ import 'package:sahra/ui/widgets/subtitle_search.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:sahra/ui/widgets/account_switcher.dart';
 import 'package:sahra/ui/widgets/reconnect_chip.dart';
+import 'package:sahra/ui/widgets/shortcuts_sheet.dart';
 
 const _sizes = <String, Size>{
   '1440x900': Size(1440, 900),
@@ -459,6 +460,34 @@ final List<_Screen> _screens = [
     app: true,
   ),
   (
+    name: '16-shortcuts',
+    build: () => const Scaffold(body: ShortcutsPanel()),
+    act: null,
+    app: false,
+  ),
+  (
+    name: '17-welcome-tips',
+    build: () => Scaffold(
+          body: Builder(
+            builder: (c) => Center(child: TextButton(onPressed: () => showFirstRunTips(c), child: const Text('open'))),
+          ),
+        ),
+    act: (tester) async {
+      await tester.tap(find.text('open'));
+      await tester.pump(const Duration(milliseconds: 400));
+    },
+    app: false,
+  ),
+  (
+    name: '18-settings-appearance',
+    build: () => SahraApp(initialTab: 'settings'),
+    act: (tester) async {
+      await tester.tap(find.byType(ChoiceChip).at(2));
+      await tester.pump(const Duration(milliseconds: 400));
+    },
+    app: true,
+  ),
+  (
     name: '15-subtitles',
     build: () => Scaffold(
           body: Align(
@@ -518,43 +547,64 @@ void main() {
     for (final size in _sizes.entries) {
       for (final screen in _screens) {
         testWidgets('${screen.name} $lang ${size.key}', (tester) async {
-          final app = AppState.instance;
-          app.locale = Locale(lang);
-          tester.view.physicalSize = size.value;
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-
-          final errors = <String>[];
-          final previous = FlutterError.onError;
-          FlutterError.onError = (d) => errors.add(d.exceptionAsString().split('\n').first);
-          try {
-            await tester.pumpWidget(screen.app
-                ? RepaintBoundary(key: _shotKey, child: screen.build())
-                : _host(screen.build(), lang));
-            await tester.pump(const Duration(milliseconds: 300));
-            if (screen.act != null) await screen.act!(tester);
-            await _settle(tester);
-            await _save(tester, p.join(_outDir.path, lang, size.key, '${screen.name}.png'));
-          } finally {
-            FlutterError.onError = previous;
-          }
-          final pending = tester.takeException();
-          if (pending != null) errors.add('$pending'.split('\n').first);
-
-          // Dispose the screen so its timers are cancelled.
-          await tester.pumpWidget(const SizedBox());
-          await tester.pump(const Duration(seconds: 1));
-
-          if (errors.isNotEmpty) {
-            final log = File(p.join(_outDir.path, 'errors.txt'));
-            await tester.runAsync(() async {
-              await log.parent.create(recursive: true);
-              await log.writeAsString('${screen.name} $lang ${size.key}: ${errors.toSet().join(' | ')}\n', mode: FileMode.append);
-            });
-          }
-          expect(errors.toSet(), isEmpty, reason: 'layout errors on ${screen.name} ($lang, ${size.key})');
+          await _shoot(tester, screen, lang, size, p.join(_outDir.path, lang, size.key));
         }, timeout: const Timeout(Duration(minutes: 2)));
       }
     }
   }
+
+  // Light theme: the main screens again, to check contrast in light mode.
+  const lightScreens = {'01-home', '04-live', '05-guide', '06-movie-details', '07-series-details', '09-settings', '16-shortcuts', '18-settings-appearance'};
+  for (final lang in ['ar', 'en']) {
+    final size = _sizes.entries.first;
+    for (final screen in _screens.where((s) => lightScreens.contains(s.name))) {
+      testWidgets('${screen.name} $lang ${size.key} light', (tester) async {
+        final before = Palette.current;
+        Palette.current = Palette.light;
+        try {
+          await _shoot(tester, screen, lang, size, p.join(_outDir.path, 'light', lang, size.key));
+        } finally {
+          Palette.current = before;
+        }
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    }
+  }
+}
+
+Future<void> _shoot(WidgetTester tester, _Screen screen, String lang, MapEntry<String, Size> size, String dir) async {
+  final app = AppState.instance;
+  app.locale = Locale(lang);
+  tester.view.physicalSize = size.value;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final errors = <String>[];
+  final previous = FlutterError.onError;
+  FlutterError.onError = (d) => errors.add(d.exceptionAsString().split('\n').first);
+  try {
+    await tester.pumpWidget(screen.app
+        ? RepaintBoundary(key: _shotKey, child: screen.build())
+        : _host(screen.build(), lang));
+    await tester.pump(const Duration(milliseconds: 300));
+    if (screen.act != null) await screen.act!(tester);
+    await _settle(tester);
+    await _save(tester, p.join(dir, '${screen.name}.png'));
+  } finally {
+    FlutterError.onError = previous;
+  }
+  final pending = tester.takeException();
+  if (pending != null) errors.add('$pending'.split('\n').first);
+
+  // Dispose the screen so its timers are cancelled.
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 1));
+
+  if (errors.isNotEmpty) {
+    final log = File(p.join(_outDir.path, 'errors.txt'));
+    await tester.runAsync(() async {
+      await log.parent.create(recursive: true);
+      await log.writeAsString('${screen.name} $lang ${size.key}: ${errors.toSet().join(' | ')}\n', mode: FileMode.append);
+    });
+  }
+  expect(errors.toSet(), isEmpty, reason: 'layout errors on ${screen.name} ($lang, ${size.key})');
 }

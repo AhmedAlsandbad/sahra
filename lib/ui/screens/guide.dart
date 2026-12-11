@@ -477,7 +477,7 @@ class _ProgramRow extends StatelessWidget {
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 12),
         child: Text(S.of(context).ar ? 'مفيش دليل برامج للقناة دي' : 'No guide data',
-            style: const TextStyle(color: kMuted, fontSize: 12)),
+            style: TextStyle(color: kMuted, fontSize: 12)),
       );
     }
     return Container(

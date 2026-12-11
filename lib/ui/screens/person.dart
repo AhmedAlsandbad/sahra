@@ -84,7 +84,7 @@ class _PersonScreenState extends State<PersonScreen> {
                       ? Container(
                           color: kSurface2,
                           alignment: Alignment.center,
-                          child: const Icon(Icons.person_rounded, size: 80, color: kMuted),
+                          child: Icon(Icons.person_rounded, size: 80, color: kMuted),
                         )
                       : NetImage(photo, decodeWidth: 220, alignment: Alignment.topCenter),
                 ),
@@ -98,7 +98,7 @@ class _PersonScreenState extends State<PersonScreen> {
                         style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w700)),
                     if (m.character != null)
                       Text('${s.ar ? 'بدور' : 'as'} ${m.character}',
-                          style: const TextStyle(color: kMuted, fontSize: 15)),
+                          style: TextStyle(color: kMuted, fontSize: 15)),
                     const SizedBox(height: 14),
                     Wrap(spacing: 18, runSpacing: 6, children: [
                       if (info?.department != null) _meta(Icons.work_outline_rounded, info!.department!),
@@ -113,7 +113,7 @@ class _PersonScreenState extends State<PersonScreen> {
                         info!.bio!,
                         maxLines: _bioOpen ? null : 6,
                         overflow: _bioOpen ? null : TextOverflow.fade,
-                        style: const TextStyle(fontSize: 15, height: 1.7, color: Color(0xE6FFFFFF)),
+                        style: TextStyle(fontSize: 15, height: 1.7, color: kText.withValues(alpha: 0.9)),
                       ),
                       TextButton(
                         onPressed: () => setState(() => _bioOpen = !_bioOpen),
@@ -123,7 +123,7 @@ class _PersonScreenState extends State<PersonScreen> {
                     ] else if (!app.tmdb.enabled)
                       Text(s.ar ? 'ضيف مفتاح TMDB من الإعدادات عشان تظهر تفاصيل الممثلين.'
                               : 'Add a TMDB key in Settings to see actor details.',
-                          style: const TextStyle(color: kMuted)),
+                          style: TextStyle(color: kMuted)),
                   ],
                 ),
               ),
@@ -135,7 +135,7 @@ class _PersonScreenState extends State<PersonScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 30),
               child: Text(s.ar ? 'مفيش أعمال ليه في اشتراكك حالياً' : 'None of their work is in your library yet',
-                  style: const TextStyle(color: kMuted)),
+                  style: TextStyle(color: kMuted)),
             ),
         ],
       ),
@@ -145,7 +145,7 @@ class _PersonScreenState extends State<PersonScreen> {
   Widget _meta(IconData i, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(i, size: 17, color: kMuted),
         const SizedBox(width: 6),
-        Text(t, style: const TextStyle(color: Color(0xD9FFFFFF))),
+        Text(t, style: TextStyle(color: kText.withValues(alpha: 0.85))),
       ]);
 
   Widget _row(String title, List<MediaItem> items) => Padding(

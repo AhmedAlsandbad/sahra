@@ -166,7 +166,7 @@ class _Fallback extends StatelessWidget {
                   textAlign: TextAlign.center,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
+                  style: TextStyle(color: kText, fontSize: 13, fontWeight: FontWeight.w600, height: 1.3),
                 ),
               ),
             ],

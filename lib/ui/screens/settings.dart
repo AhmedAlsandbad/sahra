@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -15,6 +17,8 @@ import '../widgets/account_switcher.dart';
 import '../widgets/cached_image.dart';
 import '../../state/app_state.dart';
 import '../widgets/smooth_scroll.dart';
+import '../widgets/shortcuts_sheet.dart';
+import '../widgets/mac_icons.dart';
 
 class SettingsScreen extends StatefulWidget {
   SettingsScreen({super.key});
@@ -44,21 +48,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  Widget _card(String title, List<Widget> children) => Container(
-        margin: EdgeInsets.only(bottom: 18),
-        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 16 : 22),
-        decoration: BoxDecoration(
+  // A Material (not a decorated Container) so switch rows show their
+  // hover and press feedback.
+  Widget _card(String title, List<Widget> children) => Padding(
+        padding: EdgeInsets.only(bottom: 18),
+        child: Material(
           color: kSurface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: kStroke),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            SizedBox(height: 14),
-            ...children,
-          ],
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: kStroke),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 600 ? 16 : 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                SizedBox(height: 14),
+                ...children,
+              ],
+            ),
+          ),
         ),
       );
 
@@ -109,7 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     s.ar
                         ? 'كل قائمة ليها مكتبتها ومفضلتها وسجل مشاهدتها لوحدها. كلمات السر محفوظة في خزنة الجهاز الآمنة.'
                         : "Each playlist keeps its own library, favourites and watch history. Passwords are kept in the device's secure storage.",
-                    style: const TextStyle(color: kMuted, fontSize: 13)),
+                    style: TextStyle(color: kMuted, fontSize: 13)),
                 const SizedBox(height: 8),
                 const AccountList(manage: true),
               ]),
@@ -129,8 +140,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (at != null) _kv(s.lastSync, _fmtDate(at)),
-                        Text(s.ar ? 'تُراجع المكتبة كل ساعة أثناء فتح التطبيق وتُحدّث بعد 12 ساعة، ويُؤجَّل التحديث أثناء المشاهدة.' : 'The library is checked hourly and refreshed after 12 hours, deferred during playback.',
-                          style: const TextStyle(color: kMuted, fontSize: 12)),
+                        Text(s.ar ? 'تُراجع المكتبة كل ساعة أثناء فتح التطبيق وتُحدّث بعد 6 ساعات، ويُؤجَّل التحديث أثناء المشاهدة.' : 'The library is checked hourly and refreshed after 6 hours, deferred during playback.',
+                          style: TextStyle(color: kMuted, fontSize: 12)),
                         if (st.error != null)
                           Padding(
                             padding: EdgeInsets.only(bottom: 8),
@@ -279,6 +290,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: TextStyle(color: kMuted, fontSize: 12.5)),
                   onChanged: (v) => setState(() => app.db.setKv('seek_preview', v ? null : '0')),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: app.db.getKv('new_episode_alerts') != '0',
+                  title: Text(s.ar ? 'تنبيه بالحلقات الجديدة' : 'New episode alerts'),
+                  subtitle: Text(
+                      s.ar
+                          ? 'إشعار لما تنزل حلقة جديدة لمسلسل في قائمتك أو بتتابعه. المكتبة بتتحدّث كل 6 ساعات.'
+                          : 'A notification when a series in My List or one you watch gets new episodes. The library refreshes every 6 hours.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.db.setKv('new_episode_alerts', v ? null : '0')),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: app.db.getKv('detail_preview') != '0',
+                  title: Text(s.ar ? 'معاينة صامتة في صفحة الفيلم أو المسلسل' : 'Silent previews on title pages'),
+                  subtitle: Text(
+                      s.ar
+                          ? 'بعد ثانيتين يشتغل مقطع قصير صامت من العمل نفسه ورا العنوان، زي نتفلكس. بيقف أول ما تدوس تشغيل.'
+                          : 'After a moment a short silent clip of the title plays behind the header, like Netflix. It stops as soon as you press Play.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  onChanged: (v) => setState(() => app.db.setKv('detail_preview', v ? null : '0')),
+                ),
               ]),
 
               // ---------------- smart names + manage content
@@ -319,14 +352,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ]),
 
+              // ---------------- keyboard + tips
+              if (_section == 'appearance' && !Platform.isAndroid && !Platform.isIOS)
+                _card(s.ar ? 'الكيبورد والنصايح' : 'Keyboard and tips', [
+                  Text(s.ar ? 'كل اختصارات الكيبورد في مكان واحد، ونصايح البداية لو حابب تشوفها تاني.'
+                          : 'Every keyboard shortcut in one place, and the welcome tips if you want them again.',
+                      style: TextStyle(color: kMuted, fontSize: 13)),
+                  SizedBox(height: 12),
+                  Wrap(spacing: 10, runSpacing: 10, children: [
+                    FilledButton.icon(
+                      onPressed: () => showShortcutsSheet(context),
+                      icon: Icon(macIcon(Icons.keyboard_rounded)),
+                      label: Text(s.ar ? 'اختصارات الكيبورد' : 'Keyboard shortcuts'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => showFirstRunTips(context),
+                      icon: Icon(macIcon(Icons.lightbulb_outline_rounded)),
+                      label: Text(s.ar ? 'نصايح البداية' : 'Welcome tips'),
+                    ),
+                  ]),
+                ]),
+
               // ---------------- theme
               if (_section == 'appearance') _card(s.ar ? 'الثيم' : 'Theme', [
                 Wrap(spacing: 14, runSpacing: 14, children: [
+                  _ThemeSwatch(
+                    palette: Palette.resolve(Palette.autoId, MediaQuery.platformBrightnessOf(context)),
+                    label: Platform.isMacOS
+                        ? (s.ar ? 'تلقائي زي الماك' : 'Match Mac')
+                        : (s.ar ? 'تلقائي زي الجهاز' : 'Match system'),
+                    selected: app.themeId == Palette.autoId,
+                    onTap: () => app.setTheme(Palette.autoId),
+                  ),
                   for (final pal in Palette.all)
                     _ThemeSwatch(
                       palette: pal,
                       label: switch (pal.id) {
                         'graphite' => s.ar ? 'جرافيت ماك' : 'Mac Graphite',
+                        'light' => s.ar ? 'فاتح' : 'Light',
                         'red' => s.ar ? 'الأهلي' : 'Al Ahly',
                         'royal' => s.ar ? 'الملكي' : 'Royal',
                         'oled' => s.ar ? 'أسود OLED' : 'OLED black',
@@ -335,7 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         'studio' => s.ar ? 'استوديو' : 'Studio',
                         _ => s.ar ? 'سهرة' : 'Sahra',
                       },
-                      selected: Palette.current.id == pal.id,
+                      selected: app.themeId == pal.id,
                       onTap: () => app.setTheme(pal.id),
                     ),
                 ]),
@@ -361,7 +424,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(s.traktScrobbleNote, style: TextStyle(color: kMuted, fontSize: 13)),
                   const SizedBox(height: 6),
                   Text(s.ar ? 'تظهر علامات المشاهدة عند فتح العمل المطابق بمعرّف TMDB، أو اسم المسلسل وسنته عند تطابقهما بوضوح، مع الاحتفاظ بالتقدم المحلي الأحدث.' : 'Watched marks are imported on opening a title with a matching TMDB ID, or a unique show title and year; newer local progress is preserved.',
-                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                      style: TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
                     onPressed: _traktSyncing ? null : () async {
@@ -623,7 +686,7 @@ class _ThemeSwatch extends StatelessWidget {
                 ],
                 Container(width: 34, height: 8, decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(4))),
                 const SizedBox(width: 6),
-                Container(width: 18, height: 8, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(4))),
+                Container(width: 18, height: 8, decoration: BoxDecoration(color: palette.text.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(4))),
                     ]),
                   ),
                 ),
@@ -631,7 +694,7 @@ class _ThemeSwatch extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Row(children: [
-              Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700))),
+              Expanded(child: Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: palette.text))),
               if (selected) Icon(Icons.check_circle_rounded, color: palette.accent, size: 18),
             ]),
           ],
