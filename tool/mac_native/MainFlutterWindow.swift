@@ -9,6 +9,9 @@ class MainFlutterWindow: NSWindow {
   private var sahraBridge: SahraMacBridge?
 
   override func awakeFromNib() {
+    // The View menu already has our own full-screen item (Ctrl+Cmd+F, which
+    // also tells the player). Stop AppKit adding a second "Enter Full Screen".
+    UserDefaults.standard.set(false, forKey: "NSFullScreenMenuItemEverywhere")
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
