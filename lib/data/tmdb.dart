@@ -55,6 +55,19 @@ class TmdbInfo {
   final List<String> genres;
   final int? runtime;
   final double? vote;
+  final int? voteCount;
+  final String? tagline;
+  final String? status;
+  final String? certification;
+  final String? originalLanguage;
+  final String? originalTitle;
+  final String? director;
+  final List<String> creators;
+  final List<String> networks;
+  final String? releaseDate;
+  final String? firstAirDate;
+  final String? lastAirDate;
+  final int? episodeRuntime;
   final List<CastMember> cast;
   final List<TmdbRef> related;
 
@@ -67,6 +80,19 @@ class TmdbInfo {
     this.genres = const [],
     this.runtime,
     this.vote,
+    this.voteCount,
+    this.tagline,
+    this.status,
+    this.certification,
+    this.originalLanguage,
+    this.originalTitle,
+    this.director,
+    this.creators = const [],
+    this.networks = const [],
+    this.releaseDate,
+    this.firstAirDate,
+    this.lastAirDate,
+    this.episodeRuntime,
     this.cast = const [],
     this.related = const [],
   });
@@ -146,13 +172,13 @@ class TmdbService {
   }) async {
     if (!enabled) return null;
     try {
-      final raw = await catalog.details('tmdb:$type:$cacheKey:$language', () async {
+      final raw = await catalog.details('tmdb:v2:$type:$cacheKey:$language', () async {
         var id = toInt(tmdbId);
         if (id == null || id <= 0) id = await _findId(type, title, year);
         if (id == null) return <String, dynamic>{'_none': true};
         final j = await _get('/$type/$id', {
           'language': language == 'ar' ? 'ar' : 'en-US',
-          'append_to_response': 'credits,recommendations,similar,images',
+          'append_to_response': 'credits,recommendations,similar,images,release_dates,content_ratings',
           'include_image_language': '$language,en,null',
         });
         return j ?? <String, dynamic>{'_none': true};
@@ -213,10 +239,51 @@ class TmdbService {
 
     final bd = path(j['backdrop_path']);
     final ps = path(j['poster_path']);
-    final runtime = toInt(j['runtime']) ??
-        (j['episode_run_time'] is List && (j['episode_run_time'] as List).isNotEmpty
-            ? toInt((j['episode_run_time'] as List).first)
-            : null);
+    final episodeRuntime = (j['episode_run_time'] is List && (j['episode_run_time'] as List).isNotEmpty)
+        ? toInt((j['episode_run_time'] as List).first)
+        : null;
+    final runtime = toInt(j['runtime']) ?? episodeRuntime;
+
+    // All fields below are optional: cached payloads from before they were
+    // appended simply parse with nulls/empties.
+    String? certification;
+    final releaseDates = j['release_dates'];
+    if (releaseDates is Map && releaseDates['results'] is List) {
+      final regions = (releaseDates['results'] as List).whereType<Map>().toList()
+        ..sort((a, b) => (a['iso_3166_1'] == 'US' ? 0 : 1).compareTo(b['iso_3166_1'] == 'US' ? 0 : 1));
+      for (final region in regions) {
+        final dates = region['release_dates'];
+        if (dates is! List) continue;
+        for (final d in dates.whereType<Map>()) {
+          certification = toStr(d['certification']);
+          if (certification != null) break;
+        }
+        if (certification != null) break;
+      }
+    }
+    final contentRatings = j['content_ratings'];
+    if (certification == null && contentRatings is Map && contentRatings['results'] is List) {
+      final regions = (contentRatings['results'] as List).whereType<Map>().toList()
+        ..sort((a, b) => (a['iso_3166_1'] == 'US' ? 0 : 1).compareTo(b['iso_3166_1'] == 'US' ? 0 : 1));
+      for (final region in regions) {
+        certification = toStr(region['rating']);
+        if (certification != null) break;
+      }
+    }
+
+    String? director;
+    if (credits is Map && credits['crew'] is List) {
+      final names = (credits['crew'] as List)
+          .whereType<Map>()
+          .where((c) => c['job'] == 'Director')
+          .map((c) => toStr(c['name']))
+          .whereType<String>()
+          .toList();
+      if (names.isNotEmpty) director = names.join(', ');
+    }
+    List<String> namesOf(dynamic v) => v is List
+        ? v.whereType<Map>().map((e) => toStr(e['name'])).whereType<String>().toList()
+        : const [];
 
     return TmdbInfo(
       id: toInt(j['id']) ?? 0,
@@ -229,6 +296,19 @@ class TmdbService {
           : const [],
       runtime: runtime,
       vote: (j['vote_average'] as num?)?.toDouble(),
+      voteCount: toInt(j['vote_count']),
+      tagline: toStr(j['tagline']),
+      status: toStr(j['status']),
+      certification: certification,
+      originalLanguage: toStr(j['original_language']),
+      originalTitle: toStr(j['original_title']) ?? toStr(j['original_name']),
+      director: director,
+      creators: namesOf(j['created_by']),
+      networks: namesOf(j['networks']),
+      releaseDate: toStr(j['release_date']),
+      firstAirDate: toStr(j['first_air_date']),
+      lastAirDate: toStr(j['last_air_date']),
+      episodeRuntime: episodeRuntime,
       cast: cast,
       related: related,
     );

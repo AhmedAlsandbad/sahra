@@ -24,7 +24,8 @@ class DetailHeader extends StatelessWidget {
   final String? hd;
   final String? poster;
   final String? logo;
-  final List<String> meta;
+  final List<MetaItem> meta;
+  final String? tagline;
   final String? plot;
   final List<Widget> actions;
   final Widget? below;
@@ -40,6 +41,7 @@ class DetailHeader extends StatelessWidget {
     this.poster,
     this.logo,
     this.meta = const [],
+    this.tagline,
     this.plot,
     this.actions = const [],
     this.below,
@@ -100,18 +102,19 @@ class DetailHeader extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: (compact ? TypeScale.headline : TypeScale.display).copyWith(
                           color: kText, shadows: Palette.current.isDark ? const [Shadow(blurRadius: 24, color: Colors.black54)] : null)),
+                if (tagline != null && tagline!.isNotEmpty) ...[
+                  SizedBox(height: 8),
+                  BidiText(tagline!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: compact ? 13 : 15,
+                          fontStyle: FontStyle.italic,
+                          color: kText.withValues(alpha: 0.85))),
+                ],
                 SizedBox(height: 12),
                 if (meta.isNotEmpty)
-                  MetaLine(
-                    fontSize: compact ? 13 : 14.5,
-                    items: [
-                      for (final m in meta)
-                        if (m.startsWith('★ ') && double.tryParse(m.substring(2)) != null)
-                          MetaItem.rating(double.parse(m.substring(2)))
-                        else
-                          MetaItem.text(m),
-                    ],
-                  ),
+                  MetaLine(fontSize: compact ? 13 : 14.5, items: meta),
                 if (plot != null) ...[
                   SizedBox(height: 12),
                   BidiText(plot!,
@@ -120,7 +123,7 @@ class DetailHeader extends StatelessWidget {
                       style: TextStyle(fontSize: compact ? 13 : 15, height: 1.4, color: kText.withValues(alpha: 0.9))),
                 ],
                 SizedBox(height: compact ? 12 : 20),
-                Wrap(spacing: 8, runSpacing: 8, children: actions),
+                Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
                 if (below != null) ...[SizedBox(height: 14), below!],
               ],
             ),
@@ -129,6 +132,195 @@ class DetailHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Circular glass icon action with a caption underneath (Netflix-style
+/// My List / Rate / Watched / Trailer next to the dominant Play button).
+class CircleActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool active;
+  const CircleActionButton({super.key, required this.icon, required this.label, this.onPressed, this.active = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: SizedBox(
+        width: 64,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Material(
+            color: active
+                ? kAccent.withValues(alpha: 0.22)
+                : kFg.withValues(alpha: Palette.current.isDark ? 0.16 : 0.08),
+            shape: CircleBorder(
+              side: BorderSide(
+                  color: active
+                      ? kAccent.withValues(alpha: 0.65)
+                      : kFg.withValues(alpha: Palette.current.isDark ? 0.28 : 0.16)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Icon(macIcon(icon), size: 23, color: active ? kAccent : kText),
+              ),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: kText.withValues(alpha: 0.88))),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One label/value pair in the About fact grid.
+class DetailFact {
+  final String label;
+  final String value;
+  const DetailFact(this.label, this.value);
+}
+
+/// "About this title": expandable synopsis + fact grid (director, genres,
+/// language, status, network, dates, rating…). Empty facts are skipped by
+/// the caller; the whole section hides when there is nothing to show.
+class AboutSection extends StatefulWidget {
+  final String title;
+  final String? synopsis;
+  final List<DetailFact> facts;
+  const AboutSection({super.key, required this.title, this.synopsis, this.facts = const []});
+
+  @override
+  State<AboutSection> createState() => _AboutSectionState();
+}
+
+class _AboutSectionState extends State<AboutSection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final synopsis = widget.synopsis?.trim();
+    final facts = widget.facts.where((f) => f.value.trim().isNotEmpty).toList();
+    if ((synopsis == null || synopsis.isEmpty) && facts.isEmpty) return const SizedBox.shrink();
+    final side = MediaQuery.sizeOf(context).width < 600 ? 18.0 : 40.0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionTitle(widget.title),
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: side),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (synopsis != null && synopsis.isNotEmpty) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 860),
+              child: BidiText(synopsis,
+                  maxLines: _expanded ? null : 3,
+                  overflow: _expanded ? null : TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14.5, height: 1.55, color: kText.withValues(alpha: 0.92))),
+            ),
+            if (synopsis.length > 220)
+              TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36)),
+                onPressed: () => setState(() => _expanded = !_expanded),
+                child: Text(_expanded ? (s.ar ? 'أقل' : 'Show less') : (s.ar ? 'المزيد' : 'More')),
+              ),
+            const SizedBox(height: 10),
+          ],
+          if (facts.isNotEmpty)
+            LayoutBuilder(builder: (context, c) {
+              final cols = c.maxWidth >= 980 ? 4 : c.maxWidth >= 640 ? 3 : 2;
+              final w = (c.maxWidth - (cols - 1) * 24) / cols;
+              return Wrap(spacing: 24, runSpacing: 18, children: [
+                for (final f in facts)
+                  SizedBox(
+                    width: w,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(f.label.toUpperCase(),
+                          style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                              color: kMuted)),
+                      const SizedBox(height: 4),
+                      BidiText(f.value,
+                          style: TextStyle(fontSize: 14, height: 1.35, color: kText.withValues(alpha: 0.94))),
+                    ]),
+                  ),
+              ]);
+            }),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// Human language name for a TMDB original_language code.
+String languageLabel(String? code, {required bool ar}) {
+  if (code == null || code.isEmpty) return '';
+  const names = {
+    'ar': ('العربية', 'Arabic'), 'en': ('الإنجليزية', 'English'),
+    'fr': ('الفرنسية', 'French'), 'es': ('الإسبانية', 'Spanish'),
+    'de': ('الألمانية', 'German'), 'it': ('الإيطالية', 'Italian'),
+    'tr': ('التركية', 'Turkish'), 'hi': ('الهندية', 'Hindi'),
+    'ur': ('الأردية', 'Urdu'), 'fa': ('الفارسية', 'Persian'),
+    'ko': ('الكورية', 'Korean'), 'ja': ('اليابانية', 'Japanese'),
+    'zh': ('الصينية', 'Chinese'), 'ru': ('الروسية', 'Russian'),
+    'pt': ('البرتغالية', 'Portuguese'), 'nl': ('الهولندية', 'Dutch'),
+    'sv': ('السويدية', 'Swedish'), 'da': ('الدنماركية', 'Danish'),
+    'no': ('النرويجية', 'Norwegian'), 'pl': ('البولندية', 'Polish'),
+  };
+  final n = names[code.toLowerCase()];
+  return n == null ? code.toUpperCase() : (ar ? n.$1 : n.$2);
+}
+
+/// Localized TMDB status ("Returning Series", "Ended", "Released"…).
+String statusLabel(String? status, {required bool ar}) {
+  if (status == null || status.isEmpty) return '';
+  if (!ar) return status;
+  return switch (status) {
+    'Returning Series' => 'مسلسل مستمر',
+    'Ended' => 'انتهى',
+    'Canceled' || 'Cancelled' => 'اتلغى',
+    'In Production' => 'قيد الإنتاج',
+    'Planned' => 'مخطط له',
+    'Pilot' => 'حلقة تجريبية',
+    'Released' => 'صدر',
+    'Post Production' => 'ما بعد الإنتاج',
+    'Rumored' => 'غير مؤكد',
+    _ => status,
+  };
+}
+
+final _codecToken = RegExp(r'\b(HEVC|H\.?265|X265|H\.?264|X264|AV1|VP9)\b', caseSensitive: false);
+final _fpsToken = RegExp(r'\b([2-6]0)\s?FPS\b', caseSensitive: false);
+
+/// Codec / container / language tokens describing one version copy, e.g.
+/// "HEVC · MKV · AR" — shown under the quality chip and in its tooltip.
+String versionTokens(MediaItem v) {
+  final parts = <String>[];
+  final codec = _codecToken.firstMatch(v.name)?.group(1)?.toUpperCase().replaceAll('.', '');
+  if (codec != null) parts.add(codec == 'H265' || codec == 'X265' ? 'HEVC' : codec);
+  final ext = v.ext?.trim().toUpperCase();
+  if (ext != null && ext.isNotEmpty) parts.add(ext);
+  final fps = _fpsToken.firstMatch(v.name)?.group(1);
+  if (fps != null) parts.add('${fps}FPS');
+  // Language tags only count when they are not the quality prefix noise:
+  // require a separator or bracket around short codes.
+  final lang = RegExp(r'(?:^|[\[\(|\-_: ])(ARABIC|ENGLISH|FRENCH|SPANISH|TURKISH|HINDI|MULTI|DUBBED|SUBBED|AR|EN|FR|ES|TR)(?:$|[\]\)|\-_: ])',
+          caseSensitive: false)
+      .firstMatch(v.name)
+      ?.group(1)
+      ?.toUpperCase();
+  if (lang != null && !parts.contains(lang)) parts.add(lang);
+  return parts.join(' · ');
 }
 
 class PlayButton extends StatelessWidget {

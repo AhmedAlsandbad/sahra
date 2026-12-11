@@ -10,6 +10,8 @@ import '../launcher.dart';
 import 'details_common.dart';
 import '../widgets/stream_preview.dart';
 import '../widgets/smooth_scroll.dart';
+import '../widgets/rating_dialog.dart';
+import '../widgets/ui_kit.dart';
 
 class MovieDetailsScreen extends StatefulWidget {
   final MediaItem item;
@@ -112,6 +114,39 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     await play();
   }
 
+  void _toggleWatched(ProgressEntry? saved) {
+    final it = widget.item;
+    if (saved == null) {
+      app.progress.save(ProgressEntry(
+        key: movieKey(it.id),
+        kind: 'movie',
+        itemId: it.id,
+        title: it.title,
+        image: it.image,
+        ext: it.ext,
+        positionMs: 1,
+        durationMs: 1,
+        watched: true,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ));
+    } else {
+      app.progress.setWatched(saved.key, !saved.watched);
+    }
+    app.bumpProgress();
+  }
+
+  Future<void> _rate() async {
+    final rating = await showRatingDialog(context, widget.item.title);
+    if (rating == null || !mounted) return;
+    await app.trakt.rate(
+      show: false,
+      tmdb: toStr(_info['tmdb_id']) ?? widget.item.tmdb,
+      title: widget.item.title,
+      year: widget.item.year,
+      rating: rating,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
@@ -124,12 +159,18 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
         : toStr(info['genre']);
     final rawRating = _tmdb?.vote ?? (it.hasRating ? it.rating : toDouble(info['rating']));
     final rating = (rawRating > 0 && rawRating < 10) ? rawRating : 0.0;
-    final meta = <String>[
-      if (rating > 0) '★ ${rating.toStringAsFixed(1)}',
-      if (it.year != null) it.year!,
-      if (formatRuntime(s, runtime).isNotEmpty) formatRuntime(s, runtime),
-      if (genre != null) genre,
+    final meta = <MetaItem>[
+      if (rating > 0) MetaItem.rating(rating, votes: _tmdb?.voteCount),
+      if (it.year != null) MetaItem.text(it.year!),
+      if (_tmdb?.certification != null) MetaItem.badge(_tmdb!.certification!),
+      if (formatRuntime(s, runtime).isNotEmpty) MetaItem.text(formatRuntime(s, runtime)),
+      MetaItem.badge(qualityLabel(_selected.quality)),
+      if (_tmdb?.originalLanguage != null)
+        MetaItem.badge(_tmdb!.originalLanguage!.toUpperCase()),
+      if (genre != null) MetaItem.text(genre),
     ];
+    final tokensById = {for (final v in _versions) v.id: versionTokens(v)};
+    final plot = _tmdb?.overview ?? toStr(info['plot']) ?? toStr(info['description']);
     final backdrop = firstStr(info['backdrop_path']) ?? toStr(info['cover_big']) ?? toStr(info['movie_image']);
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['movie_image']);
 
@@ -151,7 +192,8 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   logo: _tmdb?.logo,
                   video: HeaderPreviewVideo(preview: _preview.player),
                   meta: meta,
-                  plot: _tmdb?.overview ?? toStr(info['plot']) ?? toStr(info['description']),
+                  tagline: _tmdb?.tagline,
+                  plot: plot,
                   actions: [
                     PlayButton(
                       label: canResume ? s.resume : s.play,
@@ -160,49 +202,78 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                           ? playMovie(context, it, _details, ask: false)
                           : playMovie(context, _selected, null)),
                     ),
-                    if (canResume)
-                      SecondaryButton(
-                        icon: Icons.replay_rounded,
-                        label: s.startOver,
-                        onPressed: () => _playWith(() => playMovie(context, it, _details, fromStart: true)),
-                      ),
-                    if (saved?.watched ?? false)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.check_circle_rounded, color: Colors.greenAccent, size: 19),
-                          const SizedBox(width: 6),
-                          Text(s.ar ? 'تمت المشاهدة' : 'Watched'),
-                        ]),
+                    CircleActionButton(
+                      icon: _fav ? Icons.check_rounded : Icons.add_rounded,
+                      label: s.addFav,
+                      active: _fav,
+                      onPressed: () => setState(
+                          () => _fav = app.toggleMyList(MediaKind.movie, it.id)),
+                    ),
+                    CircleActionButton(
+                      icon: (saved?.watched ?? false)
+                          ? Icons.check_circle_rounded
+                          : Icons.visibility_outlined,
+                      label: s.ar ? 'شاهدته' : 'Watched',
+                      active: saved?.watched ?? false,
+                      onPressed: () => _toggleWatched(saved),
+                    ),
+                    if (app.trakt.connected)
+                      CircleActionButton(
+                        icon: Icons.star_border_rounded,
+                        label: s.ar ? 'قيّم' : 'Rate',
+                        onPressed: _rate,
                       ),
                     if (toStr(info['youtube_trailer']) case final yt?)
-                      SecondaryButton(
+                      CircleActionButton(
                         icon: Icons.smart_display_rounded,
                         label: s.ar ? 'الإعلان' : 'Trailer',
                         onPressed: () => launchUrl(Uri.parse(yt.startsWith('http') ? yt : 'https://www.youtube.com/watch?v=$yt'),
                             mode: LaunchMode.externalApplication),
                       ),
-                    SecondaryButton(
-                      icon: _fav ? Icons.check_rounded : Icons.add_rounded,
-                      label: _fav ? s.removeFav : s.addFav,
-                      onPressed: () => setState(
-                          () => _fav = app.toggleMyList(MediaKind.movie, it.id)),
-                    ),
                   ],
-                  below: _versions.length > 1
-                      ? Wrap(spacing: 8, runSpacing: 8, children: [
+                  below: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_versions.length > 1)
+                        Wrap(spacing: 8, runSpacing: 8, children: [
                           for (final v in _versions)
-                            ChoiceChip(
-                              label: Text(qualityLabel(v.quality)),
-                              selected: v.id == _selected.id,
-                              showCheckmark: false,
-                              onSelected: (_) => setState(() => _selected = v),
+                            Tooltip(
+                              message: tokensById[v.id]!.isEmpty
+                                  ? qualityLabel(v.quality)
+                                  : '${qualityLabel(v.quality)} · ${tokensById[v.id]!}',
+                              child: ChoiceChip(
+                                label: Column(mainAxisSize: MainAxisSize.min, children: [
+                                  Text(qualityLabel(v.quality),
+                                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  if (tokensById[v.id]!.isNotEmpty)
+                                    Text(tokensById[v.id]!,
+                                        style: TextStyle(fontSize: 10.5, color: kMuted)),
+                                ]),
+                                selected: v.id == _selected.id,
+                                showCheckmark: false,
+                                onSelected: (_) => setState(() => _selected = v),
+                              ),
                             ),
-                        ])
-                      : canResume
-                      ? Text(s.minutesLeft(saved!.minutesLeft),
-                          style: TextStyle(color: kMuted))
-                      : null,
+                        ]),
+                      if (canResume)
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(s.minutesLeft(saved!.minutesLeft),
+                              style: TextStyle(color: kMuted)),
+                          const SizedBox(width: 6),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                                foregroundColor: kText.withValues(alpha: 0.85),
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                minimumSize: const Size(0, 36)),
+                            onPressed: () =>
+                                _playWith(() => playMovie(context, it, _details, fromStart: true)),
+                            icon: const Icon(Icons.replay_rounded, size: 17),
+                            label: Text(s.startOver),
+                          ),
+                        ]),
+                    ],
+                  ),
                 ),
               ),
               if (_loading && _details == null)
@@ -211,6 +282,37 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                 child: CastSection(
                   cast: _tmdb?.cast ?? const [],
                   fallback: toStr(info['cast']) ?? toStr(info['actors']),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: AboutSection(
+                  title: s.ar ? 'عن الفيلم' : 'About this movie',
+                  synopsis: plot,
+                  facts: [
+                    if (_tmdb?.director != null)
+                      DetailFact(s.ar ? 'الإخراج' : 'Director', _tmdb!.director!),
+                    if ((_tmdb?.genres.isNotEmpty ?? false))
+                      DetailFact(s.ar ? 'النوع' : 'Genres', _tmdb!.genres.join(s.ar ? '، ' : ', ')),
+                    if (languageLabel(_tmdb?.originalLanguage, ar: s.ar).isNotEmpty)
+                      DetailFact(s.ar ? 'اللغة الأصلية' : 'Original language',
+                          languageLabel(_tmdb?.originalLanguage, ar: s.ar)),
+                    if (statusLabel(_tmdb?.status, ar: s.ar).isNotEmpty)
+                      DetailFact(s.ar ? 'الحالة' : 'Status', statusLabel(_tmdb?.status, ar: s.ar)),
+                    if (_tmdb?.releaseDate != null)
+                      DetailFact(s.ar ? 'تاريخ الإصدار' : 'Release date', _tmdb!.releaseDate!),
+                    if (formatRuntime(s, runtime).isNotEmpty)
+                      DetailFact(s.ar ? 'المدة' : 'Runtime', formatRuntime(s, runtime)),
+                    if (rating > 0)
+                      DetailFact(
+                          s.ar ? 'التقييم' : 'Rating',
+                          _tmdb?.voteCount != null
+                              ? '★ ${rating.toStringAsFixed(1)} (${formatVoteCount(_tmdb!.voteCount!)})'
+                              : '★ ${rating.toStringAsFixed(1)}'),
+                    if (_tmdb?.certification != null)
+                      DetailFact(s.ar ? 'التصنيف العمري' : 'Certification', _tmdb!.certification!),
+                    if (_tmdb?.originalTitle != null && _tmdb!.originalTitle != it.title)
+                      DetailFact(s.ar ? 'العنوان الأصلي' : 'Original title', _tmdb!.originalTitle!),
+                  ],
                 ),
               ),
               SliverToBoxAdapter(child: MoreLikeThis(items: _related)),
