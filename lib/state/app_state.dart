@@ -252,7 +252,50 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// database file from its own isolate, so the switch proceeds at once
   /// and [refreshCatalog]'s completion is identity-guarded. (Deleting a
   /// playlist is the one case that still waits — see [removeAccount].)
+  // Read-only connections to the other saved playlists, opened on the
+  // first search across playlists and closed whenever playlists change.
+  final Map<String, Db> _peerDbs = {};
+
+  void _closePeers([String? only]) {
+    final ids = only == null ? _peerDbs.keys.toList() : [only];
+    for (final id in ids) {
+      final d = _peerDbs.remove(id);
+      try {
+        d?.raw.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Searches every saved playlist except the active one. Results keep
+  /// their playlist so the caller can switch to it before opening one.
+  List<PeerResult> searchOtherPlaylists(String query, {int perPlaylist = 60}) {
+    final out = <PeerResult>[];
+    for (final a in accounts.accounts) {
+      if (a.id == activeAccount?.id) continue;
+      final path = accounts.dbPath(a.id);
+      if (!File(path).existsSync()) continue;
+      try {
+        final d = _peerDbs[a.id] ??= Db.openReader(path);
+        for (final m in CatalogRepo(d).search(query, limit: perPlaylist)) {
+          out.add(PeerResult(a, m));
+        }
+      } catch (_) {
+        _closePeers(a.id);
+      }
+    }
+    return out;
+  }
+
+  /// Makes [account] the active playlist, then opens [item] from it.
+  Future<void> openFromPlaylist(PeerResult r, void Function(BuildContext, MediaItem) open) async {
+    await switchAccount(r.account.id);
+    if (activeAccount?.id != r.account.id) return;
+    final ctx = navigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) open(ctx, r.item);
+  }
+
   Future<Db?> _deactivate() async {
+    _closePeers();
     _catalogRefreshTimer?.cancel();
     _reminderTimer?.cancel();
     _reminderTimer = null;
@@ -342,6 +385,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Forgets a playlist and deletes its library, favourites and history.
   /// Removing the active one switches to another playlist, or to sign-in.
   Future<void> removeAccount(String id) async {
+    _closePeers(id);
     if (activeAccount?.id == id) {
       final old = await _deactivate();
       final next = accounts.accounts.where((a) => a.id != id).firstOrNull;
@@ -744,4 +788,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) armReminders();
   }
+}
+
+/// A search hit from a saved playlist other than the active one.
+class PeerResult {
+  final AccountInfo account;
+  final MediaItem item;
+  const PeerResult(this.account, this.item);
+}
+
+/// Hits from the other playlists that are not already in [local]: movies
+/// and series by their dedupe key (title + year), channels by name.
+/// Within the other playlists, the first playlist's copy wins.
+List<PeerResult> onlyElsewhere(Iterable<MediaItem> local, Iterable<PeerResult> others) {
+  String key(MediaItem m) =>
+      m.kind == MediaKind.live ? 'live|${m.title.toLowerCase().trim()}' : '${m.kind.key}|${m.dedupeKey}';
+  final seen = {for (final m in local) key(m)};
+  final out = <PeerResult>[];
+  for (final r in others) {
+    if (seen.add(key(r.item))) out.add(r);
+  }
+  return out;
 }
