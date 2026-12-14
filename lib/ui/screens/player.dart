@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonDecode, jsonEncode;
 import 'dart:io' show File, Platform;
 import 'dart:ui' show AppExitResponse, ImageFilter;
 
@@ -196,9 +197,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _subs.add(player.stream.playing.listen(_onPlaying));
     _subs.add(player.stream.position.listen(_onPosition));
-    _subs.add(player.stream.tracks.listen((_) {
+    _subs.add(player.stream.tracks.listen((t) {
       // Panel-local: bump a tick the open popover/panel listens to; no setState.
       _tracksTick.value++;
+      _restoreTracks(t);
     }));
     _subs.add(player.stream.volume.listen((v) {
       if (_volume > 100 && v >= 100) return; // boosted volume is set through mpv
@@ -647,6 +649,68 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  // Audio / subtitle choice remembered per series (by language and title,
+  // since track ids differ between episodes), restored once per episode.
+  bool _tracksRestored = false;
+
+  String? _trackKey(String kind) {
+    final r = current;
+    return r.isLive || r.seriesId == null ? null : 'track_$kind:${r.seriesId}';
+  }
+
+  void _rememberTrack(String kind, {String? language, String? title, bool off = false}) {
+    final key = _trackKey(kind);
+    if (key == null) return;
+    app.db.setKv(key, jsonEncode({'l': language, 't': title, if (off) 'off': true}));
+  }
+
+  Map<String, dynamic>? _remembered(String kind) {
+    final key = _trackKey(kind);
+    final raw = key == null ? null : app.db.getKv(key);
+    if (raw == null) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _restoreTracks(Tracks t) async {
+    if (_tracksRestored) return;
+    final a = _remembered('a');
+    final sub = _remembered('s');
+    if (a == null && sub == null) {
+      _tracksRestored = true;
+      return;
+    }
+    final audio = t.audio.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    final subs = t.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
+    if (audio.isEmpty) return; // track list not loaded yet
+    _tracksRestored = true;
+    if (a != null) {
+      final i = matchTrack([for (final x in audio) (id: x.id, title: x.title, language: x.language)],
+          language: a['l'] as String?, title: a['t'] as String?);
+      if (i != null && player.state.track.audio.id != audio[i].id) {
+        try {
+          await player.setAudioTrack(audio[i]);
+        } catch (_) {}
+      }
+    }
+    if (sub != null) {
+      try {
+        if (sub['off'] == true) {
+          await player.setSubtitleTrack(SubtitleTrack.no());
+        } else {
+          final i = matchTrack([for (final x in subs) (id: x.id, title: x.title, language: x.language)],
+              language: sub['l'] as String?, title: sub['t'] as String?);
+          if (i != null && player.state.track.subtitle.id != subs[i].id) {
+            await player.setSubtitleTrack(subs[i]);
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   /// Awaited audio switch for the tracks popover: true on success. A switch
   /// can rebuffer for a few seconds, so stall detection is suppressed
   /// before and after; failure is flashed instead of failing silently.
@@ -655,6 +719,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _live.suppressStall(DateTime.now());
     try {
       await player.setAudioTrack(t);
+      if (t.id != 'auto' && t.id != 'no') _rememberTrack('a', language: t.language, title: t.title);
       return true;
     } catch (_) {
       if (mounted && identical(r, current)) {
@@ -672,6 +737,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _live.suppressStall(DateTime.now());
     try {
       await player.setSubtitleTrack(t);
+      if (t.id == 'no') {
+        _rememberTrack('s', off: true);
+      } else if (t.id != 'auto' && !t.uri && !t.data) {
+        _rememberTrack('s', language: t.language, title: t.title);
+      }
       return true;
     } catch (_) {
       if (mounted && identical(r, current)) {
@@ -697,6 +767,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _markedWatched = false;
     _ended = false;
     _autoplayCancelled = false;
+    _tracksRestored = false;
     _ready = false;
     _naturalMs = 0;
     _lastPosMs = 0;
@@ -4742,4 +4813,33 @@ class _SeekBarPainter extends CustomPainter {
       introRange != old.introRange ||
       creditsRange != old.creditsRange ||
       chapterFractions.length != old.chapterFractions.length;
+}
+
+/// Index of the track that matches a remembered choice: same language and
+/// title first, then the same language, then the same title. Null when
+/// nothing matches (the episode keeps mpv's own pick).
+int? matchTrack(List<({String id, String? title, String? language})> tracks,
+    {String? language, String? title}) {
+  String? norm(String? v) {
+    final t = v?.trim().toLowerCase();
+    return t == null || t.isEmpty ? null : t;
+  }
+
+  final l = norm(language), ti = norm(title);
+  if (l == null && ti == null) return null;
+  int? find(bool Function(({String id, String? title, String? language})) test) {
+    final i = tracks.indexWhere(test);
+    return i < 0 ? null : i;
+  }
+
+  if (l != null && ti != null) {
+    final both = find((t) => norm(t.language) == l && norm(t.title) == ti);
+    if (both != null) return both;
+  }
+  if (l != null) {
+    final byLang = find((t) => norm(t.language) == l);
+    if (byLang != null) return byLang;
+  }
+  if (ti != null) return find((t) => norm(t.title) == ti);
+  return null;
 }
