@@ -222,7 +222,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _liveFailure();
         return;
       }
-      _offerResumeAfterError(err);
+      unawaited(_onVodError(err));
     }));
 
     // Periodic checkpoint so at most a few seconds are ever lost.
@@ -449,6 +449,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Smart playlists: after 3 failed attempts on this quality, fall back to
     // the next quality of the same channel that hasn't been tried yet.
     final variants = _variants;
+    var movedToVariant = false;
     if (_live.attempts >= 3 && variants.length > 1) {
       _triedVariants.add(request.id);
       final nextId = nextUntried([for (final v in variants) v.id], _triedVariants);
@@ -457,6 +458,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
         request = request.copyWith(id: v.id, url: app.api.liveUrl(v.id));
         setState(() => current = request);
         _flash(qualityLabel(v.quality));
+        movedToVariant = true;
+      }
+    }
+    // Every quality of this channel failed 3 times: play the same channel
+    // from another saved playlist, if one has it.
+    if (!movedToVariant && _live.attempts >= 3) {
+      final src = await _peerFor(request);
+      if (_closing || !identical(request, current)) return;
+      if (src != null) {
+        request = request.copyWith(url: src.url);
+        setState(() => current = request);
+        _announcePeer(src);
       }
     }
     _reopening = true;
@@ -492,6 +505,74 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _reconnectAt = null;
     _reconnectInSec.value = 0;
     unawaited(_reopenLive(current));
+  }
+
+  // Other playlists already tried for the item now playing ("kind:id").
+  final Set<String> _peersTried = {};
+  String _peersTriedFor = '';
+  bool _peerLookup = false;
+
+  /// The same title in another saved playlist that has not been tried yet
+  /// for [r], or null. The active playlist stays as it is: only the stream
+  /// URL changes, so progress and Continue Watching keep the original item.
+  Future<PeerSource?> _peerFor(PlayRequest r) async {
+    if (_closing || _peerLookup) return null;
+    final key = '${r.kind}:${r.id}';
+    if (_peersTriedFor != key) {
+      _peersTriedFor = key;
+      _peersTried.clear();
+    }
+    _peerLookup = true;
+    try {
+      final src = await app.findInOtherPlaylists(
+        kind: r.kind,
+        title: r.title,
+        year: r.year,
+        season: r.season,
+        episode: r.episode,
+        skip: {..._peersTried},
+      );
+      if (src == null || !mounted || _closing || !identical(r, current)) return null;
+      _peersTried.add(src.account.id);
+      return src;
+    } catch (_) {
+      return null;
+    } finally {
+      _peerLookup = false;
+    }
+  }
+
+  void _announcePeer(PeerSource src) {
+    if (!mounted) return;
+    final ar = S.of(context).ar;
+    _flash(ar ? 'مش شغال هنا، بيشتغل من «${src.account.name}»' : 'Playing from "${src.account.name}" instead',
+        duration: const Duration(seconds: 3));
+  }
+
+  /// On-demand error: first try the same title from another saved
+  /// playlist, resuming at the same spot; show the error card only when
+  /// no other playlist has it or the drop looks like the network.
+  Future<void> _onVodError(String err) async {
+    final request = current;
+    final pos = player.state.position.inMilliseconds;
+    final resumeMs = pos > 0 ? pos : _lastPosMs;
+    // A drop in the middle of playback is usually the connection, not a
+    // missing file, so it keeps the card's "Resume" on the same playlist.
+    if (!(resumeMs > 0 && isNetworkPlaybackError(err))) {
+      final src = await _peerFor(request);
+      if (_closing || !mounted || !identical(request, current)) return;
+      if (src != null) {
+        final next = request.copyWith(url: src.url, startMs: resumeMs);
+        setState(() {
+          _vodError = null;
+          current = next;
+        });
+        _announcePeer(src);
+        unawaited(_open(next));
+        return;
+      }
+    }
+    if (mounted && !_closing) _offerResumeAfterError(err);
   }
 
   /// On-demand: a playback error shows a friendly card (plain-language
@@ -5026,6 +5107,15 @@ class _SeekBarPainter extends CustomPainter {
       introRange != old.introRange ||
       creditsRange != old.creditsRange ||
       chapterFractions.length != old.chapterFractions.length;
+}
+
+/// True when an mpv/ffmpeg error reads like a dropped connection rather
+/// than a missing or refused file.
+bool isNetworkPlaybackError(String err) {
+  final e = err.toLowerCase();
+  if (['403', '401', '404', 'forbidden', 'unauthorized', 'not found'].any(e.contains)) return false;
+  return ['timeout', 'timed out', 'connection', 'network', 'resolve', 'dns', 'unreachable', 'reset by peer']
+      .any(e.contains);
 }
 
 /// Index of the track that matches a remembered choice: same language and
