@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io' show File, Platform;
 
 import 'package:flutter/material.dart';
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/layout.dart';
@@ -42,8 +42,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ar = S.of(context).ar;
     final day = DateTime.now().toIso8601String().substring(0, 10);
     try {
-      final loc = await getSaveLocation(
-        suggestedName: 'Sahra-backup-$day.json',
+      final loc = await FileSelectorPlatform.instance.getSaveLocation(
+        options: SaveDialogOptions(suggestedName: 'Sahra-backup-$day.json'),
         acceptedTypeGroups: const [XTypeGroup(label: 'JSON', extensions: ['json'])],
       );
       if (loc == null) return;
@@ -58,7 +58,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _restoreBackup() async {
     final ar = S.of(context).ar;
     try {
-      final f = await openFile(acceptedTypeGroups: const [XTypeGroup(label: 'JSON', extensions: ['json'])]);
+      final f = await FileSelectorPlatform.instance.openFile(acceptedTypeGroups: const [XTypeGroup(label: 'JSON', extensions: ['json'])]);
       if (f == null) return;
       final data = jsonDecode(await f.readAsString());
       if (data is! Map<String, dynamic>) throw const FormatException();

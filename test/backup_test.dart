@@ -7,10 +7,22 @@ import 'package:sahra/data/backup.dart';
 
 void main() {
   late Directory dir;
+  final opened = <Db>[];
   setUp(() => dir = Directory.systemTemp.createTempSync('sahra-backup-'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() {
+    // Windows can't delete a database file that is still open.
+    for (final d in opened) {
+      d.raw.dispose();
+    }
+    opened.clear();
+    dir.deleteSync(recursive: true);
+  });
 
-  Db fresh(String name) => Db.open('${dir.path}/$name.db');
+  Db fresh(String name) {
+    final d = Db.open('${dir.path}/$name.db');
+    opened.add(d);
+    return d;
+  }
   const home = AccountInfo(id: 'a', name: 'Home', server: 'http://panel.example:8080/', username: 'me');
 
   void addProgress(Db d, String key, int pos, int at) => d.raw.execute(

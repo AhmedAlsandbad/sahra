@@ -28,7 +28,11 @@ dependencies:
   flutter_secure_storage: ^9.2.4
   url_launcher: ^6.3.0
   # Backup / restore: the system Save and Open panels.
-  file_selector: ^1.0.3
+  # Desktop-only save/open dialogs. The app-facing file_selector package
+  # also pulls in its Android plugin, whose release lint crashes the build.
+  file_selector_macos: ^0.9.5
+  file_selector_windows: ^0.9.3
+  file_selector_platform_interface: ^2.7.0
   window_manager: ^0.4.3
   local_notifier: ^0.1.6
   # Apple's glyph font for the Mac icon set (see lib/ui/widgets/mac_icons.dart).
