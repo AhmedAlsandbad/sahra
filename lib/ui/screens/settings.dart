@@ -21,6 +21,9 @@ import '../../state/app_state.dart';
 import '../widgets/smooth_scroll.dart';
 import '../widgets/shortcuts_sheet.dart';
 import '../widgets/mac_icons.dart';
+import '../widgets/update_dialog.dart';
+import '../../core/update_check.dart' show kReleasesPage;
+import '../../state/updates.dart';
 
 class SettingsScreen extends StatefulWidget {
   SettingsScreen({super.key});
@@ -32,6 +35,26 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _sc = SmoothScrollController();
   final app = AppState.instance;
+  bool _checkingUpdate = false;
+
+  Future<void> _checkForUpdate() async {
+    final ar = S.of(context).ar;
+    setState(() => _checkingUpdate = true);
+    final r = await Updates.instance.check();
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+    final newer = r.newer;
+    if (newer != null) {
+      await showUpdateDialog(context, newer);
+      return;
+    }
+    final msg = !r.reached
+        ? (ar ? 'مقدرتش أوصل لـ GitHub دلوقتي. جرّب تاني بعد شوية.' : "Couldn't reach GitHub right now. Try again in a bit.")
+        : Updates.instance.isLocalBuild
+            ? (ar ? 'دي نسخة محلية، فمش هقدر أقارنها بالإصدارات.' : 'This is a local build, so it cannot be compared with releases.')
+            : (ar ? 'انت على أحدث نسخة.' : "You're on the latest version.");
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
@@ -207,25 +230,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Text(appVersionLabel(ar: s.ar),
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
-                Text(
-                    s.ar
-                        ? 'نزّل نسخة جهازك من صفحة الإصدارات. لو GitHub طلب تسجيل الدخول، استخدم حساب عنده صلاحية الوصول للمشروع.'
-                        : 'Download the build for your device from the releases page. If GitHub asks you to sign in, use an account with access to the project.',
-                    style: TextStyle(color: kMuted, fontSize: 13)),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final ok = await launchUrl(
-                      Uri.parse('https://github.com/AhmedAlsandbad/sahra/releases'),
-                      mode: LaunchMode.externalApplication,
-                    );
-                    if (!ok && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تعذّر فتح صفحة الإصدارات' : 'Could not open the releases page')));
-                    }
-                  },
-                  icon: const Icon(Icons.system_update_alt_rounded),
-                  label: Text(s.ar ? 'فتح صفحة الإصدارات' : 'Open releases'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: Updates.instance.autoCheck,
+                  onChanged: (v) => setState(() => Updates.instance.autoCheck = v),
+                  title: Text(s.ar ? 'دوّر على تحديثات لما سهرة تفتح' : 'Check for updates when Sahra opens'),
+                  subtitle: Text(s.ar ? 'كل 6 ساعات على الأكثر، ومش وانت بتتفرج.' : 'At most every 6 hours, never while you are watching.',
+                      style: TextStyle(color: kMuted, fontSize: 12.5)),
                 ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(
+                    onPressed: _checkingUpdate ? null : _checkForUpdate,
+                    icon: _checkingUpdate
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.system_update_alt_rounded),
+                    label: Text(s.ar ? 'دوّر على تحديث' : 'Check for updates'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final ok = await launchUrl(Uri.parse(kReleasesPage), mode: LaunchMode.externalApplication);
+                      if (!ok && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.ar ? 'تعذّر فتح صفحة الإصدارات' : 'Could not open the releases page')));
+                      }
+                    },
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    label: Text(s.ar ? 'صفحة الإصدارات' : 'Releases page'),
+                  ),
+                ]),
               ]),
 
               // ---------------- language
