@@ -27,6 +27,8 @@ dependencies:
   crypto: ^3.0.5
   flutter_secure_storage: ^9.2.4
   url_launcher: ^6.3.0
+  # Backup / restore: the system Save and Open panels.
+  file_selector: ^1.0.3
   window_manager: ^0.4.3
   local_notifier: ^0.1.6
   # Apple's glyph font for the Mac icon set (see lib/ui/widgets/mac_icons.dart).
