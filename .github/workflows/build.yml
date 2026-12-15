@@ -105,11 +105,12 @@ jobs:
             "| $($_.Name) | $([math]::Round($_.Length / 1MB, 2)) |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
 
-  # One leg per CPU architecture instead of a single universal app: each
-  # download drops roughly 40-45% (the universal zip carries libmpv/FFmpeg
-  # and the Flutter engine twice). --target-platform makes the Flutter tool
-  # pass the matching ARCHS to every Xcode target (Runner, Pods, App
-  # framework); the verify step then proves with lipo that every bundled
+  # One download per CPU architecture instead of a single universal app:
+  # each drops roughly 40-45% (the universal zip carries libmpv/FFmpeg and
+  # the Flutter engine twice). `flutter build macos` has no
+  # --target-platform option, so each leg builds the universal app and then
+  # thins it with `ditto --arch` and signs it again (ad-hoc, keeping the
+  # entitlements). The verify step then proves with lipo that every bundled
   # binary really is single-arch, so a mislabeled artifact fails the build.
   macos:
     needs: prepare
@@ -121,11 +122,9 @@ jobs:
       matrix:
         include:
           - id: arm64
-            target_platform: darwin-arm64
             lipo_arch: arm64
             label: Apple Silicon
           - id: intel
-            target_platform: darwin-x64
             lipo_arch: x86_64
             label: Intel
     name: macos (${{ matrix.id }})
@@ -143,7 +142,7 @@ jobs:
       - name: Build macOS (${{ matrix.label }})
         run: |
           set +e
-          flutter build macos --release --target-platform=${{ matrix.target_platform }} --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build macos --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -159,9 +158,22 @@ jobs:
           path: build/symbols
           if-no-files-found: error
           retention-days: 30
+      - name: Thin to ${{ matrix.lipo_arch }} and sign again
+        run: |
+          set -euo pipefail
+          SRC=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          mkdir -p build/thin
+          APP="build/thin/$(basename "$SRC")"
+          ditto --arch ${{ matrix.lipo_arch }} "$SRC" "$APP"
+          shopt -s nullglob
+          for item in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.dylib; do
+            codesign --force --sign - --timestamp=none "$item"
+          done
+          codesign --force --sign - --timestamp=none --preserve-metadata=entitlements "$APP"
+          echo "APP_DIR=build/thin" >> "$GITHUB_ENV"
       - name: Package
         run: |
-          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          APP=$(ls -d "$APP_DIR"/*.app | head -1)
           ditto -c -k --sequesterRsrc --keepParent "$APP" "Sahra-macOS-${{ matrix.id }}.zip"
       - name: Verify the zipped app (signature + single-arch ${{ matrix.lipo_arch }})
         run: |
@@ -170,7 +182,7 @@ jobs:
       - name: Package DMG (${{ matrix.label }})
         run: |
           set -euo pipefail
-          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          APP=$(ls -d "$APP_DIR"/*.app | head -1)
           STAGE=$(mktemp -d)
           trap 'rm -rf "$STAGE"' EXIT
           ditto "$APP" "$STAGE/$(basename "$APP")"
@@ -194,7 +206,7 @@ jobs:
             echo "| --- | ---: |"
             echo "| Sahra-macOS-${{ matrix.id }}.dmg | $(du -h "Sahra-macOS-${{ matrix.id }}.dmg" | cut -f1) |"
             echo "| Sahra-macOS-${{ matrix.id }}.zip | $(du -h "Sahra-macOS-${{ matrix.id }}.zip" | cut -f1) |"
-            APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+            APP=$(ls -d "$APP_DIR"/*.app | head -1)
             echo "| $(basename "$APP") (unzipped) | $(du -sh "$APP" | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
