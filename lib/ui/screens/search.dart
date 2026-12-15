@@ -209,7 +209,7 @@ class SearchScreenState extends State<SearchScreen> {
               _app.openFromPlaylist(r, openItem);
             }
 
-            return PosterCard(item: r.item, badge: r.account.name, onTap: open);
+            return PosterCard(item: r.item, badge: r.account.name, onTap: open, otherPlaylist: true);
           },
         ),
       ),
