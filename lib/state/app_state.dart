@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:local_notifier/local_notifier.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/db.dart';
-import '../core/normalize.dart' show extractYear;
+import '../core/normalize.dart' show extractYear, dedupeKeyOf, displayTitle, normalizeForSearch;
 import '../core/smart_names.dart';
 import '../core/theme.dart';
 import '../data/accounts.dart';
@@ -253,7 +254,109 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// database file from its own isolate, so the switch proceeds at once
   /// and [refreshCatalog]'s completion is identity-guarded. (Deleting a
   /// playlist is the one case that still waits — see [removeAccount].)
+  // Read-only connections to the other saved playlists, opened on the
+  // first search across playlists and closed whenever playlists change.
+  final Map<String, Db> _peerDbs = {};
+
+  void _closePeers([String? only]) {
+    final ids = only == null ? _peerDbs.keys.toList() : [only];
+    for (final id in ids) {
+      final d = _peerDbs.remove(id);
+      try {
+        d?.raw.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Searches every saved playlist except the active one. Results keep
+  /// their playlist so the caller can switch to it before opening one.
+  List<PeerResult> searchOtherPlaylists(String query, {int perPlaylist = 60}) {
+    final out = <PeerResult>[];
+    for (final a in accounts.accounts) {
+      if (a.id == activeAccount?.id) continue;
+      final path = accounts.dbPath(a.id);
+      if (!File(path).existsSync()) continue;
+      try {
+        final d = _peerDbs[a.id] ??= Db.openReader(path);
+        for (final m in CatalogRepo(d).search(query, limit: perPlaylist)) {
+          out.add(PeerResult(a, m));
+        }
+      } catch (_) {
+        _closePeers(a.id);
+      }
+    }
+    return out;
+  }
+
+  /// Looks for the same title in the other saved playlists and returns a
+  /// stream URL for it there, without switching the active playlist.
+  /// Movies and shows match by title + year, channels by name; an episode
+  /// is found by its season and number in that playlist's copy of the show.
+  /// [skip] lists playlists already tried for this title.
+  Future<PeerSource?> findInOtherPlaylists({
+    required String kind,
+    required String title,
+    String? year,
+    int? season,
+    int? episode,
+    Set<String> skip = const {},
+  }) async {
+    final mk = switch (kind) {
+      'live' => MediaKind.live,
+      'movie' => MediaKind.movie,
+      _ => MediaKind.series,
+    };
+    if (mk == MediaKind.series && (season == null || episode == null)) return null;
+    final startedOn = activeAccount?.id;
+    for (final a in accounts.accounts) {
+      if (a.id == startedOn || skip.contains(a.id)) continue;
+      final path = accounts.dbPath(a.id);
+      if (!File(path).existsSync()) continue;
+      MediaItem? match;
+      try {
+        final d = _peerDbs[a.id] ??= Db.openReader(path);
+        match = sameTitle(CatalogRepo(d).search(title, limit: 60, kind: mk), kind: mk, title: title, year: year);
+      } catch (_) {
+        _closePeers(a.id);
+      }
+      if (match == null) continue;
+      final acc = await accounts.credentials(a.id);
+      if (acc == null || activeAccount?.id != startedOn) continue;
+      final client = http.Client();
+      final api = XtreamApi(acc, client);
+      try {
+        switch (mk) {
+          case MediaKind.live:
+            return PeerSource(a, api.liveUrl(match.id));
+          case MediaKind.movie:
+            return PeerSource(a, api.movieUrl(match.id, match.ext ?? 'mp4'));
+          case MediaKind.series:
+            final info = await api.seriesInfo(match.id);
+            for (final e in parseEpisodes(info)) {
+              if (e.season == season && e.number == episode) {
+                return PeerSource(a, api.episodeUrl(e.id, e.ext));
+              }
+            }
+        }
+      } catch (_) {
+        // This playlist could not list the episodes; try the next one.
+      } finally {
+        client.close();
+      }
+    }
+    return null;
+  }
+
+  /// Makes [account] the active playlist, then opens [item] from it.
+  Future<void> openFromPlaylist(PeerResult r, void Function(BuildContext, MediaItem) open) async {
+    await switchAccount(r.account.id);
+    if (activeAccount?.id != r.account.id) return;
+    final ctx = navigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) open(ctx, r.item);
+  }
+
   Future<Db?> _deactivate() async {
+    _closePeers();
     _catalogRefreshTimer?.cancel();
     _reminderTimer?.cancel();
     _reminderTimer = null;
@@ -343,6 +446,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Forgets a playlist and deletes its library, favourites and history.
   /// Removing the active one switches to another playlist, or to sign-in.
   Future<void> removeAccount(String id) async {
+    _closePeers(id);
     if (activeAccount?.id == id) {
       final old = await _deactivate();
       final next = accounts.accounts.where((a) => a.id != id).firstOrNull;
@@ -796,4 +900,59 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) armReminders();
   }
+}
+
+/// A search hit from a saved playlist other than the active one.
+class PeerResult {
+  final AccountInfo account;
+  final MediaItem item;
+  const PeerResult(this.account, this.item);
+}
+
+/// Where to play a title from when the active playlist cannot.
+class PeerSource {
+  final AccountInfo account;
+  final String url;
+  const PeerSource(this.account, this.url);
+}
+
+/// The copy of [title] among [hits]: movies and shows by title + year
+/// (a missing year on either side still matches the title), channels by
+/// name with quality tags ignored. Null when none is the same title.
+MediaItem? sameTitle(Iterable<MediaItem> hits, {required MediaKind kind, required String title, String? year}) {
+  if (kind == MediaKind.live) {
+    String key(String n) => normalizeForSearch(displayTitle(n));
+    final want = key(title);
+    if (want.isEmpty) return null;
+    for (final m in hits) {
+      if (m.kind == kind && key(m.name) == want) return m;
+    }
+    return null;
+  }
+  final want = dedupeKeyOf(title, (year ?? '').isEmpty ? null : year);
+  final wantTitle = want.split('|').first;
+  if (wantTitle.isEmpty) return null;
+  MediaItem? loose;
+  for (final m in hits) {
+    if (m.kind != kind) continue;
+    if (m.dedupeKey == want) return m;
+    final parts = m.dedupeKey.split('|');
+    final theirYear = parts.length > 1 ? parts[1] : '';
+    if (parts.first == wantTitle && (theirYear.isEmpty || (year ?? '').isEmpty)) loose ??= m;
+  }
+  return loose;
+}
+
+/// Hits from the other playlists that are not already in [local]: movies
+/// and series by their dedupe key (title + year), channels by name.
+/// Within the other playlists, the first playlist's copy wins.
+List<PeerResult> onlyElsewhere(Iterable<MediaItem> local, Iterable<PeerResult> others) {
+  String key(MediaItem m) =>
+      m.kind == MediaKind.live ? 'live|${m.title.toLowerCase().trim()}' : '${m.kind.key}|${m.dedupeKey}';
+  final seen = {for (final m in local) key(m)};
+  final out = <PeerResult>[];
+  for (final r in others) {
+    if (seen.add(key(r.item))) out.add(r);
+  }
+  return out;
 }

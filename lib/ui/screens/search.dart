@@ -31,6 +31,8 @@ class SearchScreenState extends State<SearchScreen> {
   final _focus = FocusNode();
   Timer? _debounce;
   List<MediaItem> _results = const [];
+  // Hits from the other saved playlists that the active one doesn't have.
+  List<PeerResult> _elsewhere = const [];
   MediaKind? _type; // null = all
   bool _searching = false;
 
@@ -75,8 +77,10 @@ class SearchScreenState extends State<SearchScreen> {
   void _runSearch(String q) {
     if (!mounted) return;
     final results = _app.catalog.search(q);
+    final elsewhere = onlyElsewhere(results, _app.searchOtherPlaylists(q));
     setState(() {
       _results = results;
+      _elsewhere = elsewhere;
       _searching = false;
     });
   }
@@ -87,6 +91,7 @@ class SearchScreenState extends State<SearchScreen> {
       setState(() {
         _searching = false;
         _results = const [];
+        _elsewhere = const [];
       });
       return;
     }
@@ -162,6 +167,53 @@ class SearchScreenState extends State<SearchScreen> {
     _ctrl.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// "In your other playlists": titles the active playlist doesn't carry,
+  /// tagged with the playlist they come from. Opening one switches to it.
+  List<Widget> _elsewhereSlivers(S s, double side, bool compact) {
+    final items = _elsewhere
+        .where((r) => r.item.kind != MediaKind.live && (_type == null || r.item.kind == _type))
+        .toList();
+    if (items.isEmpty) return const [];
+    return [
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(side, 28, side, 4),
+        sliver: SliverToBoxAdapter(
+          child: Text('${s.ar ? 'في البلايليستات التانية' : 'In your other playlists'}  (${items.length})',
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        ),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(side, 0, side, 12),
+        sliver: SliverToBoxAdapter(
+          child: Text(
+              s.ar ? 'لما تفتح واحد، سهرة هتنقلك للبلايليست بتاعه' : 'Opening one switches to its playlist',
+              style: TextStyle(color: kMuted, fontSize: 13)),
+        ),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: side),
+        sliver: SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: compact ? 150 : 165,
+            mainAxisSpacing: 20,
+            crossAxisSpacing: compact ? 10 : 16,
+            childAspectRatio: 0.56,
+          ),
+          itemCount: items.length,
+          itemBuilder: (c, i) {
+            final r = items[i];
+            void open() {
+              _record(_ctrl.text);
+              _app.openFromPlaylist(r, openItem);
+            }
+
+            return PosterCard(item: r.item, badge: r.account.name, onTap: open, otherPlaylist: true);
+          },
+        ),
+      ),
+    ];
   }
 
   /// Exact (or title-prefix) match for the query, best FTS rank first.
@@ -379,6 +431,7 @@ class SearchScreenState extends State<SearchScreen> {
             ),
           for (final e in sections) ...section(e.$2, e.$3, channel: e.$4),
         ],
+        if (searching && !_searching) ..._elsewhereSlivers(s, side, compact),
         const SliverToBoxAdapter(child: SizedBox(height: 48)),
       ],
     );

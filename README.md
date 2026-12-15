@@ -45,7 +45,7 @@ Keep provider credentials private. The application stores account settings and v
 http://127.0.0.1:43877/callback
 ```
 
-The PKCE flow does not require a client secret. Sahra sends playback activity when it can identify the title and imports watched status from Trakt for titles with matching TMDB IDs. It preserves newer local viewing progress. Existing locally watched history is not automatically uploaded, so full two-way history synchronization is not yet implemented.
+The PKCE flow does not require a client secret. Sahra sends playback activity when it can identify the title, imports watched status and resume points from Trakt for titles with matching TMDB IDs, and keeps My List in step with your Trakt watchlist. It preserves newer local viewing progress. Existing locally watched history is not automatically uploaded.
 
 **TMDB:** Add your own API key in Settings to enable supported metadata and artwork features. Availability depends on the provider data, matching and network access.
 
@@ -68,3 +68,16 @@ GitHub Actions builds Windows and macOS on pushes to `main` and publishes their 
 ## Privacy and responsibility
 
 Use only services and content you are authorized to access. Some IPTV providers use unencrypted HTTP; an HTTP connection does not protect credentials or stream traffic in transit. Trakt and TMDB are optional third-party services.
+
+## License
+
+Sahra's source code is released under the [MIT License](LICENSE): you may use, copy, change and share it, including in your own projects, as long as the license notice stays with it.
+
+Some bundled files keep their own terms and are not covered by the MIT License:
+
+- **Fonts:** IBM Plex Sans Arabic is under the SIL Open Font License ([assets/fonts/IBMPlex-OFL.txt](assets/fonts/IBMPlex-OFL.txt)); the symbol font's terms are in [assets/fonts/SahraSymbols-LICENSE.txt](assets/fonts/SahraSymbols-LICENSE.txt).
+- **Al Ahly crest** (`assets/al_ahly.png`, used by the Al Ahly theme): a trademark of Al Ahly Sporting Club. It is not licensed for reuse; remove or replace it in your own builds.
+- **Release builds** bundle libmpv, FFmpeg and other libraries through `media_kit` and the pub packages listed in `pubspec.yaml`; each keeps its own license.
+
+Sahra does not include, sell or point to any channels, subscriptions or media.
+
