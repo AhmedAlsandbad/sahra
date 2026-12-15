@@ -12,7 +12,9 @@ import 'app.dart';
 import 'core/theme.dart';
 import 'platform/mac_bridge.dart';
 import 'state/app_state.dart';
+import 'state/updates.dart';
 import 'state/window_state.dart';
+import 'ui/widgets/update_dialog.dart';
 
 Future<void> main() async {
   runZonedGuarded(() async {
@@ -106,6 +108,16 @@ class _BootState extends State<_Boot> {
       await MacBridge.applyWindowChrome(kBg);
     }
     if (mounted) setState(() => _ready = true);
+    if (_isDesktop) unawaited(_offerUpdate());
+  }
+
+  /// A newer build found at launch is offered once nothing is playing.
+  Future<void> _offerUpdate() async {
+    try {
+      final newer = await Updates.instance.checkOnLaunch();
+      final ctx = AppState.instance.navigatorKey.currentContext;
+      if (newer != null && ctx != null && ctx.mounted) await showUpdateDialog(ctx, newer);
+    } catch (_) {}
   }
 
   @override

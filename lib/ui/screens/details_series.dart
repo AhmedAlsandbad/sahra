@@ -79,6 +79,29 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   }
   late bool _fav = app.catalog.isFavorite(MediaKind.series, widget.item.id);
 
+  /// Other copies of the same show in this playlist (4K / FHD / HD...),
+  /// best first. Each copy has its own episodes and progress, so picking
+  /// one opens its page in place of this one.
+  late final List<MediaItem> _versions = () {
+    final it = widget.item;
+    final same = app.catalog
+        .search(it.title, limit: 60, kind: MediaKind.series)
+        .where((m) => m.dedupeKey == it.dedupeKey)
+        .toList();
+    if (!same.any((m) => m.id == it.id)) same.add(it);
+    same.sort((a, b) => b.quality.compareTo(a.quality));
+    return same;
+  }();
+
+  void _switchVersion(MediaItem v) {
+    if (v.id == widget.item.id) return;
+    Navigator.of(context).pushReplacement(PageRouteBuilder<void>(
+      pageBuilder: (_, __, ___) => SeriesDetailsScreen(item: v),
+      transitionDuration: const Duration(milliseconds: 180),
+      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+    ));
+  }
+
   Map<String, dynamic> get _info =>
       _details?['info'] is Map ? Map<String, dynamic>.from(_details!['info'] as Map) : {};
 
@@ -370,13 +393,35 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                           () => _fav = app.toggleMyList(MediaKind.series, it.id)),
                     ),
                   ],
-                  below: started
-                      ? _SeriesProgressSummary(
-                          watched: watchedCount,
-                          total: _episodes.length,
-                          nextTitle: next == null
-                              ? null
-                              : '${s.se(next.season, next.number)} · ${episodeTitle(next.title, next.number, s.ar)}',
+                  below: (started || _versions.length > 1)
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_versions.length > 1)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Wrap(spacing: 8, runSpacing: 8, children: [
+                                  for (final v in _versions)
+                                    ChoiceChip(
+                                      label: Text(versionChipLabel(_versions, v),
+                                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      tooltip: v.title,
+                                      selected: v.id == it.id,
+                                      showCheckmark: false,
+                                      onSelected: (_) => _switchVersion(v),
+                                    ),
+                                ]),
+                              ),
+                            if (started)
+                              _SeriesProgressSummary(
+                                watched: watchedCount,
+                                total: _episodes.length,
+                                nextTitle: next == null
+                                    ? null
+                                    : '${s.se(next.season, next.number)} · ${episodeTitle(next.title, next.number, s.ar)}',
+                              ),
+                          ],
                         )
                       : null,
                 ),
@@ -1036,4 +1081,13 @@ class _EpisodeGridDelegate extends SliverGridDelegate {
 
   @override
   bool shouldRelayout(_EpisodeGridDelegate oldDelegate) => false;
+}
+
+/// Quality label for a copy of a show; copies sharing a label get a number
+/// ("HD", "HD 2") so the chips stay tellable apart.
+String versionChipLabel(List<MediaItem> versions, MediaItem v) {
+  final base = qualityLabel(v.quality);
+  final same = versions.where((x) => qualityLabel(x.quality) == base).toList();
+  final i = same.indexWhere((x) => x.id == v.id);
+  return i <= 0 ? base : '$base ${i + 1}';
 }
