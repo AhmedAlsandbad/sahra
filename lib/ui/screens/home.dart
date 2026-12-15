@@ -86,6 +86,8 @@ class _HomeBodyState extends State<_HomeBody> {
   List<ProgressEntry> _cont = const [];
   List<(MediaItem, SeriesProgress)> _watching = const [];
   List<MediaItem> _favs = const [];
+  List<PeerProgress> _peerCont = const [];
+  List<PeerResult> _peerNew = const [];
   List<MediaItem> _live = const [];
   List<MediaItem> _recentChannels = const [];
   List<MediaItem> _watchlist = const [];
@@ -299,6 +301,10 @@ class _HomeBodyState extends State<_HomeBody> {
     _catalogRows.clear();
 
     _rows = HomeRows.current(app);
+    // Other playlists only change when the user switches to one, which
+    // bumps catalogTick, so these are read here, once per sync/switch.
+    _peerCont = _rows.contains('peer_continue') ? app.continueInOtherPlaylists() : const [];
+    _peerNew = _rows.contains('peer_new') ? app.newInOtherPlaylists() : const [];
     _multiviews = [
       for (final m in app.prefs.savedMultiviews)
         if (app.catalog.byIds(MediaKind.live, m.ids) case final channels when channels.isNotEmpty) (m, channels),
@@ -480,6 +486,43 @@ class _HomeBodyState extends State<_HomeBody> {
           );
         case 'mylist':
           return _posterRow(s.favorites, visible[id] ?? const []);
+        case 'peer_continue':
+          final cont = _peerCont;
+          return ShelfRow(
+            title: HomeRows.label(app, s, id),
+            count: cont.length,
+            builder: (c, i) {
+              final p = cont[i];
+              final e = p.entry;
+              final ep = e.kind == 'episode' && e.season != null && e.episode != null
+                  ? 'S${e.season}E${e.episode} · '
+                  : '';
+              return PosterCard(
+                key: ValueKey('${p.account.id}:${e.key}'),
+                item: p.item,
+                otherPlaylist: true,
+                progress: e.durationMs > 0 ? e.fraction : null,
+                badge: '$ep${p.account.name}',
+                onTap: () => app.resumeFromPlaylist(p, resumeEntry),
+              );
+            },
+          );
+        case 'peer_new':
+          final fresh = _peerNew;
+          return ShelfRow(
+            title: HomeRows.label(app, s, id),
+            count: fresh.length,
+            builder: (c, i) {
+              final r = fresh[i];
+              return PosterCard(
+                key: ValueKey('${r.account.id}:${r.item.kind.key}:${r.item.id}'),
+                item: r.item,
+                otherPlaylist: true,
+                badge: r.account.name,
+                onTap: () => app.openFromPlaylist(r, openItem),
+              );
+            },
+          );
         case 'top10':
           final top = visible[id] ?? const [];
           return ShelfRow(

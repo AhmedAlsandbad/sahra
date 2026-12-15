@@ -11,12 +11,12 @@ void main() {
     test('are slotted in once, after "watching"', () {
       final (rows, changed) = HomeRows.withLateAdditions(['continue', 'watching', 'mylist'], null);
       expect(changed, isTrue);
-      expect(rows, ['continue', 'watching', 'because', 'multiviews', 'mylist']);
+      expect(rows, ['continue', 'watching', 'because', 'multiviews', 'peer_continue', 'peer_new', 'mylist']);
     });
 
     test('go after "continue" when there is no "watching" row', () {
       final (rows, _) = HomeRows.withLateAdditions(['continue', 'mylist'], null);
-      expect(rows, ['continue', 'because', 'multiviews', 'mylist']);
+      expect(rows, ['continue', 'because', 'multiviews', 'peer_continue', 'peer_new', 'mylist']);
     });
 
     test('stay out once the user has seen and removed them', () {

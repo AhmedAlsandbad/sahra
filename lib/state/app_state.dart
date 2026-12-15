@@ -266,24 +266,79 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Searches every saved playlist except the active one. Results keep
-  /// their playlist so the caller can switch to it before opening one.
-  List<PeerResult> searchOtherPlaylists(String query, {int perPlaylist = 60}) {
-    final out = <PeerResult>[];
+  /// Runs [read] against every saved playlist except the active one,
+  /// through a read-only connection. A playlist whose database can't be
+  /// read is skipped (and its connection dropped).
+  List<T> _readPeers<T>(Iterable<T> Function(AccountInfo account, Db db) read) {
+    final out = <T>[];
     for (final a in accounts.accounts) {
       if (a.id == activeAccount?.id) continue;
       final path = accounts.dbPath(a.id);
       if (!File(path).existsSync()) continue;
       try {
         final d = _peerDbs[a.id] ??= Db.openReader(path);
-        for (final m in CatalogRepo(d).search(query, limit: perPlaylist)) {
-          out.add(PeerResult(a, m));
-        }
+        out.addAll(read(a, d));
       } catch (_) {
         _closePeers(a.id);
       }
     }
     return out;
+  }
+
+  /// Searches every saved playlist except the active one. Results keep
+  /// their playlist so the caller can switch to it before opening one.
+  List<PeerResult> searchOtherPlaylists(String query, {int perPlaylist = 60}) => _readPeers(
+      (a, d) => [for (final m in CatalogRepo(d).search(query, limit: perPlaylist)) PeerResult(a, m)]);
+
+  /// Whether the active playlist has this movie or series (same title and
+  /// year), so a row from the other playlists can leave it out.
+  bool hasHere(MediaItem m) {
+    if (activeAccount == null) return false;
+    return db.raw.select('SELECT 1 FROM items WHERE kind = ? AND dkey = ? LIMIT 1',
+        [m.kind.key, m.dedupeKey]).isNotEmpty;
+  }
+
+  /// Unfinished titles from the other playlists, newest first, so the home
+  /// page can carry on what was started there.
+  List<PeerProgress> continueInOtherPlaylists({int perPlaylist = 12, int limit = 20}) {
+    final all = _readPeers((a, d) {
+      final catalog = CatalogRepo(d);
+      return [
+        for (final e in ProgressRepo(d).continueWatching(limit: perPlaylist))
+          if ((e.kind == 'movie'
+                  ? catalog.item(MediaKind.movie, e.itemId)
+                  : e.seriesId == null
+                      ? null
+                      : catalog.item(MediaKind.series, e.seriesId!))
+              case final m?)
+            PeerProgress(a, e, m),
+      ];
+    })
+      ..sort((x, y) => y.entry.updatedAt.compareTo(x.entry.updatedAt));
+    return dedupePeers(all, (p) => p.item).take(limit).toList();
+  }
+
+  /// The newest series and movies in the other playlists that the active
+  /// playlist doesn't have.
+  List<PeerResult> newInOtherPlaylists({int perKind = 40, int limit = 30}) {
+    final all = _readPeers((a, d) {
+      final catalog = CatalogRepo(d);
+      return [
+        for (final kind in [MediaKind.series, MediaKind.movie])
+          for (final m in catalog.recent(kind, limit: perKind)) PeerResult(a, m),
+      ];
+    })
+      ..sort((x, y) => y.item.added.compareTo(x.item.added));
+    return dedupePeers(all.where((r) => !hasHere(r.item)), (r) => r.item).take(limit).toList();
+  }
+
+  /// Makes [p]'s playlist the active one, then resumes where it stopped.
+  Future<void> resumeFromPlaylist(
+      PeerProgress p, Future<void> Function(BuildContext, ProgressEntry) resume) async {
+    await switchAccount(p.account.id);
+    if (activeAccount?.id != p.account.id) return;
+    final ctx = navigatorKey.currentContext;
+    if (ctx != null && ctx.mounted) await resume(ctx, p.entry);
   }
 
   /// Makes [account] the active playlist, then opens [item] from it.
@@ -795,6 +850,24 @@ class PeerResult {
   final AccountInfo account;
   final MediaItem item;
   const PeerResult(this.account, this.item);
+}
+
+/// An unfinished title in a saved playlist other than the active one.
+class PeerProgress {
+  final AccountInfo account;
+  final ProgressEntry entry;
+  final MediaItem item;
+  const PeerProgress(this.account, this.entry, this.item);
+}
+
+/// Keeps the first of each title (same kind, title and year), so a show
+/// that two other playlists both carry shows up once.
+List<T> dedupePeers<T>(Iterable<T> rows, MediaItem Function(T) itemOf) {
+  final seen = <String>{};
+  return [
+    for (final r in rows)
+      if (seen.add('${itemOf(r).kind.key}|${itemOf(r).dedupeKey}')) r,
+  ];
 }
 
 /// Hits from the other playlists that are not already in [local]: movies
