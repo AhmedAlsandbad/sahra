@@ -366,7 +366,10 @@ class _PosterCardState extends State<PosterCard> {
                 child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: widget.decodeWidth, fallbackText: item.title),
+                  NetImage(item.image,
+                      decodeWidth: widget.decodeWidth,
+                      fallbackText: item.title,
+                      fallback: TmdbPosterFallback(item: item, decodeWidth: widget.decodeWidth)),
                   const Positioned.fill(
                     child: IgnorePointer(
                       child: DecoratedBox(
@@ -1104,6 +1107,59 @@ class LiveNowCard extends StatelessWidget {
             ),
         ]),
       ),
+    );
+  }
+}
+
+/// Shown when a playlist poster is missing or fails to load: the TMDB
+/// poster for the title when a TMDB key is set, else the plain "no
+/// artwork" card. Lookups are cached for a week, misses included.
+class TmdbPosterFallback extends StatefulWidget {
+  final MediaItem item;
+  final double decodeWidth;
+  const TmdbPosterFallback({super.key, required this.item, required this.decodeWidth});
+
+  @override
+  State<TmdbPosterFallback> createState() => _TmdbPosterFallbackState();
+}
+
+class _TmdbPosterFallbackState extends State<TmdbPosterFallback> {
+  // One lookup per title per run, shared across cards and rebuilds.
+  static final Map<String, Future<String?>> _lookups = {};
+  Future<String?>? _poster;
+
+  @override
+  void initState() {
+    super.initState();
+    final app = AppState.instance;
+    final it = widget.item;
+    if (it.kind == MediaKind.live || !app.tmdb.enabled) return;
+    final key = '${it.kind.key}:${it.id}:${app.locale.languageCode}';
+    _poster = _lookups[key] ??= app.tmdb
+        .fetch(
+          type: it.kind == MediaKind.series ? 'tv' : 'movie',
+          // Own cache key: a miss here must not hide art on the details page.
+          cacheKey: 'poster:${it.kind.key}:${it.id}',
+          tmdbId: it.tmdb,
+          title: it.title,
+          year: it.year,
+          language: app.locale.languageCode,
+        )
+        .then((info) => info?.poster);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plain = NetImage(null, fallbackText: widget.item.title);
+    final f = _poster;
+    if (f == null) return plain;
+    return FutureBuilder<String?>(
+      future: f,
+      builder: (context, snap) {
+        final url = snap.data;
+        if (url == null) return plain;
+        return NetImage(url, decodeWidth: widget.decodeWidth, fallbackText: widget.item.title);
+      },
     );
   }
 }
