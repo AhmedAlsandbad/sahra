@@ -237,6 +237,11 @@ class PosterCard extends StatefulWidget {
   /// the usual slots without decoding a 2x bitmap. Pass a larger value only
   /// where a card is genuinely displayed wider than this.
   final double decodeWidth;
+
+  /// The item belongs to another saved playlist, so its id means nothing
+  /// in the active one: no My List button or genre/watched lookups, and
+  /// Play goes through [onTap] (which switches playlists first).
+  final bool otherPlaylist;
   PosterCard(
       {super.key,
       required this.item,
@@ -244,7 +249,8 @@ class PosterCard extends StatefulWidget {
       this.progress,
       this.badge,
       this.watched,
-      this.decodeWidth = 170});
+      this.decodeWidth = 170,
+      this.otherPlaylist = false});
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -261,8 +267,13 @@ class _PosterCardState extends State<PosterCard> {
   void _loadHoverData() {
     if (_inMyList != null) return;
     final app = AppState.instance;
-    _inMyList = isInMyList(item);
-    _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
+    if (widget.otherPlaylist) {
+      _inMyList = false;
+      _genre = item.genre;
+    } else {
+      _inMyList = isInMyList(item);
+      _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
+    }
     if (mounted) setState(() {});
   }
 
@@ -296,16 +307,18 @@ class _PosterCardState extends State<PosterCard> {
                   icon: Icons.play_arrow_rounded,
                   tooltip: s.play,
                   filled: true,
-                  onPressed: () => playPosterItem(context, item),
+                  onPressed: widget.otherPlaylist ? widget.onTap : () => playPosterItem(context, item),
                 ),
-                const SizedBox(width: 6),
-                _RoundAction(
-                  icon: (_inMyList ?? false) ? Icons.check_rounded : Icons.add_rounded,
-                  tooltip: (_inMyList ?? false)
-                      ? (s.ar ? 'شيل من قائمتي' : 'Remove from My List')
-                      : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
-                  onPressed: () => setState(() => _inMyList = togglePosterMyList(item)),
-                ),
+                if (!widget.otherPlaylist) ...[
+                  const SizedBox(width: 6),
+                  _RoundAction(
+                    icon: (_inMyList ?? false) ? Icons.check_rounded : Icons.add_rounded,
+                    tooltip: (_inMyList ?? false)
+                        ? (s.ar ? 'شيل من قائمتي' : 'Remove from My List')
+                        : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
+                    onPressed: () => setState(() => _inMyList = togglePosterMyList(item)),
+                  ),
+                ],
                 const Spacer(),
                 _RoundAction(
                   icon: Icons.info_outline_rounded,
@@ -340,8 +353,8 @@ class _PosterCardState extends State<PosterCard> {
       children: [
         Expanded(
           child: GestureDetector(
-            onSecondaryTapUp: (d) => showItemMenu(context, d.globalPosition, item),
-            onLongPressStart: (d) => showItemMenu(context, d.globalPosition, item),
+            onSecondaryTapUp: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
+            onLongPressStart: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             child: Hoverable(
             onTap: widget.onTap,
             radius: radius,
@@ -369,7 +382,7 @@ class _PosterCardState extends State<PosterCard> {
                     ),
                   ),
                   if (item.kind == MediaKind.movie &&
-                      (widget.watched ?? AppState.instance.watchedMovieIds.contains(item.id)))
+                      (widget.watched ?? (!widget.otherPlaylist && AppState.instance.watchedMovieIds.contains(item.id))))
                     PositionedDirectional(
                       top: 8,
                       end: 8,
@@ -389,7 +402,7 @@ class _PosterCardState extends State<PosterCard> {
                     PositionedDirectional(
                       top: item.kind == MediaKind.movie &&
                               (widget.watched ??
-                                  AppState.instance.watchedMovieIds.contains(item.id))
+                                  (!widget.otherPlaylist && AppState.instance.watchedMovieIds.contains(item.id)))
                           ? 48
                           : 8,
                       end: 8,
