@@ -31,6 +31,15 @@ class Db {
     return Db._(d, path);
   }
 
+  /// Read-only connection to another playlist's database, for searching
+  /// it without making it the active one. Never writes or migrates.
+  static Db openReader(String path) {
+    final d = sqlite3.open(path, mode: OpenMode.readOnly);
+    d.execute('PRAGMA busy_timeout=10000');
+    d.execute('PRAGMA query_only=1');
+    return Db._(d, path);
+  }
+
   static void configure(Database d) {
     d.execute('PRAGMA journal_mode=WAL');
     d.execute('PRAGMA synchronous=NORMAL');

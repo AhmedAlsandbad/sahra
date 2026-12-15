@@ -120,6 +120,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late bool _subBox = app.db.getKv('sub_back') == '1';
   late String _subColor = app.db.getKv('sub_color') == 'yellow' ? 'yellow' : 'white';
   late int _subPos = (int.tryParse(app.db.getKv('sub_pos') ?? '') ?? 100).clamp(60, 100);
+  // Night mode: evens out loud and quiet parts (mpv dynaudnorm filter).
+  late bool _nightAudio = app.db.getKv('audio_night') == '1';
+  // Deinterlace for 1080i/576i live channels that show comb lines on motion.
+  late bool _deinterlace = app.db.getKv('deinterlace') == '1';
+  // Hand-marked credits start for this show, as time before the end.
+  int? _creditsLeftMs;
   double _subDelay = 0;
   double _audioDelay = 0;
   Offset _lastMouse = Offset.zero;
@@ -360,6 +366,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         'sub-back-color': '0.0/0.0/0.0/0.62',
         'sub-shadow-offset': '0',
       },
+      if (_nightAudio) 'af': nightAudioFilter,
+      if (_deinterlace) 'deinterlace': 'yes',
     };
     try {
       if (_volume <= 100) await player.setVolume(_volume);
@@ -777,6 +785,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
     _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
     _creditsStartMs = null;
+    _creditsLeftMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('credits_left:${r.seriesId}') ?? '');
     _chapters = const [];
     _vodError = null;
     // Remembered playback speed per series (or per movie).
@@ -1065,6 +1074,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
 
     final dur = player.state.duration.inMilliseconds;
+    // Credits start marked by hand for this show: stored as time before the
+    // end, since episode lengths differ. Chapter data (set later) wins.
+    final left = _creditsLeftMs;
+    if (_creditsStartMs == null && left != null && dur > left + 60000) {
+      _creditsStartMs = dur - left;
+    }
     final intro = _introEndMs;
     // Skip-intro only with known timing (chapter/learned). We no longer
     // guess "+85s" for the first five minutes: a wrong jump is worse
@@ -1098,6 +1113,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _introEndMs = endMs;
     app.db.setKv('intro_start:$sid', '$startMs');
     app.db.setKv('intro:$sid', '$endMs');
+  }
+
+  /// Manual intro / credits marks for this show (Picture & sound panel),
+  /// for releases without chapters. They apply to every episode.
+  void _markIntro({required bool start}) {
+    final sid = current.seriesId;
+    if (sid == null) return;
+    final pos = player.state.position.inMilliseconds;
+    final ar = S.of(context).ar;
+    if (start) {
+      _introStartMs = pos;
+      app.db.setKv('intro_start:$sid', '$pos');
+      if (_introEndMs != null && _introEndMs! <= pos) {
+        _introEndMs = null;
+        app.db.setKv('intro:$sid', null);
+      }
+      _flash(ar ? 'اتحددت بداية المقدمة' : 'Intro start set');
+    } else {
+      final from = _introStartMs ?? 0;
+      if (pos <= from) {
+        _flash(ar ? 'نهاية المقدمة لازم تبقى بعد بدايتها' : 'Intro end must come after its start');
+        return;
+      }
+      _introStartMs = from;
+      _introEndMs = pos;
+      app.db.setKv('intro_start:$sid', '$from');
+      app.db.setKv('intro:$sid', '$pos');
+      _flash(ar ? 'اتحددت نهاية المقدمة لكل الحلقات' : 'Intro end set for every episode');
+    }
+    setState(() {});
+  }
+
+  void _markCredits() {
+    final sid = current.seriesId;
+    final dur = player.state.duration.inMilliseconds;
+    final pos = player.state.position.inMilliseconds;
+    if (sid == null || dur <= 0 || pos >= dur) return;
+    _creditsLeftMs = dur - pos;
+    _creditsStartMs = pos;
+    app.db.setKv('credits_left:$sid', '${dur - pos}');
+    _flash(S.of(context).ar ? 'اتحددت بداية التتر' : 'Credits start set');
+    setState(() {});
+  }
+
+  void _clearMarks() {
+    final sid = current.seriesId;
+    if (sid == null) return;
+    for (final k in ['intro_start:$sid', 'intro:$sid', 'credits_left:$sid']) {
+      app.db.setKv(k, null);
+    }
+    _introStartMs = null;
+    _introEndMs = null;
+    _creditsLeftMs = null;
+    _creditsStartMs = null;
+    _flash(S.of(context).ar ? 'اتمسح تحديد المقدمة والتتر' : 'Intro and credits marks cleared');
+    setState(() {});
   }
 
   Future<void> _skipIntro() async {
@@ -2210,6 +2281,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await _setSubProperty('sub-delay', _subDelay.toStringAsFixed(1));
   }
 
+  Future<void> _setNightAudio(bool on) async {
+    _nightAudio = on;
+    app.db.setKv('audio_night', on ? '1' : null);
+    await _setSubProperty('af', on ? nightAudioFilter : '');
+    _flash(on
+        ? (S.of(context).ar ? 'الوضع الليلي شغال' : 'Night mode on')
+        : (S.of(context).ar ? 'الوضع الليلي مقفول' : 'Night mode off'));
+  }
+
+  Future<void> _setDeinterlace(bool on) async {
+    _deinterlace = on;
+    app.db.setKv('deinterlace', on ? '1' : null);
+    await _setSubProperty('deinterlace', on ? 'yes' : 'no');
+  }
+
   Future<void> _setAudioDelay(double v) async {
     _audioDelay = double.parse(v.clamp(-3.0, 3.0).toStringAsFixed(1));
     try {
@@ -2695,6 +2781,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         } : null,
                         audioDelay: _audioDelay,
                         onAudioDelay: _setAudioDelay,
+                        player: player,
+                        nightAudio: _nightAudio,
+                        onNightAudio: _setNightAudio,
+                        deinterlace: _deinterlace,
+                        onDeinterlace: _setDeinterlace,
+                        onMarkIntroStart: current.isEpisode && current.seriesId != null
+                            ? () => _markIntro(start: true) : null,
+                        onMarkIntroEnd: current.isEpisode && current.seriesId != null
+                            ? () => _markIntro(start: false) : null,
+                        onMarkCredits: current.isEpisode && current.seriesId != null ? _markCredits : null,
+                        onClearMarks: current.isEpisode && current.seriesId != null &&
+                                (_introEndMs != null || _creditsLeftMs != null)
+                            ? _clearMarks : null,
                         sleepMinutes: _sleepMinutes,
                         onSleepTimer: _setSleepTimer,
                         onCopyStreamUrl: _copyStreamUrl,
@@ -4346,6 +4445,15 @@ class _ControlsPanel extends StatelessWidget {
   final VoidCallback? onPictureInPicture;
   final double audioDelay;
   final ValueChanged<double> onAudioDelay;
+  final Player player;
+  final bool nightAudio;
+  final ValueChanged<bool> onNightAudio;
+  final bool deinterlace;
+  final ValueChanged<bool> onDeinterlace;
+  final VoidCallback? onMarkIntroStart;
+  final VoidCallback? onMarkIntroEnd;
+  final VoidCallback? onMarkCredits;
+  final VoidCallback? onClearMarks;
   final int sleepMinutes;
   final ValueChanged<int> onSleepTimer;
   final VoidCallback onCopyStreamUrl;
@@ -4357,6 +4465,15 @@ class _ControlsPanel extends StatelessWidget {
     required this.onPictureInPicture,
     required this.audioDelay,
     required this.onAudioDelay,
+    required this.player,
+    required this.nightAudio,
+    required this.onNightAudio,
+    required this.deinterlace,
+    required this.onDeinterlace,
+    this.onMarkIntroStart,
+    this.onMarkIntroEnd,
+    this.onMarkCredits,
+    this.onClearMarks,
     required this.sleepMinutes,
     required this.onSleepTimer,
     required this.onCopyStreamUrl,
@@ -4447,6 +4564,23 @@ class _ControlsPanel extends StatelessWidget {
               ),
               SizedBox(width: 38, child: Text('${brightness.round()}')),
             ]),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.nights_stay_rounded),
+              title: Text(ar ? 'الوضع الليلي' : 'Night mode'),
+              subtitle: Text(ar ? 'يوطّي الأصوات العالية ويعلّي الكلام الواطي' : 'Evens out loud scenes and quiet dialogue'),
+              value: nightAudio,
+              onChanged: onNightAudio,
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.blur_linear_rounded),
+              title: Text(ar ? 'تنعيم القنوات المتقطعة' : 'Deinterlace'),
+              subtitle: Text(ar ? 'لو الصورة فيها خطوط وقت الحركة' : 'For channels that show lines on motion'),
+              value: deinterlace,
+              onChanged: onDeinterlace,
+            ),
+            _AudioOutputPicker(player: player, ar: ar),
             label(ar ? 'تأخير الصوت (لو الصوت مش مظبوط مع الصورة)' : 'Audio delay (lip-sync)'),
             Row(children: [
               IconButton(onPressed: () => onAudioDelay(audioDelay - 0.1), icon: const Icon(Icons.remove_rounded)),
@@ -4459,6 +4593,32 @@ class _ControlsPanel extends StatelessWidget {
               IconButton(onPressed: () => onAudioDelay(audioDelay + 0.1), icon: const Icon(Icons.add_rounded)),
               TextButton(onPressed: () => onAudioDelay(0), child: Text(ar ? 'صفر' : 'Reset')),
             ]),
+            if (onMarkIntroEnd != null) ...[
+              label(ar ? 'تحديد المقدمة والتتر (لكل حلقات المسلسل)' : 'Mark intro & credits (whole show)'),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                ActionChip(
+                  avatar: const Icon(Icons.first_page_rounded, size: 18),
+                  label: Text(ar ? 'المقدمة بتبدأ هنا' : 'Intro starts here'),
+                  onPressed: onMarkIntroStart,
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.last_page_rounded, size: 18),
+                  label: Text(ar ? 'المقدمة بتخلص هنا' : 'Intro ends here'),
+                  onPressed: onMarkIntroEnd,
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.subtitles_off_rounded, size: 18),
+                  label: Text(ar ? 'التتر بيبدأ هنا' : 'Credits start here'),
+                  onPressed: onMarkCredits,
+                ),
+                if (onClearMarks != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: Text(ar ? 'امسح التحديد' : 'Clear marks'),
+                    onPressed: onClearMarks,
+                  ),
+              ]),
+            ],
             label(ar ? 'مؤقت النوم' : 'Sleep timer'),
             Wrap(spacing: 6, children: [
               for (final m in const [0, 15, 30, 45, 60])
@@ -4477,6 +4637,59 @@ class _ControlsPanel extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Speaker / headphones picker (AirPods, HDMI, external DAC...). Hidden
+/// when mpv reports only the automatic device.
+class _AudioOutputPicker extends StatelessWidget {
+  final Player player;
+  final bool ar;
+  const _AudioOutputPicker({required this.player, required this.ar});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<AudioDevice>>(
+      stream: player.stream.audioDevices,
+      initialData: player.state.audioDevices,
+      builder: (context, snap) {
+        final devices = (snap.data ?? const <AudioDevice>[]).where((d) => d.name != 'auto').toList();
+        if (devices.length < 2) return const SizedBox.shrink();
+        return StreamBuilder<AudioDevice>(
+          stream: player.stream.audioDevice,
+          initialData: player.state.audioDevice,
+          builder: (context, cur) {
+            final current = cur.data?.name ?? 'auto';
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.speaker_rounded),
+              title: Text(ar ? 'طلّع الصوت من' : 'Play sound on'),
+              trailing: DropdownButton<String>(
+                value: devices.any((d) => d.name == current) ? current : 'auto',
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(value: 'auto', child: Text(ar ? 'تلقائي' : 'Automatic')),
+                  for (final d in devices)
+                    DropdownMenuItem(
+                      value: d.name,
+                      child: SizedBox(
+                        width: 140,
+                        child: Text(audioDeviceLabel(d), overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                ],
+                onChanged: (name) {
+                  if (name == null) return;
+                  player.setAudioDevice(name == 'auto'
+                      ? AudioDevice.auto()
+                      : devices.firstWhere((d) => d.name == name));
+                },
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -4842,4 +5055,17 @@ int? matchTrack(List<({String id, String? title, String? language})> tracks,
   }
   if (ti != null) return find((t) => norm(t.title) == ti);
   return null;
+}
+
+/// mpv audio filter for night mode: dynamic normalisation (cheap, no
+/// look-ahead latency worth noticing) so explosions and whispers sit closer.
+const String nightAudioFilter = 'lavfi=[dynaudnorm=f=250:g=15:p=0.9]';
+
+/// Readable name for an mpv audio device: its description, without mpv's
+/// backend prefix ("coreaudio/...") when there is no description.
+String audioDeviceLabel(AudioDevice d) {
+  final desc = d.description.trim();
+  if (desc.isNotEmpty) return desc;
+  final slash = d.name.indexOf('/');
+  return slash >= 0 ? d.name.substring(slash + 1) : d.name;
 }
