@@ -237,6 +237,11 @@ class PosterCard extends StatefulWidget {
   /// the usual slots without decoding a 2x bitmap. Pass a larger value only
   /// where a card is genuinely displayed wider than this.
   final double decodeWidth;
+
+  /// The item belongs to another saved playlist, so its id means nothing
+  /// in the active one: no My List button or genre/watched lookups, and
+  /// Play goes through [onTap] (which switches playlists first).
+  final bool otherPlaylist;
   PosterCard(
       {super.key,
       required this.item,
@@ -244,7 +249,8 @@ class PosterCard extends StatefulWidget {
       this.progress,
       this.badge,
       this.watched,
-      this.decodeWidth = 170});
+      this.decodeWidth = 170,
+      this.otherPlaylist = false});
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -261,8 +267,13 @@ class _PosterCardState extends State<PosterCard> {
   void _loadHoverData() {
     if (_inMyList != null) return;
     final app = AppState.instance;
-    _inMyList = isInMyList(item);
-    _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
+    if (widget.otherPlaylist) {
+      _inMyList = false;
+      _genre = item.genre;
+    } else {
+      _inMyList = isInMyList(item);
+      _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
+    }
     if (mounted) setState(() {});
   }
 
@@ -296,16 +307,18 @@ class _PosterCardState extends State<PosterCard> {
                   icon: Icons.play_arrow_rounded,
                   tooltip: s.play,
                   filled: true,
-                  onPressed: () => playPosterItem(context, item),
+                  onPressed: widget.otherPlaylist ? widget.onTap : () => playPosterItem(context, item),
                 ),
-                const SizedBox(width: 6),
-                _RoundAction(
-                  icon: (_inMyList ?? false) ? Icons.check_rounded : Icons.add_rounded,
-                  tooltip: (_inMyList ?? false)
-                      ? (s.ar ? 'شيل من قائمتي' : 'Remove from My List')
-                      : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
-                  onPressed: () => setState(() => _inMyList = togglePosterMyList(item)),
-                ),
+                if (!widget.otherPlaylist) ...[
+                  const SizedBox(width: 6),
+                  _RoundAction(
+                    icon: (_inMyList ?? false) ? Icons.check_rounded : Icons.add_rounded,
+                    tooltip: (_inMyList ?? false)
+                        ? (s.ar ? 'شيل من قائمتي' : 'Remove from My List')
+                        : (s.ar ? 'أضف لقائمتي' : 'Add to My List'),
+                    onPressed: () => setState(() => _inMyList = togglePosterMyList(item)),
+                  ),
+                ],
                 const Spacer(),
                 _RoundAction(
                   icon: Icons.info_outline_rounded,
@@ -340,8 +353,8 @@ class _PosterCardState extends State<PosterCard> {
       children: [
         Expanded(
           child: GestureDetector(
-            onSecondaryTapUp: (d) => showItemMenu(context, d.globalPosition, item),
-            onLongPressStart: (d) => showItemMenu(context, d.globalPosition, item),
+            onSecondaryTapUp: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
+            onLongPressStart: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             child: Hoverable(
             onTap: widget.onTap,
             radius: radius,
@@ -353,7 +366,10 @@ class _PosterCardState extends State<PosterCard> {
                 child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  NetImage(item.image, decodeWidth: widget.decodeWidth, fallbackText: item.title),
+                  NetImage(item.image,
+                      decodeWidth: widget.decodeWidth,
+                      fallbackText: item.title,
+                      fallback: TmdbPosterFallback(item: item, decodeWidth: widget.decodeWidth)),
                   const Positioned.fill(
                     child: IgnorePointer(
                       child: DecoratedBox(
@@ -369,7 +385,7 @@ class _PosterCardState extends State<PosterCard> {
                     ),
                   ),
                   if (item.kind == MediaKind.movie &&
-                      (widget.watched ?? AppState.instance.watchedMovieIds.contains(item.id)))
+                      (widget.watched ?? (!widget.otherPlaylist && AppState.instance.watchedMovieIds.contains(item.id))))
                     PositionedDirectional(
                       top: 8,
                       end: 8,
@@ -389,7 +405,7 @@ class _PosterCardState extends State<PosterCard> {
                     PositionedDirectional(
                       top: item.kind == MediaKind.movie &&
                               (widget.watched ??
-                                  AppState.instance.watchedMovieIds.contains(item.id))
+                                  (!widget.otherPlaylist && AppState.instance.watchedMovieIds.contains(item.id)))
                           ? 48
                           : 8,
                       end: 8,
@@ -1091,6 +1107,59 @@ class LiveNowCard extends StatelessWidget {
             ),
         ]),
       ),
+    );
+  }
+}
+
+/// Shown when a playlist poster is missing or fails to load: the TMDB
+/// poster for the title when a TMDB key is set, else the plain "no
+/// artwork" card. Lookups are cached for a week, misses included.
+class TmdbPosterFallback extends StatefulWidget {
+  final MediaItem item;
+  final double decodeWidth;
+  const TmdbPosterFallback({super.key, required this.item, required this.decodeWidth});
+
+  @override
+  State<TmdbPosterFallback> createState() => _TmdbPosterFallbackState();
+}
+
+class _TmdbPosterFallbackState extends State<TmdbPosterFallback> {
+  // One lookup per title per run, shared across cards and rebuilds.
+  static final Map<String, Future<String?>> _lookups = {};
+  Future<String?>? _poster;
+
+  @override
+  void initState() {
+    super.initState();
+    final app = AppState.instance;
+    final it = widget.item;
+    if (it.kind == MediaKind.live || !app.tmdb.enabled) return;
+    final key = '${it.kind.key}:${it.id}:${app.locale.languageCode}';
+    _poster = _lookups[key] ??= app.tmdb
+        .fetch(
+          type: it.kind == MediaKind.series ? 'tv' : 'movie',
+          // Own cache key: a miss here must not hide art on the details page.
+          cacheKey: 'poster:${it.kind.key}:${it.id}',
+          tmdbId: it.tmdb,
+          title: it.title,
+          year: it.year,
+          language: app.locale.languageCode,
+        )
+        .then((info) => info?.poster);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plain = NetImage(null, fallbackText: widget.item.title);
+    final f = _poster;
+    if (f == null) return plain;
+    return FutureBuilder<String?>(
+      future: f,
+      builder: (context, snap) {
+        final url = snap.data;
+        if (url == null) return plain;
+        return NetImage(url, decodeWidth: widget.decodeWidth, fallbackText: widget.item.title);
+      },
     );
   }
 }
