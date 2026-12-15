@@ -13,6 +13,7 @@ import '../core/normalize.dart' show extractYear, dedupeKeyOf, displayTitle, nor
 import '../core/smart_names.dart';
 import '../core/theme.dart';
 import '../data/accounts.dart';
+import '../data/backup.dart';
 import '../data/catalog_repo.dart';
 import '../data/catalog_sync.dart';
 import '../data/epg_repo.dart';
@@ -763,6 +764,57 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void bumpProgress() => progressTick.value++;
+
+  /// Runs [use] on every saved playlist's database: the open one for the
+  /// active playlist, a short-lived connection for the others.
+  T _withPlaylistDbs<T>(T Function(List<(AccountInfo, Db)>) use) {
+    final opened = <Db>[];
+    final pairs = <(AccountInfo, Db)>[];
+    try {
+      for (final a in accounts.accounts) {
+        if (a.id == activeAccount?.id) {
+          pairs.add((a, db));
+          continue;
+        }
+        final path = accounts.dbPath(a.id);
+        if (!File(path).existsSync()) continue;
+        final d = Db.open(path);
+        opened.add(d);
+        pairs.add((a, d));
+      }
+      return use(pairs);
+    } finally {
+      for (final d in opened) {
+        try {
+          d.raw.dispose();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Settings, favourites and progress for every playlist, without
+  /// passwords or tokens (see backup.dart).
+  Map<String, dynamic> makeBackup() =>
+      _withPlaylistDbs((pairs) => buildBackup(global: accounts.global, playlists: pairs));
+
+  /// Restores a backup and applies it at once. Throws [FormatException]
+  /// for a file that is not a Sahra backup.
+  RestoreReport restoreBackupFile(Map<String, dynamic> json) {
+    final report = _withPlaylistDbs((pairs) {
+      final byId = {for (final (a, d) in pairs) a.id: d};
+      return restoreBackup(json,
+          global: accounts.global,
+          saved: [for (final (a, _) in pairs) a],
+          open: (a) => byId[a.id]!);
+    });
+    locale = Locale(accounts.global.getKv('locale') ?? locale.languageCode);
+    SmartNames.enabled = accounts.global.getKv('smart_names') != '0';
+    _applyTheme();
+    catalogTick.value++;
+    bumpProgress();
+    notifyListeners();
+    return report;
+  }
 
   Set<int> _watchedMovieIds = const {};
   int _watchedMovieIdsKey = -1;
