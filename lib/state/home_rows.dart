@@ -4,16 +4,16 @@ import 'app_state.dart';
 
 /// Home rows the user can show / hide / reorder.
 class HomeRows {
-  static const builtIns = ['continue', 'live_now', 'recent_channels', 'trakt_watchlist', 'watching', 'because', 'multiviews', 'mylist', 'top10', 'new_series', 'new_movies', 'top_rated'];
+  static const builtIns = ['continue', 'peer_continue', 'live_now', 'recent_channels', 'trakt_watchlist', 'watching', 'because', 'multiviews', 'mylist', 'top10', 'new_series', 'new_movies', 'peer_new', 'top_rated'];
 
   /// Rows added after people had already customised their home. They are
   /// slotted in once (each hides itself while it has nothing to show), and
   /// stay removed if the user takes them out again.
-  static const lateAdditions = ['because', 'multiviews'];
+  static const lateAdditions = ['because', 'multiviews', 'peer_continue', 'peer_new'];
 
   static List<String> defaults(AppState app) {
     final hidden = app.prefs.hiddenSections;
-    final out = ['continue', 'live_now', 'watching', 'because', 'multiviews', 'mylist', 'trakt_watchlist', 'top10', 'new_series', 'new_movies'];
+    final out = ['continue', 'peer_continue', 'live_now', 'watching', 'because', 'multiviews', 'mylist', 'trakt_watchlist', 'top10', 'new_series', 'new_movies', 'peer_new'];
     for (final kind in [MediaKind.series, MediaKind.movie]) {
       var n = 0;
       for (final c in app.catalog.categories(kind)) {
@@ -83,6 +83,10 @@ class HomeRows {
         return s.ar ? 'مشاهدة متعددة محفوظة' : 'Saved multiviews';
       case 'top_rated':
         return s.topRated;
+      case 'peer_continue':
+        return s.ar ? 'كمّل من بلايليستاتك التانية' : 'Continue from your other playlists';
+      case 'peer_new':
+        return s.ar ? 'جديد في بلايليستاتك التانية' : 'New in your other playlists';
     }
     final c = parseCat(id);
     if (c == null) return id;
