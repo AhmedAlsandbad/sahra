@@ -217,17 +217,38 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            RELEASE_NOTES.md
+            pubspec.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Write release notes
+        id: notes
+        env:
+          MAC_OK: ${{ needs.macos.result == 'success' }}
+        run: |
+          version=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            [ -f RELEASE_NOTES.md ] && { cat RELEASE_NOTES.md; echo; }
+            echo "**Install**"
+            echo "- Windows: run Sahra-Setup.exe (no admin needed). Portable: unzip Sahra-Windows-portable.zip and run sahra.exe."
+            if [ "$MAC_OK" = "true" ]; then
+              echo "- macOS (Apple Silicon, M1 or newer): open Sahra-macOS-arm64.dmg and drag Sahra.app to Applications. (Sahra-macOS-arm64.zip is also available.)"
+              echo "- macOS (Intel): open Sahra-macOS-intel.dmg and drag Sahra.app to Applications. (Sahra-macOS-intel.zip is also available.)"
+              echo "- macOS first launch: the app is not notarized, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click \"Open Anyway\". Or run in Terminal: \`xattr -dr com.apple.quarantine /Applications/Sahra.app\`"
+            fi
+            echo
+            echo "Built from ${{ github.sha }}."
+          } > notes.md
+
       - name: Publish completed release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Sahra build ${{ github.run_number }}
+          name: Sahra ${{ steps.notes.outputs.version }} (build ${{ github.run_number }})
           draft: false
           make_latest: true
-          body: |
-            Automatic build from ${{ github.sha }}.
-            - Windows: run Sahra-Setup.exe (no admin needed).
-            - Windows (portable): unzip Sahra-Windows-portable.zip and run sahra.exe.
-            ${{ needs.macos.result == 'success' && '- macOS (Apple Silicon, M1 or newer): open Sahra-macOS-arm64.dmg and drag Sahra.app to Applications. (Sahra-macOS-arm64.zip is also available.)' || '' }}
-            ${{ needs.macos.result == 'success' && '- macOS (Intel): open Sahra-macOS-intel.dmg and drag Sahra.app to Applications. (Sahra-macOS-intel.zip is also available.)' || '' }}
-            ${{ needs.macos.result == 'success' && '- macOS first launch: the app is not notarized, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click "Open Anyway". Or run in Terminal: `xattr -dr com.apple.quarantine /Applications/Sahra.app`' || '' }}
+          body_path: notes.md
