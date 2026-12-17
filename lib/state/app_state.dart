@@ -292,6 +292,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<PeerResult> searchOtherPlaylists(String query, {int perPlaylist = 60}) => _readPeers(
       (a, d) => [for (final m in CatalogRepo(d).search(query, limit: perPlaylist)) PeerResult(a, m)]);
 
+  /// The same movie or show (title + year) in another saved playlist, for
+  /// when the active playlist cannot load it.
+  PeerResult? sameTitleElsewhere(MediaItem item) {
+    for (final r in _readPeers((a, d) {
+      final m = sameTitle(CatalogRepo(d).search(item.name, limit: 60, kind: item.kind),
+          kind: item.kind, title: item.name, year: item.year);
+      return [if (m != null) PeerResult(a, m)];
+    })) {
+      return r;
+    }
+    return null;
+  }
+
   /// Whether the active playlist has this movie or series (same title and
   /// year), so a row from the other playlists can leave it out.
   bool hasHere(MediaItem m) {

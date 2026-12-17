@@ -67,6 +67,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   bool _tmdbLoading = true;
   bool _loadFailed = false;
   SeriesLoadFailure? _loadIssue;
+  PeerResult? _elsewhere;
   int? _season;
   final Map<int, Map<int, ({String? still, String? name, String? overview})>> _stills = {};
 
@@ -170,10 +171,22 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
   };
 
   Future<void> _load() async {
-    setState(() { _loading = true; _loadFailed = false; _loadIssue = null; });
+    setState(() { _loading = true; _loadFailed = false; _loadIssue = null; _elsewhere = null; });
+    // Panels often fail one request under load: one quiet retry before
+    // showing an error.
+    Future<Map<String, dynamic>> fetch() async {
+      try {
+        return await app.api.seriesInfo(widget.item.id);
+      } catch (error) {
+        final kind = classifySeriesLoadFailure(error);
+        if (kind == SeriesLoadFailure.invalidResponse) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        return app.api.seriesInfo(widget.item.id);
+      }
+    }
     try {
       final d = await app.catalog
-          .details('series:${widget.item.id}', () => app.api.seriesInfo(widget.item.id),
+          .details('series:${widget.item.id}', fetch,
               maxAge: const Duration(hours: 6),
               cacheUsable: (cached) => parseEpisodes(cached).isNotEmpty);
       if (!mounted) return;
@@ -182,6 +195,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
       _loadFailed = true;
       _loadIssue = classifySeriesLoadFailure(error);
     }
+    if (_episodes.isEmpty) _elsewhere = app.sameTitleElsewhere(widget.item);
     if (!mounted) return;
     setState(() => _loading = false);
     _schedulePreview();
@@ -566,8 +580,17 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                                 : (s.ar ? 'المزود لم يرجع حلقات لهذا المسلسل.' : 'The provider returned no episodes for this series.'),
                               textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
                             const SizedBox(height: 12),
-                            OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded),
-                              label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
+                            Wrap(spacing: 12, runSpacing: 10, alignment: WrapAlignment.center, children: [
+                              if (_elsewhere case final r?)
+                                FilledButton.icon(
+                                  key: const ValueKey('series-open-elsewhere'),
+                                  onPressed: () => app.openFromPlaylist(r, openItem),
+                                  icon: const Icon(Icons.swap_horiz_rounded),
+                                  label: Text(s.ar ? 'شوفه من ${r.account.name}' : 'Watch from ${r.account.name}'),
+                                ),
+                              OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded),
+                                label: Text(s.ar ? 'إعادة المحاولة' : 'Try again')),
+                            ]),
                           ])),
                 )
               else if (eps.isEmpty)

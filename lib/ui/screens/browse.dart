@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/genres.dart';
 import '../../core/layout.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
@@ -383,7 +384,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
           const SizedBox(width: 8),
         ],
         for (final (name, _) in _genres) ...[
-          chip(name, f.genres.contains(name), () {
+          chip(genreLabel(name, ar: s.ar), f.genres.contains(name), () {
             final g = Set<String>.of(f.genres);
             g.contains(name) ? g.remove(name) : g.add(name);
             _applyFilters(f.copyWith(genres: g));

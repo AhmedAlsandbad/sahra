@@ -6,6 +6,7 @@ import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/epg_repo.dart';
+import '../../data/xmltv.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart';
@@ -184,7 +185,15 @@ class _GuideScreenState extends State<GuideScreen> {
     final acc = app.account;
     if (acc != null) {
       try {
-        await refreshEpgInBackground(app.db.path, acc, channels.map((c) => c.id).toList(), force: force);
+        final ids = channels.map((c) => c.id).toList();
+        await refreshEpgInBackground(app.db.path, acc, ids, force: force);
+        // Channels the panel's per-channel guide left empty: try its full
+        // XMLTV feed (and the playlist's extra XMLTV address).
+        final now = DateTime.now();
+        final have = app.epg.forChannels(ids, now, now.add(const Duration(days: 1)));
+        if (have.values.any((p) => p.isEmpty)) {
+          await fillFromXmltvInBackground(app.db.path, acc, force: force);
+        }
       } catch (_) {}
     }
     if (mounted && generation == _loadGeneration) {

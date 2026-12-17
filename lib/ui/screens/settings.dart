@@ -13,6 +13,7 @@ import '../../core/app_version.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import '../../data/epg_repo.dart';
+import '../../data/xmltv.dart';
 import '../../data/models.dart';
 import 'customize_home.dart';
 import 'manage_content.dart';
@@ -105,6 +106,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
+  late final _xmltvUrl = TextEditingController(text: app.db.getKv(xmltvUrlKey) ?? '');
   String _section = 'account';
   final _search = TextEditingController();
   String _query = '';
@@ -125,6 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _traktId.dispose();
     _tmdbKey.dispose();
     _osKey.dispose();
+    _xmltvUrl.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -755,6 +758,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : const Icon(Icons.refresh_rounded),
                   label: Text(s.ar ? 'تحديث الدليل دلوقتي' : 'Refresh guide now'),
                 ),
+                const SizedBox(height: 16),
+                _desc(s.ar
+                    ? 'لو مزوّدك مش بيبعت مواعيد لقنوات معيّنة، حط رابط دليل XMLTV تاني (ينفع ‎.xml أو ‎.xml.gz). سهرة بتطابق القنوات بالاسم وبتملّي الناقص بس.'
+                    : 'If your provider sends no times for some channels, add another XMLTV guide address (.xml or .xml.gz). Sahra matches channels by name and only fills the ones that are missing.'),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('xmltv-url'),
+                  controller: _xmltvUrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.url,
+                  decoration: InputDecoration(
+                    labelText: s.ar ? 'رابط دليل XMLTV إضافي' : 'Extra XMLTV guide address',
+                    hintText: 'https://…/guide.xml.gz',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                  ),
+                  onChanged: (v) => app.db.setKv(xmltvUrlKey, v.trim().isEmpty ? null : v.trim()),
+                ),
               ]),
               if (_section == 'guide') _card(s.ar ? 'التنبيهات والتذكيرات' : 'Alerts and reminders', [
                 SwitchListTile(
@@ -922,7 +942,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ('playback', 'التشغيل', 'Playback',
             'intro skip audio subtitles size preview مقدمة صوت ترجمة حجم معاينة تخطي',
             'تخطي المقدمة والصوت والترجمة والمعاينات', 'Intro skip, audio, subtitles and previews'),
-        ('guide', 'دليل البرامج (EPG)', 'TV guide (EPG)', 'epg guide programme times دليل برامج مواعيد',
+        ('guide', 'دليل البرامج (EPG)', 'TV guide (EPG)', 'epg guide programme times xmltv دليل برامج مواعيد',
             'مواعيد البرامج وتحديث الدليل', 'Programme times and guide refresh'),
         ('guide', 'التنبيهات والتذكيرات', 'Alerts and reminders',
             'alerts reminders notifications episodes تنبيه تذكير إشعار حلقات',
@@ -1064,6 +1084,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'DELETE FROM epg_fetch WHERE stream_id IN (${List.filled(ids.length, '?').join(',')})',
           ids);
       await refreshEpgInBackground(app.db.path, acc, ids);
+      await fillFromXmltvInBackground(app.db.path, acc, force: true);
+      app.epg.invalidateCache();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(s.ar ? 'تم تحديث دليل البرامج' : 'TV guide updated')));
