@@ -274,7 +274,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<T> _readPeers<T>(Iterable<T> Function(AccountInfo account, Db db) read) {
     final out = <T>[];
     for (final a in accounts.accounts) {
-      if (a.id == activeAccount?.id) continue;
+      if (a.id == activeAccount?.id || a.paused) continue;
       final path = accounts.dbPath(a.id);
       if (!File(path).existsSync()) continue;
       try {
@@ -377,7 +377,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (mk == MediaKind.series && (season == null || episode == null)) return null;
     final startedOn = activeAccount?.id;
     for (final a in accounts.accounts) {
-      if (a.id == startedOn || skip.contains(a.id)) continue;
+      if (a.id == startedOn || a.paused || skip.contains(a.id)) continue;
       final path = accounts.dbPath(a.id);
       if (!File(path).existsSync()) continue;
       MediaItem? match;
@@ -467,8 +467,37 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Switches to another saved playlist: closes players, swaps the
   /// database and reloads everything.
+  /// Pauses or resumes a playlist. Pausing the open one switches to the
+  /// next playlist that isn't paused; with none, nothing changes and this
+  /// returns false.
+  Future<bool> setPlaylistPaused(String id, bool paused) async {
+    final info = accounts.byId(id);
+    if (info == null || info.paused == paused) return info != null;
+    if (paused && activeAccount?.id == id) {
+      final next = accounts.accounts.where((a) => a.id != id && !a.paused).firstOrNull;
+      if (next == null) return false;
+      await accounts.update(info.copyWith(paused: true));
+      await switchAccount(next.id);
+      if (activeAccount?.id == id) {
+        await accounts.update(info.copyWith(paused: false));
+        _changed();
+        return false;
+      }
+    } else {
+      await accounts.update(info.copyWith(paused: paused));
+      if (activeAccount?.id == id) activeAccount = accounts.byId(id);
+    }
+    if (paused) _closePeers(id);
+    _changed();
+    return true;
+  }
+
   Future<void> switchAccount(String id) async {
     if (activeAccount?.id == id) return;
+    // Choosing a paused playlist resumes it.
+    if (accounts.byId(id) case final info? when info.paused) {
+      await accounts.update(info.copyWith(paused: false));
+    }
     final previous = activeAccount?.id;
     final old = await _deactivate();
     if (!await _activate(id)) {
@@ -517,7 +546,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _closePeers(id);
     if (activeAccount?.id == id) {
       final old = await _deactivate();
-      final next = accounts.accounts.where((a) => a.id != id).firstOrNull;
+      final others = accounts.accounts.where((a) => a.id != id);
+      final next = others.where((a) => !a.paused).firstOrNull ?? others.firstOrNull;
       if (next == null || !await _activate(next.id)) {
         _bind(accounts.global);
         accounts.activeId = null;

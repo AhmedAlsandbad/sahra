@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/buffer_profile.dart';
 import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/app_version.dart';
@@ -358,6 +359,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (v) => setState(() => app.db.setKv('auto_skip_intro', v ? '1' : null)),
                 ),
                 SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: _labelDesc(s.ar ? 'سلاسة التشغيل' : 'Smooth playback',
+                      s.ar ? 'التقطيع غالبًا بيحصل لما السيرفر يبطّأ لحظة. "سلس جدًا" بيحمّل أكتر قبل ما يبدأ ويستحمل البطء ده، والبداية بتاخد ثواني زيادة.'
+                           : 'Stutter usually means the server slowed for a moment. "Smoothest" buffers more first and rides it out, at the cost of a slower start.')),
+                  DropdownButton<String>(
+                    key: const ValueKey('buffer-mode'),
+                    value: BufferMode.parse(app.db.getKv(BufferMode.kvKey)).key,
+                    underline: SizedBox.shrink(),
+                    items: [
+                      DropdownMenuItem(value: 'fast', child: Text(s.ar ? 'بداية أسرع' : 'Fastest start')),
+                      DropdownMenuItem(value: 'balanced', child: Text(s.ar ? 'متوازن' : 'Balanced')),
+                      DropdownMenuItem(value: 'smooth', child: Text(s.ar ? 'سلس جدًا' : 'Smoothest')),
+                    ],
+                    onChanged: (v) => setState(() => app.db.setKv(BufferMode.kvKey, v == 'balanced' ? null : v)),
+                  ),
+                ]),
                 Row(children: [
                   Expanded(child: _labelDesc(s.ar ? 'لغة الصوت المفضلة' : 'Preferred audio', s.ar ? 'بيتختار تلقائياً لو الفيلم فيه أكتر من لغة صوت.' : 'Picked automatically when a title has several audio languages.')),
                   DropdownButton<String>(
@@ -940,7 +957,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ('account', 'تحديث التطبيق', 'App updates', 'update version download تحديث إصدار تنزيل',
             'تنزيل أحدث نسخة من سهرة', 'Download the latest Sahra build'),
         ('playback', 'التشغيل', 'Playback',
-            'intro skip audio subtitles size preview مقدمة صوت ترجمة حجم معاينة تخطي',
+            'intro skip audio subtitles size preview buffer stutter smooth مقدمة صوت ترجمة حجم معاينة تخطي تقطيع سلاسة بفر',
             'تخطي المقدمة والصوت والترجمة والمعاينات', 'Intro skip, audio, subtitles and previews'),
         ('guide', 'دليل البرامج (EPG)', 'TV guide (EPG)', 'epg guide programme times xmltv دليل برامج مواعيد',
             'مواعيد البرامج وتحديث الدليل', 'Programme times and guide refresh'),

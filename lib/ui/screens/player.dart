@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../platform/mac_bridge.dart';
 import '../../core/strings.dart';
 import '../../core/intro_timing.dart';
+import '../../core/buffer_profile.dart';
 import '../../core/live_reconnect.dart';
 import '../../core/smart_names.dart';
 import '../../core/theme.dart';
@@ -903,7 +904,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // The profile only depends on live vs VOD, so zapping live->live (or
       // episode->episode) skips re-applying the same properties.
       final cheapScaler = !r.isLive && (_pip || _lastWidth < 900);
-      final profileKey = r.isLive ? 'live' : (cheapScaler ? 'vod-small' : 'vod');
+      final bufferMode = BufferMode.parse(app.db.getKv(BufferMode.kvKey));
+      final profileKey =
+          '${r.isLive ? 'live' : (cheapScaler ? 'vod-small' : 'vod')}:${bufferMode.key}';
       try {
         final dynamic native = player.platform;
         if (_appliedProfileKey != profileKey) {
@@ -911,14 +914,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
             'stream-lavf-o': r.isLive
                 ? 'reconnect=0,reconnect_streamed=0,reconnect_on_network_error=0'
                 : 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5',
-            'cache-secs': r.isLive ? '12' : '60',
-            'demuxer-max-bytes': r.isLive ? '64MiB' : '128MiB',
-            'demuxer-max-back-bytes': r.isLive ? '16MiB' : '32MiB',
+            ...bufferOptions(bufferMode, live: r.isLive),
             'scale': (r.isLive || cheapScaler) ? 'bilinear' : 'spline36',
             'cscale': (r.isLive || cheapScaler) ? 'bilinear' : 'spline36',
             'dscale': (r.isLive || cheapScaler) ? 'bilinear' : 'mitchell',
-            'demuxer-readahead-secs': r.isLive ? '10' : '30',
-            'cache-pause-initial': r.isLive ? 'no' : 'yes',
             // Live first frame waits on lavf probing (ffmpeg defaults probe
             // up to 5MB / 5s). 1MiB / 2s is conservative for TS while
             // cutting the probe tail on slow panels; VOD restores defaults.
