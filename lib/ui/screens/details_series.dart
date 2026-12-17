@@ -195,6 +195,26 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
       _loadFailed = true;
       _loadIssue = classifySeriesLoadFailure(error);
     }
+    if (_episodes.isEmpty && mounted) {
+      // This copy failed: another copy of the same show in this playlist
+      // (often a different quality) usually loads.
+      final alt = await firstLoadableCopy(_versions, widget.item.id, (v) async {
+        final d = await app.catalog.details('series:${v.id}', () => app.api.seriesInfo(v.id),
+            maxAge: const Duration(hours: 6),
+            cacheUsable: (cached) => parseEpisodes(cached).isNotEmpty);
+        return parseEpisodes(d).isNotEmpty;
+      });
+      if (alt != null && mounted) {
+        final s = S.of(context);
+        final label = versionChipLabel(_versions, alt);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(s.ar
+                ? 'النسخة دي ماحمّلتش الحلقات، فتحت نسخة $label'
+                : "This copy's episodes didn't load, so the $label copy is open")));
+        _switchVersion(alt);
+        return;
+      }
+    }
     if (_episodes.isEmpty) _elsewhere = app.sameTitleElsewhere(widget.item);
     if (!mounted) return;
     setState(() => _loading = false);
@@ -1104,6 +1124,22 @@ class _EpisodeGridDelegate extends SliverGridDelegate {
 
   @override
   bool shouldRelayout(_EpisodeGridDelegate oldDelegate) => false;
+}
+
+/// The first other copy in [versions] (best quality first) whose episodes
+/// [loads], trying at most [max] copies. Errors count as not loading.
+Future<MediaItem?> firstLoadableCopy(
+    List<MediaItem> versions, int currentId, Future<bool> Function(MediaItem) loads,
+    {int max = 3}) async {
+  var tried = 0;
+  for (final v in versions) {
+    if (v.id == currentId) continue;
+    if (tried++ >= max) break;
+    try {
+      if (await loads(v)) return v;
+    } catch (_) {}
+  }
+  return null;
 }
 
 /// Quality label for a copy of a show; copies sharing a label get a number

@@ -58,7 +58,7 @@ class CatalogSync {
   /// Bump when the derived-column logic (title/dkey/q/norm) or row mapping
   /// changes: stored section hashes are keyed by it, so a bump forces one
   /// full rewrite instead of skipping sections built by the old logic.
-  static const _derivedVersion = 1;
+  static const _derivedVersion = 2; // 2: quality from category names
 
   static String _hashKey(String kind) => 'sync_hash_v$_derivedVersion\_$kind';
 
@@ -177,6 +177,7 @@ class CatalogSync {
           "(SELECT 1 FROM previous_art p WHERE p.kind = items.kind AND p.id = items.id AND p.backdrop IS NOT NULL AND p.backdrop != '')",
           kinds);
       d.execute('DROP TABLE previous_art');
+      liftQualityFromCategories(d, kinds);
 
       // Record the new section hashes in the same transaction as the
       // rewrite, so a crash can't leave a hash claiming data that isn't there.
@@ -312,4 +313,29 @@ class _Section {
   final String hash;
   const _Section(this.providerEmpty, this.rows,
       {this.kind = '', this.categories = const [], this.hash = ''});
+}
+
+/// Many panels tag quality on the category ("SERIES 4K", "Movies FHD")
+/// rather than on each title. Titles that carry no tag of their own take
+/// the category's, so browse and the copy picker prefer the better copy.
+void liftQualityFromCategories(Database d, List<String> kinds) {
+  if (kinds.isEmpty) return;
+  final marks = List.filled(kinds.length, '?').join(', ');
+  final up = d.prepare('UPDATE items SET q = ? WHERE kind = ? AND id = ?');
+  try {
+    for (final c in d.select('SELECT kind, id, name FROM categories WHERE kind IN ($marks)', kinds)) {
+      final name = c['name'] as String;
+      if (!hasQualityTag(name)) continue;
+      final q = qualityOf(name);
+      if (q == 2) continue;
+      final items = d.select(
+          'SELECT id, name FROM items WHERE kind = ? AND category_id = ?', [c['kind'], c['id']]);
+      for (final it in items) {
+        if (hasQualityTag(it['name'] as String)) continue;
+        up.execute([q, c['kind'], it['id']]);
+      }
+    }
+  } finally {
+    up.dispose();
+  }
 }
