@@ -150,7 +150,9 @@ class AccountList extends StatelessWidget {
             for (final a in list)
               ListTile(
                 contentPadding: EdgeInsetsDirectional.only(start: manage ? 0 : 20, end: manage ? 0 : 12),
-                leading: AccountAvatar(info: a, active: a.id == activeId, size: 40),
+                leading: Opacity(
+                    opacity: a.paused && a.id != activeId ? 0.45 : 1,
+                    child: AccountAvatar(info: a, active: a.id == activeId, size: 40)),
                 title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 // Isolated LTR run, aligned with the title in both directions.
@@ -159,6 +161,31 @@ class AccountList extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: kMuted, fontSize: 12.5)),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (manage && list.length > 1)
+                    Tooltip(
+                      message: s.ar
+                          ? 'لما تقفلها، محتواها مش هيظهر في البحث والرئيسية لحد ما تشغلها تاني'
+                          : "When off, its titles stay out of search and Home until you turn it back on",
+                      child: Switch(
+                        key: ValueKey('playlist-on-${a.id}'),
+                        value: !a.paused,
+                        activeColor: kAccent,
+                        onChanged: (on) async {
+                          final ok = await app.setPlaylistPaused(a.id, !on);
+                          if (!ok && context.mounted) {
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+                                content: Text(s.ar
+                                    ? 'لازم قائمة واحدة على الأقل تفضل شغالة'
+                                    : 'At least one playlist has to stay on')));
+                          }
+                        },
+                      ),
+                    ),
+                  if (a.paused && a.id != activeId)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: Text(s.ar ? 'موقوفة' : 'Off', style: TextStyle(color: kMuted, fontSize: 12)),
+                    ),
                   if (a.id == activeId)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

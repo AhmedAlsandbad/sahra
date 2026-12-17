@@ -46,13 +46,19 @@ class AccountInfo {
   final String server;
   final String username;
 
-  const AccountInfo({required this.id, required this.name, required this.server, required this.username});
+  /// Paused playlists are left out of search, home rows and fallbacks, and
+  /// never open by themselves; switching to one resumes it.
+  final bool paused;
 
-  AccountInfo copyWith({String? name, String? server, String? username}) => AccountInfo(
+  const AccountInfo(
+      {required this.id, required this.name, required this.server, required this.username, this.paused = false});
+
+  AccountInfo copyWith({String? name, String? server, String? username, bool? paused}) => AccountInfo(
         id: id,
         name: name ?? this.name,
         server: server ?? this.server,
         username: username ?? this.username,
+        paused: paused ?? this.paused,
       );
 
   /// One or two letters for the avatar chip (punctuation and symbols such
@@ -68,13 +74,15 @@ class AccountInfo {
     return '${words[0].characters1}${words[1].characters1}'.toUpperCase();
   }
 
-  Map<String, String> toJson() => {'id': id, 'name': name, 'server': server, 'username': username};
+  Map<String, String> toJson() =>
+      {'id': id, 'name': name, 'server': server, 'username': username, if (paused) 'paused': '1'};
 
   factory AccountInfo.fromJson(Map<String, dynamic> j) => AccountInfo(
         id: '${j['id']}',
         name: '${j['name'] ?? ''}',
         server: '${j['server'] ?? ''}',
         username: '${j['username'] ?? ''}',
+        paused: j['paused'] == '1' || j['paused'] == true,
       );
 }
 

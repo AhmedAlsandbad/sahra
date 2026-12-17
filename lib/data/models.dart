@@ -210,6 +210,10 @@ int qualityOf(String name) {
   return 2;
 }
 
+/// Whether [name] names its quality itself (4K, FHD, HD, SD...).
+bool hasQualityTag(String name) =>
+    _q4k.hasMatch(name) || _qFhd.hasMatch(name) || _qLow.hasMatch(name) || _qHd.hasMatch(name);
+
 String qualityLabel(int q) => switch (q) { 4 => '4K', 3 => 'FHD', 1 => 'SD', _ => 'HD' };
 
 class MediaItem {

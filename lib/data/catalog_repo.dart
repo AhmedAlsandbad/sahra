@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../core/db.dart';
+import '../core/genres.dart';
 import '../core/json_isolate.dart';
 import '../core/normalize.dart';
 import 'models.dart';
@@ -285,10 +286,12 @@ class CatalogRepo {
       }
       if (filters.genres.isNotEmpty) {
         // Provider genre is a comma/slash list ("Action, Drama"); match
-        // any selected genre as a substring, case-insensitively.
+        // any spelling of any selected genre as a substring,
+        // case-insensitively.
+        final spellings = {for (final g in filters.genres) ...genreAliases(g)}.toList();
         where.write(
-            " AND (${List.filled(filters.genres.length, "instr(lower(COALESCE(genre, '')), lower(?)) > 0").join(' OR ')})");
-        args.addAll(filters.genres);
+            " AND (${List.filled(spellings.length, "instr(lower(COALESCE(genre, '')), ?) > 0").join(' OR ')})");
+        args.addAll(spellings);
       }
       if (filters.decade != null) {
         where.write(' AND CAST(NULLIF(year, \'\') AS INTEGER) BETWEEN ? AND ?');
@@ -345,7 +348,7 @@ class CatalogRepo {
     for (final r in db.raw.select(
         "SELECT genre FROM items WHERE kind = ? AND genre IS NOT NULL AND genre != ''", [kind.key])) {
       for (final g in (r['genre'] as String).split(RegExp(r'[,/،]'))) {
-        final name = g.trim();
+        final name = genreKey(g);
         if (name.isNotEmpty) counts[name] = (counts[name] ?? 0) + 1;
       }
     }

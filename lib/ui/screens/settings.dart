@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/buffer_profile.dart';
 import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/app_version.dart';
 import '../../core/theme.dart';
 import '../../data/trakt.dart';
 import '../../data/epg_repo.dart';
+import '../../data/xmltv.dart';
 import '../../data/models.dart';
 import 'customize_home.dart';
 import 'manage_content.dart';
@@ -105,6 +107,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
   late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
   late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
+  late final _xmltvUrl = TextEditingController(text: app.db.getKv(xmltvUrlKey) ?? '');
   String _section = 'account';
   final _search = TextEditingController();
   String _query = '';
@@ -125,6 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _traktId.dispose();
     _tmdbKey.dispose();
     _osKey.dispose();
+    _xmltvUrl.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -355,6 +359,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (v) => setState(() => app.db.setKv('auto_skip_intro', v ? '1' : null)),
                 ),
                 SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: _labelDesc(s.ar ? 'سلاسة التشغيل' : 'Smooth playback',
+                      s.ar ? 'التقطيع غالبًا بيحصل لما السيرفر يبطّأ لحظة. "سلس جدًا" بيحمّل أكتر قبل ما يبدأ ويستحمل البطء ده، والبداية بتاخد ثواني زيادة.'
+                           : 'Stutter usually means the server slowed for a moment. "Smoothest" buffers more first and rides it out, at the cost of a slower start.')),
+                  DropdownButton<String>(
+                    key: const ValueKey('buffer-mode'),
+                    value: BufferMode.parse(app.db.getKv(BufferMode.kvKey)).key,
+                    underline: SizedBox.shrink(),
+                    items: [
+                      DropdownMenuItem(value: 'fast', child: Text(s.ar ? 'بداية أسرع' : 'Fastest start')),
+                      DropdownMenuItem(value: 'balanced', child: Text(s.ar ? 'متوازن' : 'Balanced')),
+                      DropdownMenuItem(value: 'smooth', child: Text(s.ar ? 'سلس جدًا' : 'Smoothest')),
+                    ],
+                    onChanged: (v) => setState(() => app.db.setKv(BufferMode.kvKey, v == 'balanced' ? null : v)),
+                  ),
+                ]),
                 Row(children: [
                   Expanded(child: _labelDesc(s.ar ? 'لغة الصوت المفضلة' : 'Preferred audio', s.ar ? 'بيتختار تلقائياً لو الفيلم فيه أكتر من لغة صوت.' : 'Picked automatically when a title has several audio languages.')),
                   DropdownButton<String>(
@@ -755,6 +775,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : const Icon(Icons.refresh_rounded),
                   label: Text(s.ar ? 'تحديث الدليل دلوقتي' : 'Refresh guide now'),
                 ),
+                const SizedBox(height: 16),
+                _desc(s.ar
+                    ? 'لو مزوّدك مش بيبعت مواعيد لقنوات معيّنة، حط رابط دليل XMLTV تاني (ينفع ‎.xml أو ‎.xml.gz). سهرة بتطابق القنوات بالاسم وبتملّي الناقص بس.'
+                    : 'If your provider sends no times for some channels, add another XMLTV guide address (.xml or .xml.gz). Sahra matches channels by name and only fills the ones that are missing.'),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('xmltv-url'),
+                  controller: _xmltvUrl,
+                  textDirection: TextDirection.ltr,
+                  keyboardType: TextInputType.url,
+                  decoration: InputDecoration(
+                    labelText: s.ar ? 'رابط دليل XMLTV إضافي' : 'Extra XMLTV guide address',
+                    hintText: 'https://…/guide.xml.gz',
+                    prefixIcon: const Icon(Icons.link_rounded),
+                  ),
+                  onChanged: (v) => app.db.setKv(xmltvUrlKey, v.trim().isEmpty ? null : v.trim()),
+                ),
               ]),
               if (_section == 'guide') _card(s.ar ? 'التنبيهات والتذكيرات' : 'Alerts and reminders', [
                 SwitchListTile(
@@ -920,9 +957,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ('account', 'تحديث التطبيق', 'App updates', 'update version download تحديث إصدار تنزيل',
             'تنزيل أحدث نسخة من سهرة', 'Download the latest Sahra build'),
         ('playback', 'التشغيل', 'Playback',
-            'intro skip audio subtitles size preview مقدمة صوت ترجمة حجم معاينة تخطي',
+            'intro skip audio subtitles size preview buffer stutter smooth مقدمة صوت ترجمة حجم معاينة تخطي تقطيع سلاسة بفر',
             'تخطي المقدمة والصوت والترجمة والمعاينات', 'Intro skip, audio, subtitles and previews'),
-        ('guide', 'دليل البرامج (EPG)', 'TV guide (EPG)', 'epg guide programme times دليل برامج مواعيد',
+        ('guide', 'دليل البرامج (EPG)', 'TV guide (EPG)', 'epg guide programme times xmltv دليل برامج مواعيد',
             'مواعيد البرامج وتحديث الدليل', 'Programme times and guide refresh'),
         ('guide', 'التنبيهات والتذكيرات', 'Alerts and reminders',
             'alerts reminders notifications episodes تنبيه تذكير إشعار حلقات',
@@ -1064,6 +1101,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'DELETE FROM epg_fetch WHERE stream_id IN (${List.filled(ids.length, '?').join(',')})',
           ids);
       await refreshEpgInBackground(app.db.path, acc, ids);
+      await fillFromXmltvInBackground(app.db.path, acc, force: true);
+      app.epg.invalidateCache();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(s.ar ? 'تم تحديث دليل البرامج' : 'TV guide updated')));
