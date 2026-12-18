@@ -38,6 +38,16 @@ class MemorySecretStore implements SecretStore {
   }
 }
 
+/// The OS secure store (Keychain / Credential Manager / Keystore) refused
+/// to save a password. Nothing was saved; the caller asks the person
+/// whether to go on without saving it.
+class SecureStoreUnavailable implements Exception {
+  final Object cause;
+  const SecureStoreUnavailable(this.cause);
+  @override
+  String toString() => 'Secure storage unavailable: $cause';
+}
+
 /// A saved Xtream playlist. Only non-secret fields; the password is in the
 /// [SecretStore].
 class AccountInfo {
@@ -120,7 +130,16 @@ class AccountStore {
   static const legacyFile = 'sahra.db';
 
   static String _secretKey(String id) => 'sahra.account.$id.password';
+  /// Plaintext passwords written by builds before 57. Never written now;
+  /// read only to move them into the secure store.
   static String _fallbackKey(String id) => 'pw:$id';
+
+  /// Passwords kept for this run only, when the person chose to go on
+  /// without the secure store. Never written to disk.
+  final Map<String, String> _session = {};
+
+  /// True when [id]'s password lives only in memory for this run.
+  bool isUnsaved(String id) => _session.containsKey(id);
 
   /// Opens (or creates) the global database in [dir] and migrates a
   /// pre-multi-account install (single `sahra.db` with an `account` key).
@@ -169,25 +188,57 @@ class AccountStore {
     return [for (var i = 0; i < 6; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
   }
 
-  Future<void> _writePassword(String id, String password) async {
+  /// Saves [password] in the secure store. When the store fails, throws
+  /// [SecureStoreUnavailable] unless [allowUnsaved], in which case the
+  /// password is kept in memory for this run only. It is never written to
+  /// the database as plain text.
+  Future<void> _writePassword(String id, String password, {bool allowUnsaved = false}) async {
     try {
       await secrets.write(_secretKey(id), password);
-      global.setKv(_fallbackKey(id), null);
+      _session.remove(id);
+      _dropFallback(id);
     } catch (e) {
-      log?.call('Secure storage unavailable ($e); keeping the password in the app database.');
-      global.setKv(_fallbackKey(id), password);
+      log?.call('Secure storage unavailable ($e).');
+      if (!allowUnsaved) throw SecureStoreUnavailable(e);
+      _session[id] = password;
+      _dropFallback(id);
     }
   }
 
+  void _dropFallback(String id) {
+    if (global.getKv(_fallbackKey(id)) == null) return;
+    global.raw.execute('PRAGMA secure_delete=ON');
+    global.setKv(_fallbackKey(id), null);
+  }
+
   Future<String?> _readPassword(String id) async {
-    final fallback = global.getKv(_fallbackKey(id));
     try {
       final v = await secrets.read(_secretKey(id));
       if (v != null) return v;
     } catch (e) {
       log?.call('Secure storage read failed ($e).');
     }
-    return fallback;
+    final session = _session[id];
+    if (session != null) return session;
+    // A plaintext password from an older build: move it into the secure
+    // store, and drop the plain copy once that worked.
+    final legacy = global.getKv(_fallbackKey(id));
+    if (legacy != null) {
+      try {
+        await secrets.write(_secretKey(id), legacy);
+        _dropFallback(id);
+      } catch (_) {}
+    }
+    return legacy;
+  }
+
+  /// The saved playlist for this server and user name, if any.
+  AccountInfo? find(String server, String username) {
+    String norm(String v) => v.trim().toLowerCase().replaceAll(RegExp(r'/+$'), '');
+    for (final a in accounts) {
+      if (norm(a.server) == norm(server) && a.username.trim() == username.trim()) return a;
+    }
+    return null;
   }
 
   /// Full credentials for [id], or null if the playlist or its password is
@@ -200,7 +251,7 @@ class AccountStore {
     return Account(server: info.server, username: info.username, password: pw);
   }
 
-  Future<AccountInfo> add(Account a, {String? name}) async {
+  Future<AccountInfo> add(Account a, {String? name, bool allowUnsaved = false}) async {
     final id = _newId();
     final info = AccountInfo(
       id: id,
@@ -208,15 +259,15 @@ class AccountStore {
       server: a.server,
       username: a.username,
     );
-    await _writePassword(id, a.password);
+    await _writePassword(id, a.password, allowUnsaved: allowUnsaved);
     _save([...accounts, info]);
     return info;
   }
 
   /// Renames or edits a playlist; pass [password] to change it.
-  Future<void> update(AccountInfo info, {String? password}) async {
+  Future<void> update(AccountInfo info, {String? password, bool allowUnsaved = false}) async {
+    if (password != null) await _writePassword(info.id, password, allowUnsaved: allowUnsaved);
     _save([for (final a in accounts) a.id == info.id ? info : a]);
-    if (password != null) await _writePassword(info.id, password);
   }
 
   /// Forgets a playlist and deletes its database. The caller must have
@@ -224,7 +275,8 @@ class AccountStore {
   Future<void> remove(String id) async {
     _save([for (final a in accounts) if (a.id != id) a]);
     if (global.getKv('active_account') == id) activeId = null;
-    global.setKv(_fallbackKey(id), null);
+    _session.remove(id);
+    _dropFallback(id);
     try {
       await secrets.delete(_secretKey(id));
     } catch (_) {}
@@ -262,7 +314,9 @@ class AccountStore {
       if (id == null && raw != null) {
         final a = Account.fromJson(jsonDecode(raw) as Map<String, dynamic>);
         id = _newId();
-        await _writePassword(id, a.password);
+        // If the secure store is down, keep it for this run only; the
+        // person signs in again next time rather than leaving it in plain text.
+        await _writePassword(id, a.password, allowUnsaved: true);
         _save([
           ...accounts,
           AccountInfo(id: id, name: defaultAccountName(a), server: a.server, username: a.username),

@@ -12,7 +12,11 @@ Map<String, dynamic> release({String tag = 'build-43', bool prerelease = false})
       'html_url': 'https://github.com/AhmedAlsandbad/sahra/releases/tag/$tag',
       'assets': [
         for (final n in ['Sahra-macOS-arm64.dmg', 'Sahra-macOS-intel.dmg', 'Sahra-Setup.exe'])
-          {'name': n, 'browser_download_url': 'https://github.com/AhmedAlsandbad/sahra/releases/download/$tag/$n'},
+          {
+            'name': n,
+            'browser_download_url': 'https://github.com/AhmedAlsandbad/sahra/releases/download/$tag/$n',
+            'digest': 'sha256:${'AB' * 32}',
+          },
       ],
     };
 
@@ -38,6 +42,15 @@ void main() {
     expect(isNewerBuild(43, '42'), isTrue);
     expect(isNewerBuild(42, '42'), isFalse);
     expect(isNewerBuild(43, ''), isFalse);
+  });
+
+  test('takes the SHA-256 GitHub reports for the chosen file', () {
+    final info = parseLatestRelease(release(tag: 'build-60'), os: 'windows')!;
+    expect(info.sha256, 'ab' * 32);
+    expect(sha256FromDigest('sha256:${'0' * 64}'), '0' * 64);
+    expect(sha256FromDigest('md5:abc'), isNull);
+    expect(sha256FromDigest('sha256:short'), isNull);
+    expect(sha256FromDigest(null), isNull);
   });
 
   test('fetch returns null when GitHub fails', () async {

@@ -75,7 +75,11 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           ],
           if (_failed) ...[
             const SizedBox(height: 12),
-            Text(ar ? 'التنزيل ما كملش. جرّب تاني أو افتح صفحة الإصدارات.' : "The download didn't finish. Try again or open the releases page.",
+            Text(
+                Updates.instance.lastError == UpdateError.checksum
+                    ? (ar ? 'الملف اللي نزل مش مطابق للنسخة المنشورة، فما شغلتهوش. جرّب تاني أو افتح صفحة الإصدارات.'
+                        : "The downloaded file didn't match the published one, so it wasn't run. Try again or open the releases page.")
+                    : (ar ? 'التنزيل ما كملش. جرّب تاني أو افتح صفحة الإصدارات.' : "The download didn't finish. Try again or open the releases page."),
                 style: const TextStyle(color: Color(0xFFE5243B), fontSize: 13)),
           ],
         ]),

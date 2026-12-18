@@ -49,6 +49,12 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
+      - name: Bundle the Visual C++ runtime and check a clean PC would open Sahra
+        shell: pwsh
+        run: |
+          ./tool/bundle_vc_runtime.ps1
+          ./tool/check_windows_deps.ps1 -AppDir build\windows\x64\runner\Release
+          ./tool/smoke_windows.ps1 -AppDir build\windows\x64\runner\Release
       # A full Actions artifact quota must not hide a successful build/test.
       - name: Upload optional preview
         uses: actions/upload-artifact@v4

@@ -24,6 +24,9 @@ jobs:
 
       - name: Write release notes
         id: notes
+        env:
+          HAS_TMDB: ${{ secrets.TMDB_KEY != '' }}
+          HAS_TRAKT: ${{ secrets.TRAKT_CLIENT_ID != '' }}
         run: |
           version=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -34,6 +37,20 @@ jobs:
             echo "- macOS (Apple Silicon, M1 or newer): open Sahra-macOS-arm64.dmg and drag Sahra.app to Applications. (Sahra-macOS-arm64.zip is also available.)"
             echo "- macOS (Intel): open Sahra-macOS-intel.dmg and drag Sahra.app to Applications. (Sahra-macOS-intel.zip is also available.)"
             echo "- macOS first launch: the app is not notarized, so macOS blocks it the first time. Try to open it once, then go to System Settings → Privacy & Security and click \"Open Anyway\". Or run in Terminal: \`xattr -dr com.apple.quarantine /Applications/Sahra.app\`"
+            echo
+            echo "**Good to know about this build**"
+            if [ "$HAS_TMDB" = "true" ]; then
+              echo "- TMDB (HD posters, cast photos and actor pages): built in, works without a key."
+            else
+              echo "- TMDB (HD posters, cast photos and actor pages): not built in. Add your own free TMDB key in Settings → Services."
+            fi
+            if [ "$HAS_TRAKT" = "true" ]; then
+              echo "- Trakt (watch history and list sync): built in, press Connect Trakt in Settings → Services."
+            else
+              echo "- Trakt (watch history and list sync): not built in. Create a Trakt app, add its Redirect URI shown in Settings → Services, then enter its Client ID there."
+            fi
+            echo "- Windows: the Visual C++ runtime ships inside Sahra, so nothing else needs installing."
+            echo "- iPhone: iOS may ask for local network access the first time; Sahra needs it only for a playlist server on your home network."
             echo
             echo "Built from ${{ github.sha }}."
           } > notes.md
@@ -81,6 +98,9 @@ jobs:
             echo "::error title=build errors::$msg"
           fi
           exit $status
+      - name: Bundle the Visual C++ runtime next to sahra.exe
+        shell: pwsh
+        run: ./tool/bundle_vc_runtime.ps1
       # Debug symbols split out of the release binary; keep them to decode
       # crash stack traces from this build. Not shipped in the release.
       - name: Upload Windows debug symbols
@@ -112,6 +132,20 @@ jobs:
         run: |
           Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath dist\Sahra-Windows-portable.zip
           Get-ChildItem dist | Format-Table Name, Length | Out-Host
+      # This runner has the VC++ runtime installed, so the import check is
+      # what proves a clean PC works; the launch checks catch startup crashes.
+      - name: Check the portable zip and the installer
+        shell: pwsh
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'sahra-portable'
+          Expand-Archive dist\Sahra-Windows-portable.zip -DestinationPath $portable -Force
+          ./tool/check_windows_deps.ps1 -AppDir $portable
+          ./tool/smoke_windows.ps1 -AppDir $portable
+          $installed = Join-Path $env:RUNNER_TEMP 'sahra-installed'
+          $setup = Start-Process dist\Sahra-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installed" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "installer exited with $($setup.ExitCode)" }
+          ./tool/check_windows_deps.ps1 -AppDir $installed
+          ./tool/smoke_windows.ps1 -AppDir $installed
       - name: Upload Windows files to draft release
         uses: softprops/action-gh-release@v2
         with:

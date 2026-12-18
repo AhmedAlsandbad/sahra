@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -71,14 +72,23 @@ class Updates {
   /// "Skip this version": no more launch prompts until a newer one.
   void skip(UpdateInfo info) => _setKv('update_skip', '${info.build}');
 
+  /// Why the last [install] failed, when it was the file check.
+  UpdateError? lastError;
+
   /// Gets [info] onto this device. Returns false when it could not start.
   Future<bool> install(UpdateInfo info) async {
+    lastError = null;
     final url = info.downloadUrl;
     if (url == null) {
       return launchUrl(Uri.parse(info.pageUrl), mode: LaunchMode.externalApplication);
     }
     if (!Platform.isWindows) {
       return launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    }
+    // No checksum from GitHub: don't run anything, open the release page.
+    final want = info.sha256;
+    if (want == null) {
+      return launchUrl(Uri.parse(info.pageUrl), mode: LaunchMode.externalApplication);
     }
     final client = http.Client();
     try {
@@ -88,15 +98,26 @@ class Updates {
       final dir = await Directory.systemTemp.createTemp('sahra-update-');
       final file = File(p.join(dir.path, info.assetName ?? 'Sahra-Setup.exe'));
       final sink = file.openWrite();
+      final digest = _DigestSink();
+      final hasher = crypto.sha256.startChunkedConversion(digest);
       final total = res.contentLength ?? 0;
       var got = 0;
       await for (final chunk in res.stream) {
         sink.add(chunk);
+        hasher.add(chunk);
         got += chunk.length;
         if (total > 0) progress.value = got / total;
       }
       await sink.close();
-      if (total > 0 && got != total) return false;
+      hasher.close();
+      // Only run the installer when it is exactly the file GitHub published.
+      if ((total > 0 && got != total) || digest.value?.toString() != want) {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+        lastError = UpdateError.checksum;
+        return false;
+      }
       await Process.start(file.path, const ['/SP-'], mode: ProcessStartMode.detached);
       // The installer replaces Sahra's files, so Sahra steps aside.
       Timer(const Duration(milliseconds: 600), () => exit(0));
@@ -108,4 +129,14 @@ class Updates {
       progress.value = null;
     }
   }
+}
+
+enum UpdateError { checksum }
+
+class _DigestSink implements Sink<crypto.Digest> {
+  crypto.Digest? value;
+  @override
+  void add(crypto.Digest data) => value = data;
+  @override
+  void close() {}
 }
