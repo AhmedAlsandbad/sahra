@@ -87,7 +87,18 @@ class TraktService {
   final Map<int, List<Map>> _showRowsByTmdb = {};
   final Map<String, Set<int>> _showIdsByTitleYear = {};
 
-  String? get clientId => db.getKv('trakt_client_id');
+  /// Client ID built into release builds (repo secret TRAKT_CLIENT_ID).
+  static const builtInClientId = String.fromEnvironment('TRAKT_CLIENT_ID');
+  static bool get hasBuiltIn => builtInClientId.isNotEmpty;
+
+  /// The user's own Trakt app wins; otherwise the built-in one.
+  String? get clientId {
+    final own = db.getKv('trakt_client_id');
+    if ((own ?? '').isNotEmpty) return own;
+    return hasBuiltIn ? builtInClientId : null;
+  }
+
+  bool get usingOwnApp => (db.getKv('trakt_client_id') ?? '').isNotEmpty;
   String? get clientSecret => db.getKv('trakt_client_secret');
   bool get configured => (clientId ?? '').isNotEmpty;
   bool get connected => configured && db.getKv('trakt_access') != null;
@@ -174,10 +185,14 @@ class TraktService {
         'response_type': 'code', 'client_id': id, 'redirect_uri': pkceRedirect,
         'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
       });
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      // On iPhone an outside browser suspends Sahra, so the local callback
+      // server can't answer; an in-app Safari sheet keeps it running.
+      final inApp = Platform.isIOS;
+      if (!await launchUrl(url, mode: inApp ? LaunchMode.inAppBrowserView : LaunchMode.externalApplication)) {
         throw Exception('Could not open browser');
       }
       final code = await result.future.timeout(const Duration(minutes: 5), onTimeout: () => null);
+      if (inApp) unawaited(closeInAppWebView().catchError((_) {}));
       if (code == null || cancelled()) return false;
       final response = await _post('/oauth/token', {
         'code': code, 'client_id': id, 'redirect_uri': pkceRedirect,

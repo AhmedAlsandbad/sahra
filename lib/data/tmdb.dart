@@ -43,7 +43,9 @@ class TmdbRef {
   final String title;
   final String? originalTitle;
   final String? year;
-  const TmdbRef(this.id, this.title, this.originalTitle, this.year);
+  final String? poster;
+  final double popularity;
+  const TmdbRef(this.id, this.title, this.originalTitle, this.year, [this.poster, this.popularity = 0]);
 }
 
 class TmdbInfo {
@@ -264,6 +266,8 @@ Map<String, dynamic> stripTmdbPersonPayload(Map<String, dynamic> j) {
         'first_air_date',
         'media_type',
         'popularity',
+        'poster_path',
+        'genre_ids',
       ]),
     };
   }
@@ -282,7 +286,17 @@ class TmdbService {
   static const _base = 'https://api.themoviedb.org/3';
   static String img(String path, [String size = 'w780']) => 'https://image.tmdb.org/t/p/$size$path';
 
-  String? get apiKey => db.getKv('tmdb_key');
+  /// Key built into release builds (repo secret TMDB_KEY); empty otherwise.
+  static const builtInKey = String.fromEnvironment('TMDB_KEY');
+
+  /// The user's own key wins; otherwise the built-in one.
+  String? get apiKey {
+    final own = db.getKv('tmdb_key');
+    if ((own ?? '').isNotEmpty) return own;
+    return builtInKey.isEmpty ? null : builtInKey;
+  }
+
+  bool get usingOwnKey => (db.getKv('tmdb_key') ?? '').isNotEmpty;
   bool get enabled => (apiKey ?? '').isNotEmpty;
   void setKey(String? key) => db.setKv('tmdb_key', (key ?? '').trim().isEmpty ? null : key!.trim());
 
@@ -519,8 +533,13 @@ class TmdbService {
         final cid = toInt(c['id']);
         final t = toStr(c['title']) ?? toStr(c['name']);
         if (cid == null || t == null) continue;
+        // Talk shows and news (guest appearances) aren't their work.
+        final g = c['genre_ids'];
+        if (g is List && (g.contains(10767) || g.contains(10763))) continue;
+        final pp = toStr(c['poster_path']);
         final ref = TmdbRef(cid, t, toStr(c['original_title']) ?? toStr(c['original_name']),
-            extractYear(toStr(c['release_date']) ?? toStr(c['first_air_date'])));
+            extractYear(toStr(c['release_date']) ?? toStr(c['first_air_date'])),
+            pp == null ? null : img(pp, 'w342'), (c['popularity'] as num?)?.toDouble() ?? 0);
         (c['media_type'] == 'tv' ? shows : movies).add(ref);
       }
     }
@@ -559,7 +578,7 @@ class TmdbService {
   Future<PersonInfo?> person(int id, String language) async {
     if (!enabled) return null;
     try {
-      final j = await catalog.details('tmdb:person:v2:$id:$language', () async {
+      final j = await catalog.details('tmdb:person:v3:$id:$language', () async {
         final r = await _get('/person/$id', {
           'language': language == 'ar' ? 'ar' : 'en-US',
           'append_to_response': 'combined_credits',
