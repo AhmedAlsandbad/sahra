@@ -1532,7 +1532,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _closing = true;
-    if (_fullscreen && Platform.isAndroid) {
+    if (_fullscreen && _mobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     } else if (_fullscreen && _desktop) {
@@ -1774,6 +1774,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _wasMaximized = false;
   bool _fakeFullscreen = false;
   static bool get _desktop => Platform.isWindows || Platform.isMacOS;
+  static bool get _mobile => Platform.isAndroid || Platform.isIOS;
 
   /// Real window fullscreen (the player stays on the same screen, so overlays
   /// like Skip intro / Next episode keep working).
@@ -1971,7 +1972,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _toggleFullscreen([bool? value]) async {
     if (_fullscreenChanging) return;
-    if (Platform.isAndroid) {
+    if (_mobile) {
       final next = value ?? !_fullscreen;
       await SystemChrome.setPreferredOrientations(next
           ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
@@ -3258,7 +3259,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   _btn(Icons.picture_in_picture_alt_rounded, () => _togglePip(),
                       tip: '${s.ar ? 'صورة داخل صورة' : 'Picture in picture'} (P)',
                       color: _pip ? kAccent : null),
-                if (_desktop || Platform.isAndroid)
+                if (_desktop || _mobile)
                   _btn(_fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
                       () => _toggleFullscreen(),
                       tip: '${_fullscreen ? (s.ar ? 'الخروج من ملء الشاشة' : 'Exit fullscreen') : (s.ar ? 'ملء الشاشة' : 'Fullscreen')} (F)',

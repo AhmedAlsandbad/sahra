@@ -230,8 +230,44 @@ jobs:
             echo "| $(basename "$APP") (unzipped) | $(du -sh "$APP" | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  ios:
+    needs: prepare
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform folders
+        run: |
+          flutter create --platforms=ios --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - name: Build iPhone (unsigned, for sideloading)
+        run: |
+          set +e
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=build errors::$msg"
+          fi
+          exit $status
+      - name: Package the .ipa
+        run: bash tool/package_ios.sh Sahra-iOS.ipa
+      - name: Upload iPhone file to draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: Sahra-iOS.ipa
+
   release:
-    needs: [windows, macos]
+    needs: [windows, macos, ios]
     if: ${{ always() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:

@@ -62,6 +62,20 @@ if [[ -f "$MFW" ]]; then
   cp tool/mac_native/MainFlutterWindow.swift "$MFW"
 fi
 
+# ---------- iPhone ----------
+# Play sound even with the ring/silent switch on silent, like other video
+# apps: media_kit leaves the audio session at its default, which follows
+# the switch.
+AD=ios/Runner/AppDelegate.swift
+if [[ -f "$AD" ]] && ! grep -q AVAudioSession "$AD"; then
+  if ! grep -q 'import UIKit' "$AD" || ! grep -q ') -> Bool {' "$AD"; then
+    echo "AppDelegate.swift template changed; update the audio session patch" >&2
+    exit 1
+  fi
+  perl -0pi -e 's/import UIKit\n/import UIKit\nimport AVFoundation\n/; s/(\) -> Bool \{\n)/$1    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)\n/' "$AD"
+  grep -q 'setCategory(.playback' "$AD"
+fi
+
 # ---------- icons ----------
 ICON_SET=macos/Runner/Assets.xcassets/AppIcon.appiconset
 if [[ -d "$ICON_SET" ]]; then

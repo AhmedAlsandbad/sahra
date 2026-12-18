@@ -98,6 +98,32 @@ jobs:
           path: Sahra-macOS.zip
           retention-days: 7
 
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform files
+        run: |
+          flutter create --platforms=ios --org app.sahra --project-name sahra .
+          bash tool/patch_platforms.sh
+      - run: flutter pub get
+      - name: Build iPhone (unsigned)
+        run: |
+          set +e
+          flutter build ios --release --no-codesign 2>&1 | tee build.txt
+          status=${PIPESTATUS[0]}
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=build errors::$msg"
+          fi
+          exit $status
+      - name: Package the .ipa
+        run: bash tool/package_ios.sh Sahra-iOS.ipa
+
   screenshots:
     runs-on: ubuntu-latest
     steps:

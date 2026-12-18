@@ -17,3 +17,7 @@ Sahra 1.0, the first full release for Mac and Windows.
 - Checks for updates by itself and installs them (Windows) or downloads the new version (Mac).
 - Back up and restore your favourites, progress and settings; passwords are never in the backup.
 - Arabic and English.
+
+**iPhone (try-out)**
+- Download Sahra-iOS.ipa and install it from your Mac with a sideloading tool such as Sideloadly, signed in with your Apple ID.
+- Apple stops apps installed this way after 7 days; install the file again to keep using it.
