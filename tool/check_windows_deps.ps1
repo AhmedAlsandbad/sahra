@@ -12,16 +12,39 @@ $shipped = @{}
 Get-ChildItem $AppDir -Recurse -File | ForEach-Object { $shipped[$_.Name.ToLower()] = $true }
 $notWindows = '^(vcruntime|msvcp|concrt|vccorlib|ucrtbased|vcomp|mfc|msvcr)'
 $sys = "$env:WINDIR\System32"
+# media_kit's ANGLE bundle ships a debug zlib.dll that needs the debug VC++
+# runtime. Nothing in Sahra imports it, so it never loads. It is allowed only
+# while that stays true: if any shipped file imports it, the check fails.
+$unusedOk = @('zlib.dll')
 $missing = @()
+$imports = @{}
 $binaries = Get-ChildItem $AppDir -Recurse -File -Include *.exe, *.dll
 foreach ($bin in $binaries) {
   $out = & $dumpbin.FullName /nologo /dependents $bin.FullName
+  # Only the normal imports count. Delay-loaded ones (like jvm.dll in the
+  # jni plugin) load only if that code runs, which Sahra never does here.
+  $inNormal = $false
+  $deps = @()
   foreach ($line in $out) {
+    if ($line -match 'Image has the following dependencies') { $inNormal = $true; continue }
+    if ($line -match 'delay load dependencies|^\s*Summary') { $inNormal = $false; continue }
+    if (-not $inNormal) { continue }
     $dep = $line.Trim().ToLower()
-    if ($dep -notmatch '^[\w\.\-]+\.dll$') { continue }
+    if ($dep -match '^[\w\.\-]+\.dll$') { $deps += $dep }
+  }
+  $imports[$bin.Name.ToLower()] = $deps
+}
+foreach ($bin in $binaries) {
+  $name = $bin.Name.ToLower()
+  foreach ($dep in $imports[$name]) {
     if ($shipped.ContainsKey($dep)) { continue }
     if ($dep -match '^(api-ms-win-|ext-ms-)') { continue }
     if ($dep -notmatch $notWindows -and (Test-Path (Join-Path $sys $dep))) { continue }
+    $users = @($imports.Keys | Where-Object { $imports[$_] -contains $name })
+    if ($unusedOk -contains $name -and $users.Count -eq 0) {
+      Write-Host "::warning::$name needs $dep but no file in Sahra loads it"
+      continue
+    }
     $missing += "$($bin.Name) -> $dep"
   }
 }
