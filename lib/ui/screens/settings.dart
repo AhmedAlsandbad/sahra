@@ -12,6 +12,7 @@ import '../../core/layout.dart';
 import '../../core/strings.dart';
 import '../../core/app_version.dart';
 import '../../core/theme.dart';
+import '../../data/tmdb.dart';
 import '../../data/trakt.dart';
 import '../../data/epg_repo.dart';
 import '../../data/xmltv.dart';
@@ -104,8 +105,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : (ar ? 'انت على أحدث نسخة.' : "You're on the latest version.");
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
-  late final _traktId = TextEditingController(text: app.trakt.clientId ?? '');
-  late final _tmdbKey = TextEditingController(text: app.tmdb.apiKey ?? '');
+  // Only the user's own keys go in the fields, never the built-in ones.
+  Future<void> _connectTrakt(String? ownId) async {
+    final s = S.of(context);
+    if (ownId != null) {
+      app.trakt.setClientId(ownId);
+    } else {
+      app.trakt.forgetCredentials(); // falls back to the built-in app
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _TraktDialog(),
+    );
+    if (!mounted) return;
+    setState(() {});
+    if (ok == true) {
+      unawaited(app.syncTraktWatched(force: true));
+      unawaited(app.syncTraktWatchlist(force: true));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.traktFailed)));
+    }
+  }
+
+  late final _traktId = TextEditingController(text: app.db.getKv('trakt_client_id') ?? '');
+  late final _tmdbKey = TextEditingController(text: app.db.getKv('tmdb_key') ?? '');
   late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
   late final _xmltvUrl = TextEditingController(text: app.db.getKv(xmltvUrlKey) ?? '');
   String _section = 'account';
@@ -586,6 +610,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     s.ar ? 'صور عالية الجودة ولوجو العنوان وصور الممثلين' : 'HD art, title logos and cast photos'),
                 _serviceState(s, 'OpenSubtitles', (app.openSubtitlesKey ?? '').isNotEmpty,
                     s.ar ? 'بحث عن ترجمات عربي وإنجليزي من المشغّل' : 'Arabic and English subtitle search in the player'),
+                if (TraktService.hasBuiltIn && !app.trakt.connected) ...[
+                  const SizedBox(height: 6),
+                  FilledButton.icon(
+                    key: const Key('trakt-connect-builtin'),
+                    icon: const Icon(Icons.link_rounded),
+                    label: Text(s.traktConnect),
+                    onPressed: () => _connectTrakt(null),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 OutlinedButton.icon(
                   onPressed: () => setState(() => _advancedServices = !_advancedServices),
@@ -634,6 +667,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     label: Text(s.ar ? 'مزامنة المشاهدة' : 'Sync watched history'),
                   ),
                 ] else ...[
+                  if (TraktService.hasBuiltIn) ...[
+                    FilledButton.icon(
+                      icon: const Icon(Icons.link_rounded),
+                      label: Text(s.traktConnect),
+                      onPressed: () => _connectTrakt(null),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(s.ar ? 'أو استخدم تطبيق Trakt بتاعك:' : 'Or use your own Trakt app:',
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                  ],
                   Text(
                     s.ar ? 'في إعدادات تطبيق Trakt للتطوير، أضف Redirect URI التالي، ثم أدخل Client ID. لا تحتاج Client Secret.'
                          : 'Add this Redirect URI to your Trakt development app, then enter its Client ID. No Client Secret is needed.',
@@ -655,24 +699,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   FilledButton.icon(
                     icon: Icon(Icons.link_rounded),
                     label: Text(s.traktConnect),
-                    onPressed: () async {
+                    onPressed: () {
                       if (_traktId.text.trim().isEmpty) return;
-                      app.trakt.setClientId(_traktId.text);
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        barrierDismissible: false,
-                        builder: (_) => const _TraktDialog(),
-                      );
-                      if (!context.mounted) return;
-                      setState(() {});
-                      if (ok == true) {
-                        unawaited(app.syncTraktWatched(force: true));
-                        unawaited(app.syncTraktWatchlist(force: true));
-                      }
-                      if (ok != true) {
-                        ScaffoldMessenger.of(context)
-                            .showSnackBar(SnackBar(content: Text(s.traktFailed)));
-                      }
+                      _connectTrakt(_traktId.text);
                     },
                   ),
                 ],
@@ -706,6 +735,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : 'Free key from themoviedb.org/settings/api — adds HD art, title logos, cast photos and "More like this".',
                   style: TextStyle(color: kMuted, fontSize: 13, height: 1.6),
                 ),
+                if (TmdbService.builtInKey.isNotEmpty && !app.tmdb.usingOwnKey) ...[
+                  const SizedBox(height: 8),
+                  Text(s.ar ? 'شغال دلوقتي بالمفتاح المدمج في سهرة. حط مفتاحك لو عايز تستخدمه بداله.'
+                          : 'Working now with the key built into Sahra. Add your own to use it instead.',
+                      style: TextStyle(color: kSuccess, fontSize: 13)),
+                ],
+                const SizedBox(height: 6),
+                Text(s.ar ? 'سهرة بتستخدم TMDB API لكن TMDB مش بيعتمدها أو يضمنها.'
+                        : 'This product uses the TMDB API but is not endorsed or certified by TMDB.',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
                 SizedBox(height: 14),
                 TextField(
                   controller: _tmdbKey,

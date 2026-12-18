@@ -68,9 +68,13 @@ jobs:
       - run: flutter pub get
       - name: Build Windows
         shell: bash
+        env:
+          # Optional repo secrets; empty when unset, and the app then asks for keys.
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: |
           set +e
-          flutter build windows --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build windows --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} --dart-define=TMDB_KEY="$TMDB_KEY" --dart-define=TRAKT_CLIENT_ID="$TRAKT_CLIENT_ID" 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart\([0-9]+,[0-9]+\)|\.dart:[0-9]+:[0-9]+|Error:|error" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -160,9 +164,13 @@ jobs:
           bash tool/patch_platforms.sh
       - run: flutter pub get
       - name: Build macOS (${{ matrix.label }})
+        env:
+          # Optional repo secrets; empty when unset, and the app then asks for keys.
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: |
           set +e
-          flutter build macos --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build macos --release --split-debug-info=build/symbols --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} --dart-define=TMDB_KEY="$TMDB_KEY" --dart-define=TRAKT_CLIENT_ID="$TRAKT_CLIENT_ID" 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -247,9 +255,13 @@ jobs:
           bash tool/patch_platforms.sh
       - run: flutter pub get
       - name: Build iPhone (unsigned, for sideloading)
+        env:
+          # Optional repo secrets; empty when unset, and the app then asks for keys.
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
         run: |
           set +e
-          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} 2>&1 | tee build.txt
+          flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=SAHRA_BUILD=${{ github.run_number }} --dart-define=TMDB_KEY="$TMDB_KEY" --dart-define=TRAKT_CLIENT_ID="$TRAKT_CLIENT_ID" 2>&1 | tee build.txt
           status=${PIPESTATUS[0]}
           if [ $status -ne 0 ]; then
             msg=$(grep -E "\.dart:[0-9]+:[0-9]+|Error:|error:" build.txt | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')

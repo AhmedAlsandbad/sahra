@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
+
+import '../../core/normalize.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -32,6 +35,7 @@ class _PersonScreenState extends State<PersonScreen> {
   bool _loading = true;
   List<MediaItem> _movies = const [];
   List<MediaItem> _series = const [];
+  List<TmdbRef> _elsewhere = const [];
   bool _bioOpen = false;
 
   @override
@@ -54,6 +58,8 @@ class _PersonScreenState extends State<PersonScreen> {
       if (info != null) {
         _movies = app.tmdb.inLibrary(info.movies.take(80).toList(), MediaKind.movie, max: 40);
         _series = app.tmdb.inLibrary(info.shows.take(80).toList(), MediaKind.series, max: 40);
+        _elsewhere = otherWork(info, {for (final m in [..._movies, ..._series]) if (m.tmdb != null) m.tmdb!},
+            {for (final m in [..._movies, ..._series]) normalizeForSearch(cleanTitle(m.name))});
       }
     });
   }
@@ -169,6 +175,7 @@ class _PersonScreenState extends State<PersonScreen> {
               child: Text(s.ar ? 'مفيش أعمال ليه في اشتراكك حالياً' : 'None of their work is in your library yet',
                   style: TextStyle(color: kMuted)),
             ),
+          if (_elsewhere.isNotEmpty) _otherRow(s, _elsewhere),
         ],
       ),
     );
@@ -179,6 +186,68 @@ class _PersonScreenState extends State<PersonScreen> {
         const SizedBox(width: 6),
         Text(t, style: TextStyle(color: kText.withValues(alpha: 0.85))),
       ]);
+
+  /// The rest of their work (Chillio style): poster, title and year, shown
+  /// for reference only since it isn't in any playlist.
+  Widget _otherRow(S s, List<TmdbRef> refs) => Padding(
+        key: const Key('person-other-work'),
+        padding: const EdgeInsets.only(top: 34),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(s.ar ? 'أعمال تانية ليه' : 'More of their work',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(s.ar ? 'مش موجودة في قوايمك' : 'Not in your playlists',
+                style: TextStyle(color: kMuted, fontSize: 13)),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 270,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: refs.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 16),
+                itemBuilder: (context, i) {
+                  final r = refs[i];
+                  return SizedBox(
+                    width: 140,
+                    child: Tooltip(
+                      message: s.ar ? 'مش موجود في قوايمك' : 'Not in your playlists',
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: SizedBox(
+                            width: 140,
+                            height: 210,
+                            child: Opacity(
+                              opacity: 0.75,
+                              child: r.poster == null
+                                  ? Container(
+                                      color: kSurface2,
+                                      alignment: Alignment.center,
+                                      padding: const EdgeInsets.all(10),
+                                      child: Text(r.title,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(color: kMuted, fontSize: 13)),
+                                    )
+                                  : NetImage(r.poster!, decodeWidth: 140),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        if (r.year != null)
+                          Text(r.year!, style: TextStyle(color: kMuted, fontSize: 12)),
+                      ]),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
 
   /// Filmography shelf: horizontal scroll, in-library titles only.
   Widget _row(String title, List<MediaItem> items) => Padding(
@@ -203,4 +272,20 @@ class _PersonScreenState extends State<PersonScreen> {
           ],
         ),
       );
+}
+
+/// Their best-known titles that aren't already shown from the library,
+/// most popular first, without duplicates.
+@visibleForTesting
+List<TmdbRef> otherWork(PersonInfo info, Set<String> libraryTmdb, Set<String> libraryNames, {int max = 30}) {
+  final out = <TmdbRef>[];
+  final seen = <int>{};
+  final all = [...info.movies, ...info.shows]..sort((a, b) => b.popularity.compareTo(a.popularity));
+  for (final r in all) {
+    if (out.length >= max) break;
+    if (!seen.add(r.id) || libraryTmdb.contains('${r.id}')) continue;
+    if (libraryNames.contains(normalizeForSearch(cleanTitle(r.title)))) continue;
+    out.add(r);
+  }
+  return out;
 }
