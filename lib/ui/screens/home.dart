@@ -805,7 +805,9 @@ class _HeroCarouselState extends State<HeroCarousel> {
     final compact = size.width < 600;
     final h = compact
         ? (size.height * 0.64).clamp(420.0, 560.0)
-        : (size.height * 0.74).clamp(460.0, 760.0);
+        // About 60% so the first row (usually Continue watching) peeks
+        // above the fold on the first screen.
+        : (size.height * 0.60).clamp(420.0, 680.0);
     final reduce = MediaQuery.disableAnimationsOf(context);
     final item = items[_index];
     return MouseRegion(

@@ -12,6 +12,7 @@ import 'item_menu.dart';
 import 'ui_kit.dart';
 import '../../core/bidi.dart';
 import 'mac_icons.dart';
+import 'poster_flight.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
 class Hoverable extends StatefulWidget {
@@ -257,6 +258,15 @@ class PosterCard extends StatefulWidget {
 }
 
 class _PosterCardState extends State<PosterCard> {
+  final _posterKey = GlobalKey();
+
+  /// Opens the item, noting where this poster is so the details page can
+  /// grow out of it.
+  void _open() {
+    PosterFlight.record(_posterKey.currentContext, item, this);
+    widget.onTap();
+  }
+
   // Loaded lazily on first hover/focus reveal (never in build): grid rows
   // carry narrow columns, so genre and My List state come from one lookup.
   bool? _inMyList;
@@ -323,7 +333,7 @@ class _PosterCardState extends State<PosterCard> {
                 _RoundAction(
                   icon: Icons.info_outline_rounded,
                   tooltip: s.moreInfo,
-                  onPressed: widget.onTap,
+                  onPressed: _open,
                 ),
               ]),
               if (meta.isNotEmpty) ...[
@@ -356,9 +366,14 @@ class _PosterCardState extends State<PosterCard> {
             onSecondaryTapUp: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             onLongPressStart: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             child: Hoverable(
-            onTap: widget.onTap,
+            onTap: _open,
             radius: radius,
-            child: ClipRRect(
+            child: ValueListenableBuilder<Object?>(
+              valueListenable: PosterFlight.flying,
+              // Hidden while its copy flies to or from the details page.
+              builder: (context, owner, child) => Opacity(opacity: owner == this ? 0 : 1, child: child),
+              child: ClipRRect(
+              key: _posterKey,
               borderRadius: radius,
               child: _HoverReveal(
                 onReveal: _loadHoverData,
@@ -429,6 +444,7 @@ class _PosterCardState extends State<PosterCard> {
                 ],
                 ),
               ),
+            ),
             ),
           ),
           ),

@@ -18,9 +18,34 @@ import '../widgets/cards.dart';
 import '../widgets/ui_kit.dart';
 import '../../core/bidi.dart';
 import '../widgets/mac_icons.dart';
+import '../widgets/poster_flight.dart';
 
 /// Netflix-style detail header: HD backdrop, title logo, meta, actions.
 class DetailHeader extends StatelessWidget {
+  /// Narrowest window that has room for [side] beside the text and poster.
+  static const sideMinWidth = 1360.0;
+
+  /// Whether [plot] fits in the header's plot lines, so the About section
+  /// below doesn't need to repeat it.
+  static bool plotFits(BuildContext context, String plot) {
+    final size = MediaQuery.sizeOf(context);
+    final compact = size.width < 600;
+    final width = compact ? size.width - 40 : min(620.0, size.width * 0.62);
+    final tp = TextPainter(
+      // Same font as the header's Text, which takes the theme's body style.
+      text: TextSpan(
+          text: plot,
+          style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
+              .merge(TextStyle(fontSize: compact ? 13 : 15, height: 1.4))),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: compact ? 2 : 4,
+    )..layout(maxWidth: width);
+    final fits = !tp.didExceedMaxLines;
+    tp.dispose();
+    return fits;
+  }
+
   final String title;
   final String? backdrop;
   final String? hd;
@@ -35,6 +60,10 @@ class DetailHeader extends StatelessWidget {
   /// Silent preview clip shown over the backdrop (see DetailPreview).
   final Widget? video;
 
+  /// Wide windows only: shown on the right of the header, next to the
+  /// poster (for example a few titles like this one).
+  final Widget? side;
+
   DetailHeader({
     super.key,
     required this.title,
@@ -48,6 +77,7 @@ class DetailHeader extends StatelessWidget {
     this.actions = const [],
     this.below,
     this.video,
+    this.side,
   });
 
   @override
@@ -55,23 +85,22 @@ class DetailHeader extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final dir = Directionality.of(context);
     final compact = size.width < 600;
-    final h = compact
-        ? (size.height * 0.78).clamp(480.0, 620.0)
-        : (size.height * 0.68).clamp(420.0, 720.0);
+    final h = PosterFlight.headerHeight(size);
+    final showPoster = poster != null && hd != null && size.width >= PosterFlight.slotMinWidth;
     return SizedBox(
       height: h,
       child: Stack(
         fit: StackFit.expand,
         children: [
           ArtBackdrop(hd: hd, fallback: backdrop, poster: poster, video: video),
-          if (poster != null && hd != null && size.width >= 1050)
+          if (showPoster)
             PositionedDirectional(
-              end: 48,
-              bottom: 42,
+              end: PosterFlight.slotEnd,
+              bottom: PosterFlight.slotBottom,
               child: RepaintBoundary(
                 child: Container(
-                  width: 170,
-                  height: 250,
+                  width: PosterFlight.slotSize.width,
+                  height: PosterFlight.slotSize.height,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
@@ -81,6 +110,14 @@ class DetailHeader extends StatelessWidget {
                   child: NetImage(poster, decodeWidth: 340, fallbackText: title, filterQuality: FilterQuality.medium),
                 ),
               ),
+            ),
+          if (side != null && size.width >= sideMinWidth)
+            PositionedDirectional(
+              end: showPoster
+                  ? PosterFlight.slotEnd + PosterFlight.slotSize.width + 28
+                  : PosterFlight.slotEnd,
+              bottom: PosterFlight.slotBottom,
+              child: side!,
             ),
           PositionedDirectional(
             start: compact ? 20 : 40,
@@ -600,6 +637,43 @@ List<MediaItem> mergeRelated(List<MediaItem> tmdb, List<MediaItem> fallback,
 
 /// Netflix-style More Like This: 16:9 backdrop cards with title, meta,
 /// two plot lines and a hover My List button.
+/// A few titles like this one, on the right of a wide details header.
+class SimilarPanel extends StatelessWidget {
+  final List<MediaItem> items;
+  const SimilarPanel({super.key, required this.items});
+
+  static const count = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    return Column(
+      key: const ValueKey('similar-panel'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(s.ar ? 'ممكن يعجبك كمان' : 'More like this',
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: kText.withValues(alpha: 0.9),
+                shadows: const [Shadow(blurRadius: 12, color: Colors.black54)])),
+        const SizedBox(height: 10),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < items.length && i < count; i++) ...[
+            if (i > 0) const SizedBox(width: 12),
+            SizedBox(
+              width: 112,
+              height: 206,
+              child: PosterCard(item: items[i], decodeWidth: 120, onTap: () => openItem(context, items[i])),
+            ),
+          ],
+        ]),
+      ],
+    );
+  }
+}
+
 class MoreLikeThis extends StatelessWidget {
   final List<MediaItem> items;
 
@@ -867,11 +941,7 @@ class _DetailScaffoldState extends State<DetailScaffold> {
   void _onScroll() {
     final c = widget.controller;
     if (c == null || !c.hasClients) return;
-    final size = MediaQuery.sizeOf(context);
-    final compact = size.width < 600;
-    final heroH = compact
-        ? (size.height * 0.78).clamp(480.0, 620.0)
-        : (size.height * 0.68).clamp(420.0, 720.0);
+    final heroH = PosterFlight.headerHeight(MediaQuery.sizeOf(context));
     final show = c.offset > heroH - 140;
     if (show != _showSticky) setState(() => _showSticky = show);
   }

@@ -185,6 +185,16 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
     final backdrop = firstStr(info['backdrop_path']) ?? toStr(info['cover_big']) ?? toStr(info['movie_image']);
     final poster = _tmdb?.poster ?? it.image ?? toStr(info['movie_image']);
 
+    // Wide windows show the first few titles like this one in the header,
+    // so the row below starts after them instead of repeating them.
+    final similar = MediaQuery.sizeOf(context).width >= DetailHeader.sideMinWidth &&
+            _related.length >= SimilarPanel.count
+        ? _related.take(SimilarPanel.count).toList()
+        : const <MediaItem>[];
+    final rest = similar.isEmpty ? _related : _related.skip(similar.length).toList();
+    // The header already shows a plot that fits; About repeats only a long one.
+    final aboutPlot = plot != null && DetailHeader.plotFits(context, plot) ? null : plot;
+
     final savedNow = app.progress.get(movieKey(it.id));
     final resumableNow =
         savedNow != null && !savedNow.watched && savedNow.positionMs > 30000;
@@ -218,6 +228,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   meta: meta,
                   tagline: _tmdb?.tagline,
                   plot: plot,
+                  side: similar.isEmpty ? null : SimilarPanel(items: similar),
                   actions: [
                     PlayButton(
                       label: canResume ? s.resume : s.play,
@@ -312,7 +323,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
               SliverToBoxAdapter(
                 child: AboutSection(
                   title: s.ar ? 'عن الفيلم' : 'About this movie',
-                  synopsis: plot,
+                  synopsis: aboutPlot,
                   facts: [
                     if (_tmdb?.director != null)
                       DetailFact(s.ar ? 'الإخراج' : 'Director', _tmdb!.director!),
@@ -340,7 +351,7 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   ],
                 ),
               ),
-              SliverToBoxAdapter(child: MoreLikeThis(items: _related, loading: _tmdbLoading)),
+              SliverToBoxAdapter(child: MoreLikeThis(items: rest, loading: _tmdbLoading)),
               const SliverToBoxAdapter(child: SizedBox(height: 60)),
             ],
           );

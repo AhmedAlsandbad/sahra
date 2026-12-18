@@ -9,6 +9,7 @@ import 'play_request.dart';
 import 'screens/details_movie.dart';
 import 'screens/details_series.dart';
 import 'screens/player.dart';
+import 'widgets/poster_flight.dart';
 
 AppState get _app => AppState.instance;
 
@@ -20,14 +21,23 @@ Route<T> _fade<T>(Widget page) => PageRouteBuilder<T>(
     );
 
 void openItem(BuildContext context, MediaItem item) {
+  final origin = PosterFlight.take(item);
   switch (item.kind) {
     case MediaKind.live:
       playLive(context, item);
     case MediaKind.movie:
-      Navigator.of(context).push(_fade(MovieDetailsScreen(item: item)));
+      _openDetails(context, MovieDetailsScreen(item: item), origin);
     case MediaKind.series:
-      Navigator.of(context).push(_fade(SeriesDetailsScreen(item: item)));
+      _openDetails(context, SeriesDetailsScreen(item: item), origin);
   }
+}
+
+/// Details page; grows out of the tapped poster when the card recorded one.
+void _openDetails(BuildContext context, Widget page, PosterOrigin? origin) {
+  final nav = Navigator.of(context);
+  final box = nav.context.findRenderObject();
+  final offset = box is RenderBox && box.attached ? box.localToGlobal(Offset.zero) : Offset.zero;
+  nav.push(PosterFlight.route(page, origin: origin, navOffset: offset));
 }
 
 Future<void> _play(BuildContext context, PlayRequest r) =>

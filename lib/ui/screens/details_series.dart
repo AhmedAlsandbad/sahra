@@ -387,6 +387,14 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
             });
           }
 
+          // Wide windows show the first few titles like this one in the
+          // header, so the row below starts after them.
+          final similar = MediaQuery.sizeOf(context).width >= DetailHeader.sideMinWidth &&
+                  _related.length >= SimilarPanel.count
+              ? _related.take(SimilarPanel.count).toList()
+              : const <MediaItem>[];
+          final rest = similar.isEmpty ? _related : _related.skip(similar.length).toList();
+
           return CustomScrollView(
       controller: _sc,
             slivers: [
@@ -401,6 +409,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   meta: meta,
                   tagline: _tmdb?.tagline,
                   plot: _tmdb?.overview ?? toStr(info['plot']) ?? it.plot,
+                  side: similar.isEmpty ? null : SimilarPanel(items: similar),
                   actions: [
                     PlayButton(
                       label: label,
@@ -690,7 +699,7 @@ class _SeriesDetailsScreenState extends State<SeriesDetailsScreen> {
                   loading: _tmdbLoading,
                 ),
               ),
-              SliverToBoxAdapter(child: MoreLikeThis(items: _related, loading: _tmdbLoading)),
+              SliverToBoxAdapter(child: MoreLikeThis(items: rest, loading: _tmdbLoading)),
               SliverToBoxAdapter(child: SizedBox(height: 60)),
             ],
           );
