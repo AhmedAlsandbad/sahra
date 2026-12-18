@@ -12,17 +12,22 @@ $shipped = @{}
 Get-ChildItem $AppDir -Recurse -File | ForEach-Object { $shipped[$_.Name.ToLower()] = $true }
 $notWindows = '^(vcruntime|msvcp|concrt|vccorlib|ucrtbased|vcomp|mfc|msvcr)'
 $sys = "$env:WINDIR\System32"
-# media_kit's ANGLE bundle ships a debug zlib.dll that needs the debug VC++
-# runtime. Nothing in Sahra imports it, so it never loads. It is allowed only
-# while that stays true: if any shipped file imports it, the check fails.
-$unusedOk = @('zlib.dll')
+# Two DLLs ship but never load on Windows, so their missing imports don't
+# matter. Each is allowed only while no shipped file imports it; if one
+# does, the check fails.
+# - zlib.dll: a debug build in media_kit's ANGLE bundle (needs the debug
+#   VC++ runtime).
+# - dartjni.dll: the jni plugin, pulled in by path_provider_android. Dart
+#   opens it only on Android. Its /DELAYLOAD for jvm.dll doesn't apply (the
+#   plugin sets it on an empty target name), so it imports jvm.dll directly.
+$unusedOk = @('zlib.dll', 'dartjni.dll')
 $missing = @()
 $imports = @{}
 $binaries = Get-ChildItem $AppDir -Recurse -File -Include *.exe, *.dll
 foreach ($bin in $binaries) {
   $out = & $dumpbin.FullName /nologo /dependents $bin.FullName
-  # Only the normal imports count. Delay-loaded ones (like jvm.dll in the
-  # jni plugin) load only if that code runs, which Sahra never does here.
+  # Only the normal imports count: delay-loaded ones load only if the code
+  # that needs them runs.
   $inNormal = $false
   $deps = @()
   foreach ($line in $out) {
