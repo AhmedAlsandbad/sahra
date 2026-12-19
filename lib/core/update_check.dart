@@ -16,7 +16,11 @@ class UpdateInfo {
   final String? downloadUrl;
   final String? assetName;
 
-  const UpdateInfo({required this.build, required this.pageUrl, this.downloadUrl, this.assetName});
+  /// SHA-256 of the download (64 lower-case hex digits) as GitHub reports
+  /// it. The in-app installer only runs a file that matches it.
+  final String? sha256;
+
+  const UpdateInfo({required this.build, required this.pageUrl, this.downloadUrl, this.assetName, this.sha256});
 }
 
 /// `build-42` -> 42; anything else -> null.
@@ -41,17 +45,31 @@ UpdateInfo? parseLatestRelease(Map<String, dynamic> json, {required String os, b
   final page = (json['html_url'] as String?) ?? kReleasesPage;
   final want = assetNameFor(os: os, arm: arm);
   String? url;
+  String? digest;
   final assets = json['assets'];
   if (want != null && assets is List) {
     for (final a in assets) {
       if (a is Map && a['name'] == want) {
         final u = a['browser_download_url'];
         if (u is String && u.startsWith('https://github.com/')) url = u;
+        digest = sha256FromDigest(a['digest']);
         break;
       }
     }
   }
-  return UpdateInfo(build: build, pageUrl: page, downloadUrl: url, assetName: url == null ? null : want);
+  return UpdateInfo(
+      build: build,
+      pageUrl: page,
+      downloadUrl: url,
+      assetName: url == null ? null : want,
+      sha256: url == null ? null : digest);
+}
+
+/// GitHub's asset digest `sha256:<hex>` -> the hex; anything else -> null.
+String? sha256FromDigest(Object? digest) {
+  if (digest is! String) return null;
+  final m = RegExp(r'^sha256:([0-9a-fA-F]{64})$').firstMatch(digest.trim());
+  return m?.group(1)!.toLowerCase();
 }
 
 /// True when [latest] is newer than the running build. A local build

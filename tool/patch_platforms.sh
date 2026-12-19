@@ -20,7 +20,8 @@ if [[ "$(uname)" == "Darwin" ]]; then
   # Passwords (flutter_secure_storage): no keychain-access-groups entitlement
   # on purpose. Release builds are ad-hoc signed without a team/provisioning
   # profile, and a restricted entitlement there can stop the app launching.
-  # If the keychain refuses, AccountStore falls back to the app database.
+  # If the keychain refuses, Sahra asks before going on without saving the
+  # password; it never writes it to the app database.
 
   # IPTV panels and poster hosts are frequently plain http.
   for f in macos/Runner/Info.plist ios/Runner/Info.plist; do
@@ -31,6 +32,13 @@ if [[ "$(uname)" == "Darwin" ]]; then
     $PB -c "Set :CFBundleDisplayName Sahra" "$f" 2>/dev/null || \
       $PB -c "Add :CFBundleDisplayName string Sahra" "$f"
   done
+
+  # iPhone: a playlist server on the home network (e.g. http://192.168.x.x)
+  # needs iOS's local network permission, and iOS shows this reason.
+  if [[ -f ios/Runner/Info.plist ]]; then
+    $PB -c "Delete :NSLocalNetworkUsageDescription" ios/Runner/Info.plist 2>/dev/null || true
+    $PB -c "Add :NSLocalNetworkUsageDescription string Sahra needs this only to play a playlist from a server on your home network." ios/Runner/Info.plist
+  fi
 
   # Mac: list Sahra under Entertainment (Launchpad, Finder "Applications" groups).
   if [[ -f macos/Runner/Info.plist ]]; then

@@ -50,7 +50,7 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool allowUnsaved = false}) async {
     final s = S.of(context);
     final edit = widget.edit;
     if (_server.text.trim().isEmpty || _user.text.trim().isEmpty) return;
@@ -74,21 +74,50 @@ class _LoginScreenState extends State<LoginScreen> {
             password: _pass.text.isNotEmpty ? _pass.text : (old?.password ?? ''),
           );
         }
-        await app.editAccount(renamed, credentials: creds);
+        await app.editAccount(renamed, credentials: creds, allowUnsaved: allowUnsaved);
         if (mounted && nav.canPop()) nav.pop();
       } else {
         await app.login(
           Account(server: _server.text.trim(), username: _user.text.trim(), password: _pass.text),
           name: _name.text,
+          allowUnsaved: allowUnsaved,
         );
         // Adding switches to the new playlist, which already closes this route.
         if (mounted && nav.canPop()) nav.pop();
       }
+    } on SecureStoreUnavailable {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      if (await _askContinueUnsaved() == true && mounted) await _submit(allowUnsaved: true);
     } catch (e) {
       if (mounted) setState(() => _error = '${s.loginFailed}\n$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// The secure store refused the password: never fall back to saving it
+  /// as plain text. Let the person choose to go on for this run only.
+  Future<bool?> _askContinueUnsaved() {
+    final ar = S.of(context).ar;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('secure-store-unavailable'),
+        icon: const Icon(Icons.lock_outline_rounded),
+        title: Text(ar ? 'مش هقدر أحفظ الباسورد بأمان' : "Can't save the password securely"),
+        content: Text(ar
+            ? 'التخزين الآمن على الجهاز ده مش شغال، فسهرة مش هتحفظ الباسورد. تقدر تكمل من غير حفظ، وهتكتبه تاني أول ما تفتح سهرة المرة الجاية.'
+            : "This device's secure storage isn't working, so Sahra won't save the password. You can go on without saving it and type it again the next time you open Sahra."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(ar ? 'كمّل من غير حفظ' : 'Continue without saving'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override

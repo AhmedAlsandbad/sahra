@@ -509,10 +509,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Adds a playlist after checking the credentials, and switches to it.
-  Future<void> login(Account a, {String? name}) async {
+  ///
+  /// Throws [SecureStoreUnavailable] when the password can't be saved
+  /// securely; call again with [allowUnsaved] once the person agrees to
+  /// go on without saving it. Signing in again to a playlist that is
+  /// already saved (e.g. its password wasn't kept) reuses it and its library.
+  Future<void> login(Account a, {String? name, bool allowUnsaved = false}) async {
     final api = XtreamApi(a);
     final info = await api.authenticate();
-    final added = await accounts.add(a, name: name);
+    final existing = accounts.find(a.server, a.username);
+    final AccountInfo added;
+    if (existing != null) {
+      await accounts.update(existing, password: a.password, allowUnsaved: allowUnsaved);
+      added = existing;
+    } else {
+      added = await accounts.add(a, name: name, allowUnsaved: allowUnsaved);
+    }
     final old = await _deactivate();
     await _activate(added.id);
     db.setKv('exp_date', '${info['exp_date'] ?? ''}');
@@ -522,11 +534,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Renames a playlist and/or changes its credentials (verified first).
-  Future<void> editAccount(AccountInfo info, {Account? credentials}) async {
+  Future<void> editAccount(AccountInfo info, {Account? credentials, bool allowUnsaved = false}) async {
     if (credentials != null) {
       final res = await XtreamApi(credentials).authenticate();
       info = info.copyWith(server: credentials.server, username: credentials.username);
-      await accounts.update(info, password: credentials.password);
+      await accounts.update(info, password: credentials.password, allowUnsaved: allowUnsaved);
       if (activeAccount?.id == info.id) {
         account = credentials;
         _api = XtreamApi(credentials);
