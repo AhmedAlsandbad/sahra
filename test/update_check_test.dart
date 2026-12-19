@@ -5,16 +5,27 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sahra/core/update_check.dart';
 
-Map<String, dynamic> release({String tag = 'build-43', bool prerelease = false}) => {
+Map<String, dynamic> release(
+        {String tag = 'build-43', bool prerelease = false, String? name, String? body}) =>
+    {
       'tag_name': tag,
+      'name': name,
+      'body': body,
       'draft': false,
       'prerelease': prerelease,
       'html_url': 'https://github.com/AhmedAlsandbad/sahra/releases/tag/$tag',
       'assets': [
-        for (final n in ['Sahra-macOS-arm64.dmg', 'Sahra-macOS-intel.dmg', 'Sahra-Setup.exe'])
+        for (final n in [
+          'Sahra-macOS-arm64.dmg',
+          'Sahra-macOS-arm64.zip',
+          'Sahra-macOS-intel.dmg',
+          'Sahra-macOS-intel.zip',
+          'Sahra-Setup.exe',
+        ])
           {
             'name': n,
-            'browser_download_url': 'https://github.com/AhmedAlsandbad/sahra/releases/download/$tag/$n',
+            'browser_download_url':
+                'https://github.com/AhmedAlsandbad/sahra/releases/download/$tag/$n',
             'digest': 'sha256:${'AB' * 32}',
           },
       ],
@@ -27,10 +38,32 @@ void main() {
     expect(buildFromTag(null), isNull);
   });
 
-  test('picks the DMG for the Mac chip and the installer for Windows', () {
-    expect(parseLatestRelease(release(), os: 'macos', arm: true)!.assetName, 'Sahra-macOS-arm64.dmg');
-    expect(parseLatestRelease(release(), os: 'macos', arm: false)!.assetName, 'Sahra-macOS-intel.dmg');
-    expect(parseLatestRelease(release(), os: 'windows')!.downloadUrl, endsWith('/build-43/Sahra-Setup.exe'));
+  test('picks the zip for the Mac chip, DMG as fallback, installer for Windows', () {
+    final arm = parseLatestRelease(release(), os: 'macos', arm: true)!;
+    expect(arm.assetName, 'Sahra-macOS-arm64.zip');
+    expect(arm.downloadUrl, endsWith('/build-43/Sahra-macOS-arm64.zip'));
+    expect(arm.fallbackAssetName, 'Sahra-macOS-arm64.dmg');
+    expect(arm.fallbackUrl, endsWith('/build-43/Sahra-macOS-arm64.dmg'));
+
+    final intel = parseLatestRelease(release(), os: 'macos', arm: false)!;
+    expect(intel.assetName, 'Sahra-macOS-intel.zip');
+    expect(intel.fallbackAssetName, 'Sahra-macOS-intel.dmg');
+
+    final win = parseLatestRelease(release(), os: 'windows')!;
+    expect(win.downloadUrl, endsWith('/build-43/Sahra-Setup.exe'));
+    expect(win.fallbackUrl, isNull);
+  });
+
+  test('android and ios get no file, just the release page', () {
+    for (final os in ['android', 'ios']) {
+      expect(assetNameFor(os: os), isNull);
+      final info = parseLatestRelease(release(), os: os)!;
+      expect(info.downloadUrl, isNull);
+      expect(info.assetName, isNull);
+      expect(info.sha256, isNull);
+      expect(info.fallbackUrl, isNull);
+      expect(info.pageUrl, endsWith('/releases/tag/build-43'));
+    }
   });
 
   test('a prerelease or a non-build tag is ignored', () {
@@ -51,6 +84,59 @@ void main() {
     expect(sha256FromDigest('md5:abc'), isNull);
     expect(sha256FromDigest('sha256:short'), isNull);
     expect(sha256FromDigest(null), isNull);
+  });
+
+  test('keeps the release name and a plain-text notes excerpt', () {
+    final info = parseLatestRelease(
+      release(
+        name: 'Sahra build 43',
+        body: '## What changed\n\n'
+            '- **Faster** home screen\n'
+            '- Fixed [the player](https://example.com/issue) stalling\n\n'
+            '![shot](https://example.com/shot.png)\n'
+            'See https://example.com/more for details.\n',
+      ),
+      os: 'macos',
+    )!;
+    expect(info.name, 'Sahra build 43');
+    expect(info.notes, contains('What changed'));
+    expect(info.notes, contains('• Faster home screen'));
+    expect(info.notes, contains('• Fixed the player stalling'));
+    expect(info.notes, isNot(contains('#')));
+    expect(info.notes, isNot(contains('**')));
+    expect(info.notes, isNot(contains('http')));
+    expect(info.notes, isNot(contains('shot.png')));
+  });
+
+  test('notes excerpt caps at about 400 chars on a word boundary', () {
+    final body = List.filled(120, 'word').join(' ');
+    final notes = notesExcerpt(body)!;
+    expect(notes.length, lessThanOrEqualTo(401));
+    expect(notes, endsWith('…'));
+    expect(notes, isNot(contains('wor…')));
+    expect(notesExcerpt('short notes'), 'short notes');
+    expect(notesExcerpt(''), isNull);
+    expect(notesExcerpt(null), isNull);
+    expect(notesExcerpt('## \n\n---\n'), isNull);
+  });
+
+  test('missing name and body stay null', () {
+    final info = parseLatestRelease(release(name: '  '), os: 'windows')!;
+    expect(info.name, isNull);
+    expect(info.notes, isNull);
+  });
+
+  test('bundle path comes from the executable inside the .app', () {
+    expect(bundlePathFromExecutable('/Applications/Sahra.app/Contents/MacOS/Sahra'),
+        '/Applications/Sahra.app');
+    expect(
+      bundlePathFromExecutable('/Users/mo/Applications/Sahra.app/Contents/MacOS/sahra'),
+      '/Users/mo/Applications/Sahra.app',
+    );
+    expect(bundlePathFromExecutable('/usr/local/bin/sahra'), isNull);
+    expect(bundlePathFromExecutable('/Applications/Sahra.app/Contents/Frameworks/x'), isNull);
+    expect(bundlePathFromExecutable('Sahra'), isNull);
+    expect(bundlePathFromExecutable(''), isNull);
   });
 
   test('fetch returns null when GitHub fails', () async {
