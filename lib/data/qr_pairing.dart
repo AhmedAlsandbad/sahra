@@ -280,10 +280,6 @@ class QrPairingServer {
   int _attempts = 0;
   bool _submitting = false;
   bool _completed = false;
-
-  /// Requests whose body stream was already listened to (a second
-  /// listen throws, so _respond must not try to drain those).
-  final Set<HttpRequest> _bodyRead = {};
   bool _expiryPending = false;
   bool _closed = false;
   Future<void>? _teardown;
@@ -421,6 +417,22 @@ class QrPairingServer {
     final isPost = req.method == 'POST';
     if (isPost) _attempts++;
 
+    // Read the whole body up front, before any reply. Replying with
+    // body bytes still unread resets the socket on Windows and the
+    // phone never sees the answer (wrong token, oversized, locked).
+    List<int>? bodyBytes;
+    var bodyTooLarge = false;
+    var bodyTimedOut = false;
+    if (isPost) {
+      try {
+        bodyBytes = await _readBody(req);
+      } on _BodyTooLarge {
+        bodyTooLarge = true;
+      } on TimeoutException {
+        bodyTimedOut = true;
+      }
+    }
+
     if (!constantTimeEquals(req.uri.queryParameters['t'] ?? '', token)) {
       await _fail(
           req,
@@ -464,9 +476,8 @@ class QrPairingServer {
       return;
     }
 
-    // Submission. Body first, capped, then parse, then hand over.
-    final declared = req.contentLength;
-    if (declared > _maxBodyBytes) {
+    // Submission: body was read (and capped) up front; parse, hand over.
+    if (bodyTooLarge) {
       await _fail(
           req,
           HttpStatus.requestEntityTooLarge,
@@ -474,21 +485,12 @@ class QrPairingServer {
           'That was too large — check the details and try again.');
       return;
     }
-    final List<int> bytes;
-    try {
-      bytes = await _readBody(req);
-    } on _BodyTooLarge {
-      await _fail(
-          req,
-          HttpStatus.requestEntityTooLarge,
-          'البيانات كبيرة قوي، راجعها وجرّب تاني.',
-          'That was too large — check the details and try again.');
-      return;
-    } on TimeoutException {
+    if (bodyTimedOut) {
       await _fail(req, HttpStatus.requestTimeout, 'الاتصال بطيء، جرّب تاني.',
           'The connection timed out — please try again.');
       return;
     }
+    final bytes = bodyBytes ?? const <int>[];
 
     final QrPairingPayload payload;
     try {
@@ -600,46 +602,22 @@ class QrPairingServer {
               ));
   }
 
+  /// Consumes the whole body, storing only up to the cap and
+  /// discarding the rest (bounded), so the reply that follows is
+  /// never sent with unread bytes on the socket.
   Future<List<int>> _readBody(HttpRequest req) async {
-    _bodyRead.add(req);
     final bytes = <int>[];
+    var total = 0;
     await for (final chunk in req.timeout(const Duration(seconds: 15))) {
-      bytes.addAll(chunk);
-      if (bytes.length > _maxBodyBytes) throw const _BodyTooLarge();
+      total += chunk.length;
+      if (bytes.length <= _maxBodyBytes) bytes.addAll(chunk);
+      if (total > 4 * 1024 * 1024) break;
     }
+    if (total > _maxBodyBytes) throw const _BodyTooLarge();
     return bytes;
   }
 
   Future<void> _respond(HttpRequest req, int status, String html) async {
-    // Drain any unread request body first (early rejects: wrong token,
-    // oversized, locked). Closing a socket with unread data resets the
-    // connection on Windows and the phone never sees the answer.
-    // Bounded so a huge body cannot hold the session open.
-    if (!_bodyRead.contains(req)) {
-      _bodyRead.add(req);
-      // Listen to completion without cancelling: cancelling the
-      // request subscription destroys the socket on Windows before
-      // the reply is read.
-      final drained = Completer<void>();
-      var bytes = 0;
-      req.listen(
-        (chunk) {
-          bytes += chunk.length;
-          if (bytes > 256 * 1024 && !drained.isCompleted) {
-            drained.complete();
-          }
-        },
-        onDone: () {
-          if (!drained.isCompleted) drained.complete();
-        },
-        onError: (_) {
-          if (!drained.isCompleted) drained.complete();
-        },
-        cancelOnError: true,
-      );
-      await drained.future
-          .timeout(const Duration(seconds: 3), onTimeout: () {});
-    }
     try {
       final res = req.response;
       res.statusCode = status;
