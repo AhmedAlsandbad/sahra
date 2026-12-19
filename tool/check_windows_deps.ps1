@@ -10,7 +10,8 @@ $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sel
 if (-not $dumpbin) { throw "dumpbin not found" }
 $shipped = @{}
 Get-ChildItem $AppDir -Recurse -File | ForEach-Object { $shipped[$_.Name.ToLower()] = $true }
-$notWindows = '^(vcruntime|msvcp|concrt|vccorlib|ucrtbased|vcomp|mfc|msvcr)'
+# msvcr\d+ (old VC runtimes) only: plain msvcrt.dll is part of Windows.
+$notWindows = '^(vcruntime|msvcp|concrt|vccorlib|ucrtbased|vcomp|mfc|msvcr\d)'
 $sys = "$env:WINDIR\System32"
 # Two DLLs ship but never load on Windows, so their missing imports don't
 # matter. Each is allowed only while no shipped file imports it; if one
