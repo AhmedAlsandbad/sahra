@@ -606,6 +606,20 @@ class QrPairingServer {
   }
 
   Future<void> _respond(HttpRequest req, int status, String html) async {
+    // Drain any unread request body first (early rejects: wrong token,
+    // oversized, locked). Closing a socket with unread data resets the
+    // connection on Windows and the phone never sees the answer.
+    // Bounded so a huge body cannot hold the session open.
+    try {
+      var drained = 0;
+      await for (final chunk
+          in req.timeout(const Duration(seconds: 3))) {
+        drained += chunk.length;
+        if (drained > 256 * 1024) break;
+      }
+    } catch (_) {
+      // Body already read, or the phone went away; answer anyway.
+    }
     try {
       final res = req.response;
       res.statusCode = status;
