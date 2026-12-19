@@ -733,7 +733,14 @@ class _RelatedCard extends StatefulWidget {
 
 class _RelatedCardState extends State<_RelatedCard> {
   final app = AppState.instance;
+  final _artKey = GlobalKey();
   bool _hover = false;
+
+  void _open() {
+    final it = widget.item;
+    PosterFlight.recordSource(_artKey, it, startImage: it.backdrop ?? it.image);
+    openItem(context, it);
+  }
   late bool _fav = app.catalog.isFavorite(widget.item.kind, widget.item.id);
 
   @override
@@ -754,14 +761,17 @@ class _RelatedCardState extends State<_RelatedCard> {
           Stack(children: [
             InkWell(
               borderRadius: BorderRadius.circular(12),
-              onTap: () => openItem(context, it),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 300,
-                  height: 169,
-                  child: NetImage(it.backdrop ?? it.image,
-                      decodeWidth: 300, fallbackText: it.title),
+              onTap: _open,
+              child: PosterFlightSource(
+                key: _artKey,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: SizedBox(
+                    width: 300,
+                    height: 169,
+                    child: NetImage(it.backdrop ?? it.image,
+                        decodeWidth: 300, fallbackText: it.title),
+                  ),
                 ),
               ),
             ),
@@ -792,7 +802,7 @@ class _RelatedCardState extends State<_RelatedCard> {
           ]),
           const SizedBox(height: 8),
           InkWell(
-            onTap: () => openItem(context, it),
+            onTap: _open,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               BidiText(it.title,
                   maxLines: 1,

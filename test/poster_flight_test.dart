@@ -132,4 +132,40 @@ void main() {
     expect(DetailHeader.plotFits(ctx, 'A short plot.'), isTrue);
     expect(DetailHeader.plotFits(ctx, List.filled(80, 'A much longer plot line').join(' ')), isFalse);
   });
+
+  testWidgets('a Top 10 card hands its poster to the flight too', (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navKey,
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 220,
+            height: 240,
+            child: Builder(
+              builder: (c) => Top10Card(
+                key: const ValueKey('top'),
+                rank: 1,
+                item: _card,
+                onTap: () => Navigator.of(c).push(PosterFlight.route(
+                  const Scaffold(body: Text('details')),
+                  origin: PosterFlight.take(_card),
+                )),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.byType(ClipRRect).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(PosterFlight.flying.value, isNotNull);
+    final hidden = tester.widgetList<Opacity>(
+        find.descendant(of: find.byKey(const ValueKey('top')), matching: find.byType(Opacity)));
+    expect(hidden.any((o) => o.opacity == 0), isTrue);
+    await tester.pumpAndSettle();
+    expect(PosterFlight.flying.value, isNull);
+  });
 }

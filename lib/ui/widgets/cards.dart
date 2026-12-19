@@ -987,11 +987,21 @@ class _ShelfRowState extends State<ShelfRow> {
 }
 
 /// Netflix-style "Top 10" tile: big outlined rank number behind the poster.
-class Top10Card extends StatelessWidget {
+class Top10Card extends StatefulWidget {
   final int rank;
   final MediaItem item;
   final VoidCallback onTap;
   Top10Card({super.key, required this.rank, required this.item, required this.onTap});
+
+  @override
+  State<Top10Card> createState() => _Top10CardState();
+}
+
+class _Top10CardState extends State<Top10Card> {
+  final _posterKey = GlobalKey();
+
+  int get rank => widget.rank;
+  MediaItem get item => widget.item;
 
   @override
   Widget build(BuildContext context) {
@@ -1022,11 +1032,17 @@ class Top10Card extends StatelessWidget {
           bottom: 6,
           width: 145,
           child: Hoverable(
-            onTap: onTap,
+            onTap: () {
+              PosterFlight.recordSource(_posterKey, item);
+              widget.onTap();
+            },
             radius: radius,
-            child: ClipRRect(
-              borderRadius: radius,
-              child: NetImage(item.image, decodeWidth: 160, fallbackText: item.title),
+            child: PosterFlightSource(
+              key: _posterKey,
+              child: ClipRRect(
+                borderRadius: radius,
+                child: NetImage(item.image, decodeWidth: 160, fallbackText: item.title),
+              ),
             ),
           ),
         ),

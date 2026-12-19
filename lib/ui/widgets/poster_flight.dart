@@ -13,7 +13,11 @@ class PosterOrigin {
   final String? image;
   final Object owner;
   final DateTime at;
-  const PosterOrigin(this.key, this.rect, this.image, this.owner, this.at);
+
+  /// What the card itself showed, when it isn't the poster (a wide card
+  /// showing the backdrop). The flight fades from it to the poster.
+  final String? startImage;
+  const PosterOrigin(this.key, this.rect, this.image, this.owner, this.at, {this.startImage});
 }
 
 /// Poster to details motion. A card records its poster just before it
@@ -41,11 +45,19 @@ class PosterFlight {
 
   static String keyOf(MediaItem item) => '${item.kind.key}:${item.id}';
 
-  static void record(BuildContext? posterContext, MediaItem item, Object owner) {
+  static void record(BuildContext? posterContext, MediaItem item, Object owner, {String? startImage}) {
     final box = posterContext?.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final rect = box.localToGlobal(Offset.zero) & box.size;
-    _last = PosterOrigin(keyOf(item), rect, item.image, owner, DateTime.now());
+    _last = PosterOrigin(keyOf(item), rect, item.image, owner, DateTime.now(),
+        startImage: startImage == item.image ? null : startImage);
+  }
+
+  /// [record] for a card that wraps its artwork in a [PosterFlightSource]
+  /// with [key].
+  static void recordSource(GlobalKey key, MediaItem item, {String? startImage}) {
+    final ctx = key.currentContext;
+    if (ctx != null) record(ctx, item, ctx, startImage: startImage);
   }
 
   /// The record for [item] if it is fresh, then forgets it.
@@ -92,6 +104,7 @@ class PosterFlight {
             animation: a,
             origin: origin.rect.shift(-navOffset),
             image: origin.image,
+            startImage: origin.startImage,
             owner: origin.owner,
             child: fade,
           );
@@ -103,12 +116,14 @@ class _Flight extends StatefulWidget {
   final Animation<double> animation;
   final Rect origin;
   final String? image;
+  final String? startImage;
   final Object owner;
   final Widget child;
   const _Flight(
       {required this.animation,
       required this.origin,
       required this.image,
+      required this.startImage,
       required this.owner,
       required this.child});
 
@@ -180,7 +195,16 @@ class _FlightState extends State<_Flight> {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(radius),
-                    child: NetImage(widget.image, decodeWidth: 340, filterQuality: FilterQuality.medium),
+                    child: Stack(fit: StackFit.expand, children: [
+                      NetImage(widget.image, decodeWidth: 340, filterQuality: FilterQuality.medium),
+                      // A wide card's backdrop melts into the poster on the way.
+                      if (widget.startImage != null)
+                        Opacity(
+                          opacity: (1 - t * 1.6).clamp(0.0, 1.0),
+                          child: NetImage(widget.startImage,
+                              decodeWidth: 300, filterQuality: FilterQuality.medium),
+                        ),
+                    ]),
                   ),
                 ),
               ),
@@ -190,4 +214,19 @@ class _FlightState extends State<_Flight> {
       ),
     ]);
   }
+}
+
+/// Card artwork that a details page can grow out of. Hidden while its copy
+/// flies. Give it a [GlobalKey] and call [PosterFlight.recordSource] with
+/// that key just before opening the item.
+class PosterFlightSource extends StatelessWidget {
+  final Widget child;
+  const PosterFlightSource({required GlobalKey key, required this.child}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Object?>(
+        valueListenable: PosterFlight.flying,
+        builder: (_, owner, child) => Opacity(opacity: identical(owner, context) ? 0 : 1, child: child),
+        child: child,
+      );
 }
