@@ -280,6 +280,10 @@ class QrPairingServer {
   int _attempts = 0;
   bool _submitting = false;
   bool _completed = false;
+
+  /// Requests whose body stream was already listened to (a second
+  /// listen throws, so _respond must not try to drain those).
+  final Set<HttpRequest> _bodyRead = {};
   bool _expiryPending = false;
   bool _closed = false;
   Future<void>? _teardown;
@@ -597,6 +601,7 @@ class QrPairingServer {
   }
 
   Future<List<int>> _readBody(HttpRequest req) async {
+    _bodyRead.add(req);
     final bytes = <int>[];
     await for (final chunk in req.timeout(const Duration(seconds: 15))) {
       bytes.addAll(chunk);
@@ -610,15 +615,18 @@ class QrPairingServer {
     // oversized, locked). Closing a socket with unread data resets the
     // connection on Windows and the phone never sees the answer.
     // Bounded so a huge body cannot hold the session open.
-    try {
-      var drained = 0;
-      await for (final chunk
-          in req.timeout(const Duration(seconds: 3))) {
-        drained += chunk.length;
-        if (drained > 256 * 1024) break;
+    if (!_bodyRead.contains(req)) {
+      _bodyRead.add(req);
+      try {
+        var drained = 0;
+        await for (final chunk
+            in req.timeout(const Duration(seconds: 3))) {
+          drained += chunk.length;
+          if (drained > 256 * 1024) break;
+        }
+      } catch (_) {
+        // The phone went away mid-body; answer anyway.
       }
-    } catch (_) {
-      // Body already read, or the phone went away; answer anyway.
     }
     try {
       final res = req.response;
