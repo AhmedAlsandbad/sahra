@@ -637,8 +637,12 @@ class QrPairingServer {
       res.headers.set('referrer-policy', 'no-referrer');
       res.headers.set('content-security-policy',
           "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-      res.headers.set(HttpHeaders.connectionHeader, 'close');
-      res.write(html);
+      // No Connection: close — on Windows, closing right after an
+      // early reply can reset the socket before the phone reads it.
+      // The server teardown closes everything when the session ends.
+      final bytes = utf8.encode(html);
+      res.contentLength = bytes.length;
+      res.add(bytes);
       await res.close();
     } catch (_) {
       // Phone went away mid-reply; nothing to salvage or log.
