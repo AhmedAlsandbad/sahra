@@ -617,16 +617,28 @@ class QrPairingServer {
     // Bounded so a huge body cannot hold the session open.
     if (!_bodyRead.contains(req)) {
       _bodyRead.add(req);
-      try {
-        var drained = 0;
-        await for (final chunk
-            in req.timeout(const Duration(seconds: 3))) {
-          drained += chunk.length;
-          if (drained > 256 * 1024) break;
-        }
-      } catch (_) {
-        // The phone went away mid-body; answer anyway.
-      }
+      // Listen to completion without cancelling: cancelling the
+      // request subscription destroys the socket on Windows before
+      // the reply is read.
+      final drained = Completer<void>();
+      var bytes = 0;
+      req.listen(
+        (chunk) {
+          bytes += chunk.length;
+          if (bytes > 256 * 1024 && !drained.isCompleted) {
+            drained.complete();
+          }
+        },
+        onDone: () {
+          if (!drained.isCompleted) drained.complete();
+        },
+        onError: (_) {
+          if (!drained.isCompleted) drained.complete();
+        },
+        cancelOnError: true,
+      );
+      await drained.future
+          .timeout(const Duration(seconds: 3), onTimeout: () {});
     }
     try {
       final res = req.response;
