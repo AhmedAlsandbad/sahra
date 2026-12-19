@@ -4,7 +4,7 @@ import 'package:sahra/core/multiview_texture.dart';
 void main() {
   group('multiviewTextureBucket', () {
     test('single tile is uncapped in every layout', () {
-      for (final layout in ['grid', 'main_side', 'side_by_side', 'three_up']) {
+      for (final layout in ['grid', 'main_side', 'columns', 'focus_strip']) {
         expect(multiviewTextureBucket(layout, 1, 0), isNull, reason: layout);
       }
     });
@@ -19,7 +19,7 @@ void main() {
     });
 
     test('two tiles get half-window buckets, 3-4 get quarter buckets', () {
-      for (final layout in ['grid', 'side_by_side', 'three_up']) {
+      for (final layout in ['grid', 'columns']) {
         expect(multiviewTextureBucket(layout, 2, 0), (960, 540), reason: layout);
         expect(multiviewTextureBucket(layout, 2, 1), (960, 540), reason: layout);
         for (var i = 0; i < 4; i++) {
@@ -27,6 +27,11 @@ void main() {
         }
         expect(multiviewTextureBucket(layout, 3, 2), (854, 480), reason: layout);
       }
+    });
+
+    test('focus_strip focus is large, strip tiles are thumbnails', () {
+      expect(multiviewTextureBucket('focus_strip', 4, 2, focus: 2), (1280, 720));
+      expect(multiviewTextureBucket('focus_strip', 4, 0, focus: 2), (480, 270));
     });
 
     test('unknown layout falls back to the generic buckets', () {

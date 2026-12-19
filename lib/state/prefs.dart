@@ -140,7 +140,7 @@ class SavedMultiview {
   const SavedMultiview(this.name, this.ids, {this.layout = defaultLayout});
 
   static const defaultLayout = 'grid';
-  static const layouts = {'grid', 'main_side', 'side_by_side', 'three_up'};
+  static const layouts = {'grid', 'main_side', 'columns', 'focus_strip', 'side_by_side', 'three_up'};
 
   /// Identity of the layout (its channels in order), independent of the name.
   String get key => keyOf(ids);

@@ -35,7 +35,9 @@ List<(String title, List<ShortcutRow> rows)> shortcutGroups(S s) {
       ([['J'], ['L']], t('رجوع أو تقديم 10 ثواني', 'Back or forward 10 seconds')),
       ([['↑'], ['↓']], t('الصوت أعلى أو أوطى', 'Volume up or down')),
       ([['M']], t('كتم الصوت', 'Mute')),
-      ([['F']], t('ملء الشاشة', 'Full screen')),
+      ([['F']], t('الشاشة المختارة ملء الشاشة', 'Focused screen full screen')),
+      ([['M']], t('كتم الصوت', 'Mute')),
+      ([['L']], t('غيّر ترتيب الشاشات', 'Change layout')),
       ([['N']], t('الحلقة الجاية', 'Next episode')),
       ([['S']], t('تخطي المقدمة أو التتر لما يظهر الزر', 'Skip intro or credits when the button shows')),
       ([['P']], t('صورة داخل صورة', 'Picture in picture')),
@@ -51,7 +53,9 @@ List<(String title, List<ShortcutRow> rows)> shortcutGroups(S s) {
     ]),
     (t('في عرض أكتر من قناة', 'In multiview'), [
       ([['1'], ['4']], t('اختار الشاشة اللي صوتها شغال', 'Pick the screen you hear')),
-      ([['F']], t('ملء الشاشة', 'Full screen')),
+      ([['F']], t('الشاشة المختارة ملء الشاشة', 'Focused screen full screen')),
+      ([['M']], t('كتم الصوت', 'Mute')),
+      ([['L']], t('غيّر ترتيب الشاشات', 'Change layout')),
       ([['Esc']], t('رجوع', 'Back')),
     ]),
   ];
