@@ -357,7 +357,15 @@ class QrPairingServer {
     _timer?.cancel();
     final future = () async {
       try {
-        await _server.close(force: true);
+        // Graceful first: force-closing can cut a reply the phone is
+        // still reading (Windows resets the socket). Idle keep-alive
+        // connections get a short grace, then force.
+        await _server
+            .close()
+            .timeout(const Duration(milliseconds: 800),
+                onTimeout: () async {
+          await _server.close(force: true);
+        });
       } catch (_) {
         // Already gone; teardown is teardown.
       }
