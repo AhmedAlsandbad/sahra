@@ -12,6 +12,7 @@ import 'item_menu.dart';
 import 'ui_kit.dart';
 import '../../core/bidi.dart';
 import 'mac_icons.dart';
+import 'poster_flight.dart';
 
 /// Hover-scale wrapper for desktop pointer UX.
 class Hoverable extends StatefulWidget {
@@ -257,6 +258,15 @@ class PosterCard extends StatefulWidget {
 }
 
 class _PosterCardState extends State<PosterCard> {
+  final _posterKey = GlobalKey();
+
+  /// Opens the item, noting where this poster is so the details page can
+  /// grow out of it.
+  void _open() {
+    PosterFlight.record(_posterKey.currentContext, item, this);
+    widget.onTap();
+  }
+
   // Loaded lazily on first hover/focus reveal (never in build): grid rows
   // carry narrow columns, so genre and My List state come from one lookup.
   bool? _inMyList;
@@ -323,7 +333,7 @@ class _PosterCardState extends State<PosterCard> {
                 _RoundAction(
                   icon: Icons.info_outline_rounded,
                   tooltip: s.moreInfo,
-                  onPressed: widget.onTap,
+                  onPressed: _open,
                 ),
               ]),
               if (meta.isNotEmpty) ...[
@@ -356,9 +366,14 @@ class _PosterCardState extends State<PosterCard> {
             onSecondaryTapUp: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             onLongPressStart: widget.otherPlaylist ? null : (d) => showItemMenu(context, d.globalPosition, item),
             child: Hoverable(
-            onTap: widget.onTap,
+            onTap: _open,
             radius: radius,
-            child: ClipRRect(
+            child: ValueListenableBuilder<Object?>(
+              valueListenable: PosterFlight.flying,
+              // Hidden while its copy flies to or from the details page.
+              builder: (context, owner, child) => Opacity(opacity: owner == this ? 0 : 1, child: child),
+              child: ClipRRect(
+              key: _posterKey,
               borderRadius: radius,
               child: _HoverReveal(
                 onReveal: _loadHoverData,
@@ -429,6 +444,7 @@ class _PosterCardState extends State<PosterCard> {
                 ],
                 ),
               ),
+            ),
             ),
           ),
           ),
@@ -971,11 +987,21 @@ class _ShelfRowState extends State<ShelfRow> {
 }
 
 /// Netflix-style "Top 10" tile: big outlined rank number behind the poster.
-class Top10Card extends StatelessWidget {
+class Top10Card extends StatefulWidget {
   final int rank;
   final MediaItem item;
   final VoidCallback onTap;
   Top10Card({super.key, required this.rank, required this.item, required this.onTap});
+
+  @override
+  State<Top10Card> createState() => _Top10CardState();
+}
+
+class _Top10CardState extends State<Top10Card> {
+  final _posterKey = GlobalKey();
+
+  int get rank => widget.rank;
+  MediaItem get item => widget.item;
 
   @override
   Widget build(BuildContext context) {
@@ -1006,11 +1032,17 @@ class Top10Card extends StatelessWidget {
           bottom: 6,
           width: 145,
           child: Hoverable(
-            onTap: onTap,
+            onTap: () {
+              PosterFlight.recordSource(_posterKey, item);
+              widget.onTap();
+            },
             radius: radius,
-            child: ClipRRect(
-              borderRadius: radius,
-              child: NetImage(item.image, decodeWidth: 160, fallbackText: item.title),
+            child: PosterFlightSource(
+              key: _posterKey,
+              child: ClipRRect(
+                borderRadius: radius,
+                child: NetImage(item.image, decodeWidth: 160, fallbackText: item.title),
+              ),
             ),
           ),
         ),
