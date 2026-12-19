@@ -6,6 +6,7 @@ import '../../data/accounts.dart';
 import '../../data/models.dart';
 import '../widgets/ui_kit.dart';
 import '../../state/app_state.dart';
+import 'qr_login.dart';
 
 /// Sign-in for the first playlist, and the "Add playlist" / "Edit
 /// playlist" form (pushed as a route) once one exists.
@@ -240,6 +241,18 @@ class _LoginScreenState extends State<LoginScreen> {
                           : Text(widget.edit != null ? (s.ar ? 'حفظ' : 'Save') : s.connect,
                               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
+                    if (widget.edit == null) ...[
+                      SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                builder: (_) => QrLoginScreen(addMode: widget.addMode))),
+                        icon: Icon(Icons.qr_code_2_rounded),
+                        label: Text(s.ar ? 'الإضافة برمز QR' : 'Add by QR',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
                     SizedBox(height: 16),
                     if (!routed)
                     Center(
