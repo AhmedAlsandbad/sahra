@@ -8,12 +8,15 @@
 /// cutting texture area by 4-20x.
 ///
 /// Returns null for "no cap" (a single tile fills the window, like the
-/// main player). [layout] is the SavedMultiview layout id.
-(int, int)? multiviewTextureBucket(String layout, int count, int index) {
+/// main player). [layout] is the SavedMultiview layout id; [focus] is the
+/// audible tile (only `focus_strip` depends on it).
+(int, int)? multiviewTextureBucket(String layout, int count, int index, {int focus = 0}) {
   if (count <= 1) return null;
   return switch (layout) {
     // Hero tile takes 70% of the width; side tiles stack in the rest.
     'main_side' => index == 0 ? (1280, 720) : (640, 360),
+    // Focused tile large on top; the strip tiles are thumbnails.
+    'focus_strip' => index == focus ? (1280, 720) : (480, 270),
     // Two tiles side by side are each half the window; three or four
     // shrink to quarter-ish shares in every other arrangement.
     _ => count == 2 ? (960, 540) : (854, 480),

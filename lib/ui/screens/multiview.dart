@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../core/live_reconnect.dart';
+import '../../core/multiview_layout.dart';
 import '../../core/multiview_texture.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
@@ -15,7 +16,6 @@ import '../../core/theme.dart';
 import '../../data/models.dart';
 import '../../platform/mac_bridge.dart';
 import '../../state/app_state.dart';
-import '../../state/prefs.dart' show SavedMultiview;
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/reconnect_chip.dart';
@@ -25,28 +25,27 @@ import '../widgets/mac_icons.dart';
 enum _Layout {
   grid('grid'),
   mainSide('main_side'),
-  sideBySide('side_by_side'),
-  threeUp('three_up');
+  columns('columns'),
+  focusStrip('focus_strip');
 
   final String id;
   const _Layout(this.id);
 
-  static _Layout fromId(String? id) => SavedMultiview.layouts.contains(id)
-      ? values.firstWhere((l) => l.id == id)
-      : _Layout.grid;
+  static _Layout fromId(String? id) =>
+      values.firstWhere((l) => l.id == normalizeMultiviewLayout(id));
 
   String label(bool ar) => switch (this) {
-        _Layout.grid => ar ? 'شبكة ٢×٢' : '2x2 grid',
+        _Layout.grid => ar ? 'شبكة' : 'Grid',
         _Layout.mainSide => ar ? 'رئيسية + جنب' : 'Main + side',
-        _Layout.sideBySide => ar ? 'جنب بعض' : 'Side by side',
-        _Layout.threeUp => ar ? 'تلاتة في صف' : 'Three up',
+        _Layout.columns => ar ? 'أعمدة جنب بعض' : 'Columns',
+        _Layout.focusStrip => ar ? 'كبيرة + شريط تحت' : 'Focus + strip',
       };
 
   IconData get icon => switch (this) {
         _Layout.grid => Icons.grid_view_rounded,
         _Layout.mainSide => Icons.view_sidebar_rounded,
-        _Layout.sideBySide => Icons.vertical_split_rounded,
-        _Layout.threeUp => Icons.view_column_rounded,
+        _Layout.columns => Icons.view_column_rounded,
+        _Layout.focusStrip => Icons.view_agenda_rounded,
       };
 }
 
@@ -90,7 +89,7 @@ class _Slot {
 
 class _MultiviewScreenState extends State<MultiviewScreen> {
   final app = AppState.instance;
-  static const _max = 4;
+  static const _max = multiviewMaxTiles;
   final List<_Slot> _slots = [];
   int _focus = 0;
   bool _fullscreen = false;
@@ -103,6 +102,8 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   bool _chrome = true;
   Timer? _chromeTimer;
   double _volume = 100;
+  bool _muted = false;
+  bool _overLimitConfirmed = false;
   // Now-playing programme per channel id, refreshed on a minute timer
   // (never queried in build).
   Map<int, String> _nowTitles = const {};
@@ -126,6 +127,22 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     _refreshEpg();
     _epgTimer = Timer.periodic(const Duration(seconds: 60), (_) => _refreshEpg());
     _pokeChrome();
+    // Opening a saved set already over the limit: warn once, don't block.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final playing = _slots.where((s) => s.channel != null).length;
+      if (playing > 1 && !_overLimitConfirmed) {
+        final max = await app.maxConnections();
+        if (mounted && playing > max) {
+          _overLimitConfirmed = true;
+          final s = S.of(context);
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(s.ar
+                ? 'فاتح $playing شاشات واشتراكك يسمح بـ $max اتصال — المزود ممكن يرفض أو يقطع واحدة.'
+                : '$playing screens open, subscription allows $max connection(s) — the provider may refuse or kick one.'),
+          ));
+        }
+      }
+    });
   }
 
   void _refreshEpg() {
@@ -148,6 +165,41 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     _chromeTimer = Timer(const Duration(seconds: 3), () {
       if (mounted && !_covered) setState(() => _chrome = false);
     });
+  }
+
+  /// Moves audio focus to tile [i]: exactly one tile is audible.
+  void _setFocus(int i) {
+    if (i < 0 || i >= _slots.length) return;
+    setState(() => _focus = i);
+    _syncTextureSizes(); // focus_strip geometry/buckets follow focus
+    _applyAudio();
+    _pokeChrome();
+  }
+
+  /// Connection guard: adding a tile past the account's known
+  /// max_connections can make the provider refuse or kick a stream, so
+  /// the user confirms once per session before we exceed it.
+  Future<bool> _guardAdd() async {
+    if (_overLimitConfirmed) return true;
+    final max = await app.maxConnections();
+    if (!multiviewNeedsConfirm(_slots.where((s) => s.channel != null).length, max)) return true;
+    if (!mounted) return false;
+    final s = S.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.ar ? 'عدّيت حد الاتصالات' : 'Over the connection limit'),
+        content: Text(s.ar
+            ? 'اشتراكك يسمح بـ $max اتصال في نفس الوقت. شاشة إضافية ممكن المزود يرفضها أو يقطع واحدة شغالة. تكمل؟'
+            : 'Your subscription allows $max simultaneous connection(s). An extra screen may be refused by the provider, or kick a playing one. Continue?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(s.ar ? 'كمّل' : 'Continue')),
+        ],
+      ),
+    );
+    if (ok == true) _overLimitConfirmed = true;
+    return ok == true;
   }
 
   /// Swaps two tiles by moving their slots: the keyed Video elements move
@@ -177,7 +229,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   void _syncTextureSizes() {
     for (var i = 0; i < _slots.length; i++) {
       final slot = _slots[i];
-      final bucket = multiviewTextureBucket(_layout.id, _slots.length, i);
+      final bucket = multiviewTextureBucket(_layout.id, _slots.length, i, focus: _focus);
       if (bucket == slot.textureBucket) continue;
       final seq = ++slot.textureSeq;
       unawaited(() async {
@@ -194,7 +246,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   }
 
   _Slot _addSlot(MediaItem? ch) {
-    final p = Player(configuration: PlayerConfiguration(bufferSize: 24 * 1024 * 1024));
+    final p = Player(configuration: PlayerConfiguration(bufferSize: 12 * 1024 * 1024));
     // Start at the bucket for the position this tile will occupy, so the
     // first frame is already capped; _syncTextureSizes corrects the
     // existing tiles (and this one, if more follow) afterwards.
@@ -228,11 +280,12 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     // A tile is a quarter of the window at most, and there can be four of
     // them: cap each one's cache well below the main player's, so four
     // live streams don't buffer like four full-screen players.
-    const props = {
+    final caps = multiviewBufferCaps(_slots.length);
+    final props = {
       'cache': 'yes',
-      'cache-secs': '10',
-      'demuxer-max-bytes': '32MiB',
-      'demuxer-max-back-bytes': '8MiB',
+      'cache-secs': '${caps.cacheSecs}',
+      'demuxer-max-bytes': '${caps.demuxerMiB}MiB',
+      'demuxer-max-back-bytes': '${caps.backMiB}MiB',
       'demuxer-readahead-secs': '5',
       'network-timeout': '20',
       'hwdec': 'auto-safe',
@@ -318,7 +371,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
       final p = _slots[i].player;
       unawaited(() async {
         try {
-          await p.setVolume(focused ? _volume : 0);
+          await p.setVolume(focused && !_muted ? _volume : 0);
         } catch (_) {}
         try {
           final dynamic native = p.platform;
@@ -413,6 +466,8 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   }
 
   Future<void> _pick(int? index) async {
+    if (index == null && !await _guardAdd()) return;
+    if (!mounted) return;
     final ch = await showDialog<MediaItem>(
       context: context,
       builder: (_) => _ChannelPicker(pool: widget.pool),
@@ -469,7 +524,14 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
+        const SingleActivator(LogicalKeyboardKey.keyF): () {
+          if (_focus < _slots.length) _expand(_slots[_focus]);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyM): () {
+          setState(() => _muted = !_muted);
+          _applyAudio();
+          _pokeChrome();
+        },
         const SingleActivator(LogicalKeyboardKey.keyL): () {
           setState(() => _layout = _Layout.values[(_layout.index + 1) % _Layout.values.length]);
           _syncTextureSizes();
@@ -482,12 +544,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
           }
         },
         for (var i = 0; i < 4; i++)
-          SingleActivator(LogicalKeyboardKey(0x00000000031 + i)): () {
-            if (i < _slots.length) setState(() {
-              _focus = i;
-              _applyAudio();
-            });
-          },
+          SingleActivator(LogicalKeyboardKey(0x00000000031 + i)): () => _setFocus(i),
       },
       child: Focus(
         autofocus: true,
@@ -551,36 +608,12 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   }
 
 
-  /// Tile rectangles for the current layout preset.
-  List<Rect> _rects(Size size, int n) {
-    final w = size.width, h = size.height;
-    switch (_layout) {
-      case _Layout.grid:
-        final cols = n == 1 ? 1 : 2;
-        final rows = n <= 2 ? 1 : 2;
-        return [
-          for (var i = 0; i < n; i++)
-            Rect.fromLTWH((i % cols) * w / cols, (i ~/ cols) * h / rows, w / cols, h / rows),
-        ];
-      case _Layout.sideBySide:
-        return [for (var i = 0; i < n; i++) Rect.fromLTWH(i * w / n, 0, w / n, h)];
-      case _Layout.threeUp:
-        final cols = n < 3 ? n : 3;
-        final rows = (n / cols).ceil();
-        return [
-          for (var i = 0; i < n; i++)
-            Rect.fromLTWH((i % cols) * w / cols, (i ~/ cols) * h / rows, w / cols, h / rows),
-        ];
-      case _Layout.mainSide:
-        if (n == 1) return [Rect.fromLTWH(0, 0, w, h)];
-        final mainW = w * 0.7;
-        final sideH = h / (n - 1);
-        return [
-          Rect.fromLTWH(0, 0, mainW, h),
-          for (var i = 1; i < n; i++) Rect.fromLTWH(mainW, (i - 1) * sideH, w - mainW, sideH),
-        ];
-    }
-  }
+  /// Tile rectangles for the current layout preset (pure geometry in
+  /// multiview_layout.dart, unit-tested).
+  List<Rect> _rects(Size size, int n) => [
+        for (final r in multiviewRects(_layout.id, n, size.width, size.height, focus: _focus))
+          Rect.fromLTWH(r.$1, r.$2, r.$3, r.$4),
+      ];
 
   Widget _layoutMenu(S s, {bool dark = false}) => PopupMenuButton<_Layout>(
         tooltip: s.ar ? 'ترتيب الشاشات' : 'Layout',
@@ -621,13 +654,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     final focused = i == _focus;
     final ch = slot.channel;
     final tile = GestureDetector(
-      onTap: () {
-        setState(() {
-          _focus = i;
-          _applyAudio();
-        });
-        _pokeChrome();
-      },
+      onTap: () => _setFocus(i),
       onDoubleTap: ch == null ? null : () => _expand(slot),
       child: Container(
         margin: const EdgeInsets.all(2),
@@ -659,7 +686,20 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(8)),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(focused ? Icons.volume_up_rounded : Icons.volume_off_rounded, size: 16, color: kOnMedia),
+                      GestureDetector(
+                        onTap: () {
+                          if (focused) {
+                            setState(() => _muted = !_muted);
+                            _applyAudio();
+                          } else {
+                            _setFocus(i);
+                          }
+                        },
+                        child: Icon(
+                            focused && !_muted ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                            size: 18,
+                            color: focused && !_muted ? kAccent : kOnMedia),
+                      ),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -692,7 +732,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(20)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(_volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 16, color: kOnMedia),
+                  Icon(_muted || _volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 16, color: kOnMedia),
                   SizedBox(
                     width: 110,
                     child: SliderTheme(
@@ -708,7 +748,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                         activeColor: kAccent,
                         inactiveColor: const Color(0x55FFFFFF),
                         onChanged: (v) {
-                          setState(() => _volume = v);
+                          setState(() { _volume = v; _muted = false; });
                           _pokeChrome();
                           unawaited(() async {
                             try {
@@ -793,11 +833,14 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                       child: NetImage(fav.image, fit: BoxFit.contain, decodeWidth: 44),
                     ),
                     label: Text(fav.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onPressed: () => setState(() {
-                      _play(_slots[i], fav);
-                      _focus = i;
-                      _applyAudio();
-                    }),
+                    onPressed: () async {
+                      if (!await _guardAdd() || !mounted) return;
+                      setState(() {
+                        _play(_slots[i], fav);
+                        _focus = i;
+                        _applyAudio();
+                      });
+                    },
                   ),
                 OutlinedButton.icon(
                   onPressed: () => _pick(i),
