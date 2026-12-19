@@ -12,6 +12,10 @@ if [[ "$(uname)" == "Darwin" ]]; then
     [[ -f "$f" ]] || continue
     $PB -c "Delete :com.apple.security.network.client" "$f" 2>/dev/null || true
     $PB -c "Add :com.apple.security.network.client bool true" "$f"
+    # "Add by QR" pairing listens on the LAN for the phone form
+    # (lib/data/qr_pairing.dart); without this the sandbox refuses bind.
+    $PB -c "Delete :com.apple.security.network.server" "$f" 2>/dev/null || true
+    $PB -c "Add :com.apple.security.network.server bool true" "$f"
     # Backup / restore: save and open a file the person picks themselves.
     $PB -c "Delete :com.apple.security.files.user-selected.read-write" "$f" 2>/dev/null || true
     $PB -c "Add :com.apple.security.files.user-selected.read-write bool true" "$f"

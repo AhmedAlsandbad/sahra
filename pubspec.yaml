@@ -1,7 +1,7 @@
 name: sahra
 description: Sahra - a personal IPTV player for live TV, movies and series on desktop.
 publish_to: "none"
-version: 1.0.0+11
+version: 1.1.0+12
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -37,6 +37,8 @@ dependencies:
   local_notifier: ^0.1.6
   # Apple's glyph font for the Mac icon set (see lib/ui/widgets/mac_icons.dart).
   cupertino_icons: ^1.0.8
+  # "Add by QR" pairing code on the login screen (lib/ui/screens/qr_login.dart).
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:
