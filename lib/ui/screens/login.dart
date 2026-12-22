@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/login_input.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/accounts.dart';
@@ -54,8 +55,33 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _submit({bool allowUnsaved = false}) async {
     final s = S.of(context);
     final edit = widget.edit;
-    if (_server.text.trim().isEmpty || _user.text.trim().isEmpty) return;
-    if (_pass.text.isEmpty && edit == null) return;
+    // A pasted get.php link fills username/password by itself.
+    final parsed = parseLoginInput(_server.text, _user.text, _pass.text);
+    if (parsed.extracted) {
+      _server.text = parsed.server;
+      _user.text = parsed.username;
+      _pass.text = parsed.password;
+    }
+    final serverError = validateServer(parsed.server, ar: s.ar);
+    if (serverError != null) {
+      setState(() => _error = serverError);
+      return;
+    }
+    if (parsed.username.isEmpty) {
+      setState(() => _error = s.ar ? 'اكتب اسم المستخدم.' : 'Enter the username.');
+      return;
+    }
+    if (parsed.password.isEmpty && edit == null) {
+      setState(() => _error = s.ar ? 'اكتب كلمة المرور.' : 'Enter the password.');
+      return;
+    }
+    // Same server + username already saved: say so instead of a mystery
+    // duplicate; continuing updates its password and switches to it.
+    if (edit == null && !allowUnsaved) {
+      final existing = AppState.instance.accounts.find(parsed.server, parsed.username);
+      if (existing != null && await _askDuplicate(existing.name) != true) return;
+      if (!mounted) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -79,7 +105,7 @@ class _LoginScreenState extends State<LoginScreen> {
         if (mounted && nav.canPop()) nav.pop();
       } else {
         await app.login(
-          Account(server: _server.text.trim(), username: _user.text.trim(), password: _pass.text),
+          Account(server: parsed.server, username: parsed.username, password: parsed.password),
           name: _name.text,
           allowUnsaved: allowUnsaved,
         );
@@ -91,10 +117,28 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _busy = false);
       if (await _askContinueUnsaved() == true && mounted) await _submit(allowUnsaved: true);
     } catch (e) {
-      if (mounted) setState(() => _error = '${s.loginFailed}\n$e');
+      if (mounted) setState(() => _error = describeLoginError(e, ar: s.ar));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<bool?> _askDuplicate(String name) {
+    final ar = S.of(context).ar;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.playlist_add_check_rounded),
+        title: Text(ar ? 'القائمة دي موجودة أصلًا' : 'This playlist is already saved'),
+        content: Text(ar
+            ? '«$name» بنفس السيرفر واسم المستخدم موجودة. لو كملت، سهرة هتحدّث كلمة المرور وتنقلك ليها بدل ما تعمل نسخة تانية.'
+            : '"$name" with the same server and username already exists. Continuing updates its password and switches to it instead of adding a duplicate.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ar ? 'حدّث وكمّل' : 'Update and continue')),
+        ],
+      ),
+    );
   }
 
   /// The secure store refused the password: never fall back to saving it
@@ -152,8 +196,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     Center(
                       child: Container(
-                        width: 72,
-                        height: 72,
+                        width: routed ? 48 : 72,
+                        height: routed ? 48 : 72,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(20),
                           boxShadow: Elevation.glow(kAccent),
@@ -165,8 +209,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     SizedBox(height: 16),
                     Text(s.appName,
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 36, fontWeight: FontWeight.w700)),
-                    SizedBox(height: 28),
+                        style: TextStyle(fontSize: routed ? 24 : 36, fontWeight: FontWeight.w700)),
+                    SizedBox(height: routed ? 14 : 28),
                     Text(
                         widget.edit != null
                             ? (s.ar ? 'تعديل القائمة' : 'Edit playlist')
@@ -176,6 +220,28 @@ class _LoginScreenState extends State<LoginScreen> {
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                     SizedBox(height: 4),
                     Text(s.loginSubtitle, style: TextStyle(color: kMuted)),
+                    if (widget.edit == null) ...[
+                      SizedBox(height: 16),
+                      FilledButton.tonalIcon(
+                        key: const Key('qr-login-button'),
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                builder: (_) => QrLoginScreen(addMode: widget.addMode))),
+                        icon: Icon(Icons.qr_code_2_rounded),
+                        label: Text(s.ar ? 'الإضافة برمز QR من الموبايل' : 'Add by QR from your phone',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                      SizedBox(height: 6),
+                      Row(children: [
+                        Expanded(child: Divider()),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(s.ar ? 'أو يدويًا' : 'or manually', style: TextStyle(color: kMuted, fontSize: 12)),
+                        ),
+                        Expanded(child: Divider()),
+                      ]),
+                    ],
                     SizedBox(height: 20),
                     if (routed) ...[
                       TextField(
@@ -194,6 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: InputDecoration(
                         labelText: s.server,
                         hintText: 'http://example.com:8080',
+                        helperText: s.ar ? 'تقدر تلزق رابط الاشتراك الكامل هنا' : 'You can paste your full subscription link here',
                         prefixIcon: Icon(Icons.dns_outlined),
                       ),
                     ),
@@ -204,7 +271,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       autofillHints: [AutofillHints.username],
                       decoration: InputDecoration(
                         labelText: s.username,
-                        prefixIcon: Icon(Icons.person_outline),
+                        prefixIcon: Icon(Icons.person_outline_rounded),
                       ),
                     ),
                     SizedBox(height: 12),
@@ -219,16 +286,27 @@ class _LoginScreenState extends State<LoginScreen> {
                         helperText: widget.edit != null
                             ? (s.ar ? 'سيبها فاضية عشان تفضل زي ما هي' : 'Leave empty to keep the current password')
                             : null,
-                        prefixIcon: Icon(Icons.lock_outline),
+                        prefixIcon: Icon(Icons.lock_outline_rounded),
                         suffixIcon: IconButton(
-                          icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
+                          icon: Icon(_obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded),
                           onPressed: () => setState(() => _obscure = !_obscure),
                         ),
                       ),
                     ),
                     if (_error != null) ...[
                       SizedBox(height: 12),
-                      Text(_error!, style: TextStyle(color: kError)),
+                      Container(
+                        padding: EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: kError.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Icon(Icons.error_outline_rounded, color: kError, size: 20),
+                          SizedBox(width: 8),
+                          Expanded(child: Text(_error!, style: TextStyle(color: kError))),
+                        ]),
+                      ),
                     ],
                     SizedBox(height: 20),
                     FilledButton(
@@ -241,18 +319,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           : Text(widget.edit != null ? (s.ar ? 'حفظ' : 'Save') : s.connect,
                               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
-                    if (widget.edit == null) ...[
-                      SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => Navigator.of(context).push(MaterialPageRoute<void>(
-                                builder: (_) => QrLoginScreen(addMode: widget.addMode))),
-                        icon: Icon(Icons.qr_code_2_rounded),
-                        label: Text(s.ar ? 'الإضافة برمز QR' : 'Add by QR',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                    ],
                     SizedBox(height: 16),
                     if (!routed)
                     Center(

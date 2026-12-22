@@ -14,6 +14,7 @@ import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/smooth_scroll.dart';
+import '../widgets/ui_kit.dart';
 
 /// Global instant search across movies, series and live channels, with a
 /// Netflix/UHF-style discovery surface when the field is empty: recent
@@ -97,7 +98,7 @@ class SearchScreenState extends State<SearchScreen> {
     }
     // Keep showing the previous results while typing; spinner only on first query.
     if (_results.isEmpty && !_searching) setState(() => _searching = true);
-    _debounce = Timer(const Duration(milliseconds: 180), () => _runSearch(q));
+    _debounce = Timer(const Duration(milliseconds: 90), () => _runSearch(q));
   }
 
   /// Recent searches are recorded on submit/selection, never per keystroke.
@@ -388,7 +389,21 @@ class SearchScreenState extends State<SearchScreen> {
         ),
         if (!searching) ..._discoverySlivers(s, side, compact, shelf)
         else if (_searching)
-          SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator(color: kAccent)))
+          // Poster-shaped skeletons: the layout is already there when
+          // results land, so nothing jumps.
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 24, side, 48),
+            sliver: SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: compact ? 150 : 165,
+                mainAxisSpacing: 20,
+                crossAxisSpacing: compact ? 10 : 16,
+                childAspectRatio: 0.56,
+              ),
+              itemCount: 12,
+              itemBuilder: (_, __) => const Skeleton(),
+            ),
+          )
         else if (visibleCount == 0) ...[
           SliverToBoxAdapter(
             child: Padding(

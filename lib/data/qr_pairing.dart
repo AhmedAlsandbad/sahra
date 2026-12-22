@@ -576,6 +576,10 @@ class QrPairingServer {
       bool allowExpiry = true,
       bool countAsFailure = true}) async {
     if (countAsFailure && _attempts >= _maxAttempts && req.method == 'POST') {
+      // Captured before the reply: the client can receive it and the
+      // in-flight submission can finish (successfully) before this
+      // continuation runs — its teardown must win, not the lock's.
+      final deferToSubmission = _submitting;
       await _respond(
           req,
           HttpStatus.tooManyRequests,
@@ -588,7 +592,9 @@ class QrPairingServer {
       // While a submission is being checked, teardown waits for its
       // answer: that path locks (or succeeds) on its own, and cutting
       // the server now would strand the phone mid-reply.
-      if (!_submitting) await _teardownOnce(QrPairingEnd.locked);
+      if (!deferToSubmission && !_completed) {
+        await _teardownOnce(QrPairingEnd.locked);
+      }
       return;
     }
     if (allowExpiry && _expired && !_submitting) {

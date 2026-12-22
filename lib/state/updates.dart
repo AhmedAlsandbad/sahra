@@ -64,14 +64,24 @@ class Updates {
 
   /// Asks GitHub now. Returns the newer build, or null when this one is
   /// the newest or GitHub could not be reached ([reached] tells which).
-  Future<({UpdateInfo? newer, bool reached})> check() async {
+  Future<({UpdateInfo? newer, bool reached, UpdateCheckError? error, int? status})>
+      check() async {
     final os = _os;
-    if (os == null) return (newer: null, reached: false);
-    final info = await fetchLatestRelease(os: os, arm: Abi.current() == Abi.macosArm64);
-    final newer = info != null && isNewerBuild(info.build, kAppBuild) ? info : null;
-    available.value = newer;
-    return (newer: newer, reached: info != null);
+    if (os == null) return (newer: null, reached: false, error: null, status: null);
+    final r = await fetchLatestReleaseResult(os: os, arm: Abi.current() == Abi.macosArm64);
+    final info = r.info;
+    // A local build (no build number) still gets told what the latest
+    // release is, with the page offered, instead of a dead end.
+    final newer = info != null && (isLocalBuild || isNewerBuild(info.build, kAppBuild))
+        ? info
+        : null;
+    available.value = isLocalBuild ? null : newer;
+    return (newer: newer, reached: info != null, error: r.error, status: r.status);
   }
+
+  /// Opens the releases page in the browser; false when even that fails.
+  Future<bool> openReleasesPage() =>
+      launchUrl(Uri.parse(kReleasesPage), mode: LaunchMode.externalApplication);
 
   /// At launch: wait a little, check at most every 6 hours, and return a
   /// newer build to offer once nothing is playing. Null when there is

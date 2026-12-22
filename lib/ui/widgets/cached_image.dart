@@ -335,11 +335,25 @@ class NetImage extends StatelessWidget {
         // No fade for memory-cache hits (sync) or while scrolling: dozens of
         // simultaneous opacity animations during a fling are pure raster cost.
         if (sync || isScrolling(context)) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 220),
-          child: child,
-        );
+        if (frame != null) return child;
+        // Still loading: a soft surface instead of a blank hole, so
+        // grids read as "posters coming" rather than broken layout.
+        return Stack(fit: StackFit.expand, children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [kSurface2, kSurface],
+              ),
+            ),
+          ),
+          AnimatedOpacity(
+            opacity: 0,
+            duration: const Duration(milliseconds: 220),
+            child: child,
+          ),
+        ]);
       },
       errorBuilder: (_, __, ___) => fallback ?? _Fallback(fallbackText),
     );

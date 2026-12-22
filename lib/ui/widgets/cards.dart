@@ -285,6 +285,30 @@ class _PosterCardState extends State<PosterCard> {
       _genre = item.genre ?? app.catalog.item(item.kind, item.id)?.genre;
     }
     if (mounted) setState(() {});
+    _prefetchDetails(app);
+  }
+
+  /// Hover/focus dwell means a click is likely: warm the details caches
+  /// (provider info + TMDB) so the page opens already populated. Both
+  /// are cache-first, so a repeat hover costs nothing, and failures are
+  /// swallowed — the details page retries for real.
+  void _prefetchDetails(AppState app) {
+    if (widget.otherPlaylist || item.kind == MediaKind.live) return;
+    final isMovie = item.kind == MediaKind.movie;
+    unawaited(app.catalog
+        .details(isMovie ? 'vod:${item.id}' : 'series:${item.id}',
+            () => isMovie ? app.api.vodInfo(item.id) : app.api.seriesInfo(item.id))
+        .then((_) {}, onError: (_) {}));
+    unawaited(app.tmdb
+        .fetch(
+          type: isMovie ? 'movie' : 'tv',
+          cacheKey: '${isMovie ? 'movie' : 'series'}:${item.id}',
+          tmdbId: item.tmdb,
+          title: item.name,
+          year: item.year,
+          language: app.locale.languageCode,
+        )
+        .then((_) {}, onError: (_) {}));
   }
 
   Widget _overlay(BuildContext context, bool visible) {

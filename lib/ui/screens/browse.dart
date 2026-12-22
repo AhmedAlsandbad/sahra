@@ -153,7 +153,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   void _filterItems(String value) {
     _filterTimer?.cancel();
-    _filterTimer = Timer(const Duration(milliseconds: 180), () {
+    _filterTimer = Timer(const Duration(milliseconds: 90), () {
       if (!mounted) return;
       setState(() {
         _itemFilter = value;
@@ -330,6 +330,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
               message: _filters.isEmpty
                   ? (s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.')
                   : (s.ar ? 'جرّب تخفف الفلاتر.' : 'Try loosening the filters.'),
+              action: _filters.isEmpty
+                  ? null
+                  : OutlinedButton.icon(
+                      onPressed: () => _applyFilters(const BrowseFilters()),
+                      icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                      label: Text(s.ar ? 'شيل الفلاتر' : 'Clear filters'),
+                    ),
             ),
           )
         else
