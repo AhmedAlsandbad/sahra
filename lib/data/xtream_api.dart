@@ -105,7 +105,12 @@ class XtreamApi {
   Future<Map<String, dynamic>> vodInfo(int id) async {
     final j = await _get({'action': 'get_vod_info', 'vod_id': '$id'},
         timeout: const Duration(seconds: 30));
-    return j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{};
+    // A non-map body (null, a list, an error string) is a panel hiccup,
+    // not "this movie has no info": throw so it is never cached. An
+    // empty map is a confirmed-empty answer and is negative-cached
+    // briefly by CatalogRepo.details.
+    if (j is! Map) throw XtreamException('Invalid movie response from provider');
+    return Map<String, dynamic>.from(j);
   }
 
   Future<Map<String, dynamic>> seriesInfo(int id) async {

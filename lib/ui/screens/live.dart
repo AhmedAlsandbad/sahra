@@ -880,7 +880,9 @@ class _ChannelRowState extends State<_ChannelRow> {
                 width: 40,
                 child: (_hover || _focused || widget.favorite)
                     ? IconButton(
-                        tooltip: widget.ar ? 'المفضلة' : 'Favourite',
+                        tooltip: widget.favorite
+                            ? (widget.ar ? 'شيل من المفضلة' : 'Remove from favourites')
+                            : (widget.ar ? 'أضف للمفضلة' : 'Add to favourites'),
                         icon: Icon(
                           widget.favorite ? Icons.star_rounded : Icons.star_outline_rounded,
                           color: widget.favorite ? kAccent : kMuted,

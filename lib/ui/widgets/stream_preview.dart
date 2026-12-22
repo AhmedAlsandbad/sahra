@@ -28,24 +28,85 @@ class PreviewPlayer {
   Future<void>? _opening;
   final ValueNotifier<bool> ready = ValueNotifier(false);
 
+  /// Bumped by every open/close/dispose request. An in-flight open checks
+  /// it after every await: a superseded player is disposed instead of
+  /// being left playing (or flipping [ready]) behind the newer request.
+  int _generation = 0;
+  bool _disposed = false;
+
+  /// Open/close run one at a time, in request order, so a close issued
+  /// while an open is still setting properties cannot dispose the player
+  /// out from under it and then have the open resurrect it.
+  Future<void> _queue = Future<void>.value();
+
   VideoController? get controller => _controller;
   bool get isOpen => _player != null;
 
+  Future<void> _enqueue(Future<void> Function() op) {
+    final result = _queue.then((_) => op());
+    _queue = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  bool _isCurrent(int generation, Player p) =>
+      !_disposed && generation == _generation && identical(_player, p);
+
+  void _setReady(bool value) {
+    if (!_disposed) ready.value = value;
+  }
+
   /// Opens [url] muted. Live streams play; VOD stays paused for seeking,
   /// unless [start] is given: then it plays from there (a silent preview).
-  Future<void> open(String url, {bool live = false, Duration? start}) async {
+  Future<void> open(String url, {bool live = false, Duration? start}) {
+    if (_disposed) return Future<void>.value();
     touch();
-    if (_url == url && _player != null) return _opening ?? Future.value();
-    await close();
+    final generation = ++_generation;
+    final result = _enqueue(() => _open(url, live: live, start: start, generation: generation));
+    _opening = result;
+    unawaited(result.then<void>((_) {
+      if (identical(_opening, result)) _opening = null;
+    }, onError: (Object _) {
+      if (identical(_opening, result)) _opening = null;
+    }));
+    return result;
+  }
+
+  Future<void> _open(String url,
+      {required bool live, required Duration? start, required int generation}) async {
+    // Superseded before it even started: the newer request owns the state.
+    if (_disposed || generation != _generation) return;
+    if (_url == url && _player != null) {
+      touch();
+      return;
+    }
+    await _closeInternal();
+    if (_disposed || generation != _generation) return;
     final p = Player(configuration: PlayerConfiguration(bufferSize: 8 * 1024 * 1024));
     _player = p;
     _controller = VideoController(p);
     _url = url;
-    ready.value = false;
-    final op = () async {
+    _setReady(false);
+
+    /// Disposes [p] if this open lost the race; true when it did.
+    Future<bool> abandonIfSuperseded() async {
+      if (_isCurrent(generation, p)) return false;
+      if (identical(_player, p)) {
+        _player = null;
+        _controller = null;
+        _url = null;
+        _setReady(false);
+      }
+      try {
+        await p.dispose();
+      } catch (_) {}
+      return true;
+    }
+
+    try {
       try {
         await p.setVolume(0);
       } catch (_) {}
+      if (await abandonIfSuperseded()) return;
       try {
         final dynamic native = p.platform;
         for (final e in <String, String>{
@@ -67,33 +128,35 @@ class PreviewPlayer {
           try {
             await native.setProperty(e.key, e.value);
           } catch (_) {}
+          if (await abandonIfSuperseded()) return;
         }
       } catch (_) {}
-      if (_player != p) return;
+      if (await abandonIfSuperseded()) return;
       await p.open(Media(url), play: live || start != null);
-      if (_player != p) return;
-      ready.value = true;
-    }();
-    _opening = op;
-    try {
-      await op;
+      if (await abandonIfSuperseded()) return;
+      _setReady(true);
+      touch();
     } catch (_) {
-      if (_player == p) await close();
-    } finally {
-      if (_opening == op) _opening = null;
+      if (_isCurrent(generation, p)) {
+        await _closeInternal();
+      } else {
+        await abandonIfSuperseded();
+      }
     }
   }
 
   /// Seeks the paused preview, debounced so dragging doesn't flood the server.
   void seek(Duration at) {
+    if (_disposed) return;
     touch();
     _seekDebounce?.cancel();
+    final generation = _generation;
     _seekDebounce = Timer(const Duration(milliseconds: 140), () async {
       final p = _player;
-      if (p == null) return;
+      if (p == null || _disposed || generation != _generation) return;
       try {
         await _opening;
-        if (_player == p) await p.seek(at);
+        if (_isCurrent(generation, p)) await p.seek(at);
       } catch (_) {}
     });
   }
@@ -102,18 +165,28 @@ class PreviewPlayer {
   /// [idle] window. The guide calls this while its preview tile is on
   /// screen so the tile never expires under the user's cursor.
   void touch() {
+    if (_disposed) return;
     _idleTimer?.cancel();
-    _idleTimer = Timer(idle, () => unawaited(close()));
+    _idleTimer = Timer(idle, () {
+      if (!_disposed) unawaited(close());
+    });
   }
 
-  Future<void> close() async {
+  Future<void> close() {
+    // Bump now, not when the queued close runs, so an in-flight open
+    // abandons (and disposes) its player at its next await.
+    _generation++;
+    return _enqueue(_closeInternal);
+  }
+
+  Future<void> _closeInternal() async {
     _idleTimer?.cancel();
     _seekDebounce?.cancel();
     final p = _player;
     _player = null;
     _controller = null;
     _url = null;
-    ready.value = false;
+    _setReady(false);
     if (p != null) {
       try {
         await p.dispose();
@@ -122,8 +195,16 @@ class PreviewPlayer {
   }
 
   void dispose() {
-    unawaited(close());
-    ready.dispose();
+    if (_disposed) return;
+    _disposed = true;
+    _generation++;
+    _idleTimer?.cancel();
+    _seekDebounce?.cancel();
+    // Drain first: disposing [ready] while a queued open/close may still
+    // touch it would throw. _setReady is already guarded; this also keeps
+    // listeners alive until the player is actually gone.
+    unawaited(_enqueue(_closeInternal).then<void>((_) => ready.dispose(),
+        onError: (Object _) => ready.dispose()));
   }
 }
 
@@ -163,20 +244,39 @@ class DetailPreview {
   Timer? _end;
   Timer? _watch;
   bool _started = false;
+  bool _disposed = false;
+
+  /// Bumped by stop/dispose so a schedule still awaiting [allowed] (or a
+  /// stopBeforePlay still awaiting the connection count) cannot start or
+  /// resurrect a clip after the page has moved on.
+  int _generation = 0;
+
+  bool _isLive(int generation) => !_disposed && generation == _generation;
 
   /// Plays [url] from [at] after [delay] if [allowed] still says yes then.
   /// Only the first call per page does anything.
   void schedule(String url, Duration at, {required Future<bool> Function() allowed,
       Duration delay = const Duration(milliseconds: 2500)}) {
-    if (_started) return;
+    if (_started || _disposed) return;
     _started = true;
+    final generation = _generation;
     _start = Timer(delay, () async {
-      if (!isCurrent() || !await allowed() || !isCurrent()) return;
+      if (!_isLive(generation) || !isCurrent()) return;
+      final ok = await allowed();
+      if (!_isLive(generation) || !ok || !isCurrent()) return;
       _watch = Timer.periodic(const Duration(seconds: 2), (_) {
-        if (!isCurrent()) unawaited(stop());
+        if (!_isLive(generation)) {
+          _watch?.cancel();
+        } else if (!isCurrent()) {
+          unawaited(stop());
+        }
       });
-      _end = Timer(length, () => unawaited(stop()));
+      _end = Timer(length, () {
+        if (_isLive(generation)) unawaited(stop());
+      });
       await player.open(url, start: at);
+      // Covered/disposed while the player was opening: stop() already
+      // queued its close behind that open, so nothing more to do here.
     });
   }
 
@@ -185,12 +285,16 @@ class DetailPreview {
   Future<void> stopBeforePlay(Future<int> maxConnections) async {
     final wasOpen = player.isOpen;
     await stop();
-    if (wasOpen && await maxConnections < 2) {
+    if (_disposed || !wasOpen) return;
+    final connections = await maxConnections;
+    if (_disposed) return;
+    if (connections < 2) {
       await Future<void>.delayed(const Duration(milliseconds: 800));
     }
   }
 
   Future<void> stop() async {
+    _generation++;
     _start?.cancel();
     _end?.cancel();
     _watch?.cancel();
@@ -198,6 +302,9 @@ class DetailPreview {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _generation++;
     _start?.cancel();
     _end?.cancel();
     _watch?.cancel();
