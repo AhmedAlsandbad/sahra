@@ -147,6 +147,10 @@ List<ChannelGroup> groupChannels(Iterable<MediaItem> items) {
       for (final v in variants) {
         liveVariants[v.id] = variants;
       }
+    } else {
+      // A channel that used to group (another playlist, Smart names on,
+      // a wider page) must not keep stale variants once it stands alone.
+      liveVariants.remove(variants.single.id);
     }
     out.add(ChannelGroup(variants));
   }

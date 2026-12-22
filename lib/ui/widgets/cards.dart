@@ -172,14 +172,17 @@ class _HoverRevealState extends State<_HoverReveal> {
               valueListenable: _visible,
               builder: (context, visible, _) => IgnorePointer(
                 ignoring: !visible,
-                child: ExcludeFocus(
+                child: ExcludeSemantics(
                   excluding: !visible,
-                  child: AnimatedOpacity(
-                    opacity: visible ? 1 : 0,
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    child: widget.overlay(context, visible),
+                  child: ExcludeFocus(
+                    excluding: !visible,
+                    child: AnimatedOpacity(
+                      opacity: visible ? 1 : 0,
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      child: widget.overlay(context, visible),
+                    ),
                   ),
                 ),
               ),
@@ -259,6 +262,40 @@ class PosterCard extends StatefulWidget {
 
 class _PosterCardState extends State<PosterCard> {
   final _posterKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    AppState.instance.progressTick.addListener(_onProgressTick);
+  }
+
+  @override
+  void dispose() {
+    AppState.instance.progressTick.removeListener(_onProgressTick);
+    super.dispose();
+  }
+
+  /// My List may have been toggled elsewhere (menu, details, hero):
+  /// refresh the cached hover state instead of showing the old check.
+  void _onProgressTick() {
+    if (_inMyList == null || widget.otherPlaylist || !mounted) return;
+    final on = isInMyList(item);
+    if (on != _inMyList) setState(() => _inMyList = on);
+  }
+
+  @override
+  void didUpdateWidget(PosterCard old) {
+    super.didUpdateWidget(old);
+    // A reused slot now showing another title must not keep the previous
+    // title's cached genre / My List state.
+    if (old.item.kind != widget.item.kind ||
+        old.item.id != widget.item.id ||
+        old.item.genre != widget.item.genre ||
+        old.otherPlaylist != widget.otherPlaylist) {
+      _inMyList = null;
+      _genre = null;
+    }
+  }
 
   /// Opens the item, noting where this poster is so the details page can
   /// grow out of it.
@@ -406,6 +443,7 @@ class _PosterCardState extends State<PosterCard> {
                 fit: StackFit.expand,
                 children: [
                   NetImage(item.image,
+                      key: ValueKey('poster:${item.kind.key}:${item.id}:${item.image}'),
                       decodeWidth: widget.decodeWidth,
                       fallbackText: item.title,
                       fallback: TmdbPosterFallback(item: item, decodeWidth: widget.decodeWidth)),
@@ -511,8 +549,8 @@ class ChannelCard extends StatelessWidget {
     final radius = BorderRadius.circular(14);
     // What's on now (cached EPG only; never fetches).
     final t = DateTime.now();
-    final now = AppState.instance.epg
-        .forChannel(item.id, t, t.add(const Duration(minutes: 1)))
+    final now = AppState.instance.epgOrNull
+        ?.forChannel(item.id, t, t.add(const Duration(minutes: 1)))
         .where((p) => p.isLiveAt(t))
         .firstOrNull;
     final fraction = now == null
@@ -586,6 +624,9 @@ class ChannelCard extends StatelessWidget {
                 top: 2,
                 end: 2,
                 child: IconButton(
+                  tooltip: favorite
+                      ? (S.of(context).ar ? 'شيل من المفضلة' : 'Remove from favourites')
+                      : (S.of(context).ar ? 'أضف للمفضلة' : 'Add to favourites'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 20,
                   onPressed: onFavorite,
@@ -671,8 +712,26 @@ class _ContinueCardState extends State<ContinueCard> {
   @override
   void initState() {
     super.initState();
-    // Prefer backdrop art over the stored (often poster/episode) image.
-    // One indexed lookup per card, outside build; decode width unchanged.
+    _backdrop = _resolveBackdrop();
+  }
+
+  @override
+  void didUpdateWidget(ContinueCard old) {
+    super.didUpdateWidget(old);
+    // A reused slot now showing another entry must not keep the previous
+    // entry's backdrop.
+    if (old.entry.key != widget.entry.key ||
+        old.entry.kind != widget.entry.kind ||
+        old.entry.itemId != widget.entry.itemId ||
+        old.entry.seriesId != widget.entry.seriesId ||
+        old.entry.image != widget.entry.image) {
+      _backdrop = _resolveBackdrop();
+    }
+  }
+
+  /// Prefer backdrop art over the stored (often poster/episode) image.
+  /// One indexed lookup per card, outside build; decode width unchanged.
+  String? _resolveBackdrop() {
     try {
       final app = AppState.instance;
       final item = entry.kind == 'movie'
@@ -682,11 +741,12 @@ class _ContinueCardState extends State<ContinueCard> {
               : app.catalog.item(MediaKind.series, entry.seriesId!);
       final backdrop = item?.backdrop;
       if (backdrop != null && backdrop.isNotEmpty && backdrop != entry.image) {
-        _backdrop = backdrop;
+        return backdrop;
       }
     } catch (_) {
       // Art preference only; stored image still shows.
     }
+    return null;
   }
 
   void _remove() {
@@ -793,7 +853,10 @@ class _ContinueCardState extends State<ContinueCard> {
                   child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    NetImage(_backdrop ?? entry.image, decodeWidth: 300, fallbackText: entry.title),
+                    NetImage(_backdrop ?? entry.image,
+                        key: ValueKey('continue:${entry.key}:${_backdrop ?? entry.image}'),
+                        decodeWidth: 300,
+                        fallbackText: entry.title),
                     DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
@@ -939,11 +1002,25 @@ class _ShelfRowState extends State<ShelfRow> {
     _ctrl.animateTo(target, duration: Duration(milliseconds: 450), curve: Curves.easeOutCubic);
   }
 
-  Widget _arrow(IconData icon, int dir, {required bool left}) => Positioned(
-        left: left ? 0 : null,
-        right: left ? null : 0,
-        top: 0,
-        bottom: 30,
+  Widget _arrow(IconData icon, int dir, {required bool left}) {
+    final ar = S.of(context).ar;
+    // Physical direction, matching the chevron: in RTL the left arrow
+    // still pages towards the (visually) previous shelf items.
+    final label = left
+        ? (ar ? 'العناصر اللي قبل كده' : 'Scroll shelf left')
+        : (ar ? 'العناصر اللي بعد كده' : 'Scroll shelf right');
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      top: 0,
+      bottom: 30,
+      // Semantics live outside the IgnorePointer below: the arrow is
+      // invisible until hover/focus, but a screen reader must still be
+      // able to find and activate it.
+      child: Semantics(
+        button: true,
+        label: label,
+        onTap: () => _page(dir),
         child: ValueListenableBuilder<bool>(
           valueListenable: _hover,
           builder: (context, hover, child) => AnimatedOpacity(
@@ -951,20 +1028,33 @@ class _ShelfRowState extends State<ShelfRow> {
             duration: const Duration(milliseconds: 180),
             child: IgnorePointer(ignoring: !hover, child: child),
           ),
-          child: Material(
-            color: const Color(0x99000000),
-            child: InkWell(
-              // No ink: avoids repainting the page layer on every hover.
-              splashFactory: NoSplash.splashFactory,
-              hoverColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              onTap: () => _page(dir),
-              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
+          child: Tooltip(
+            message: label,
+            // The Semantics node above is the one announced; the InkWell
+            // is the pointer/keyboard target only.
+            child: ExcludeSemantics(
+              child: Material(
+                color: const Color(0x99000000),
+                child: InkWell(
+                  // No ink: avoids repainting the page layer on every hover.
+                  splashFactory: NoSplash.splashFactory,
+                  hoverColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  // Keyboard focus reveals the arrow like hover does, so
+                  // it is never an invisible tab stop.
+                  onFocusChange: (focused) => _hover.value = focused,
+                  onTap: () => _page(dir),
+                  child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
+                ),
+              ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -995,7 +1085,12 @@ class _ShelfRowState extends State<ShelfRow> {
                     padding: EdgeInsets.symmetric(horizontal: sidePadding, vertical: 6),
                     itemCount: widget.count,
                     separatorBuilder: (_, __) => SizedBox(width: compact ? 10 : 16),
-                    itemBuilder: (c, i) => SizedBox(width: widget.itemWidth, child: widget.builder(c, i)),
+                    itemBuilder: (c, i) {
+                      final child = widget.builder(c, i);
+                      // Carry the child's identity key onto the slot so a
+                      // reordered shelf moves card state with its title.
+                      return SizedBox(key: child.key, width: widget.itemWidth, child: child);
+                    },
                   ),
                   // Physical left / right arrows regardless of text direction.
                   if (!compact) _arrow(Icons.chevron_left_rounded, -1, left: true),
@@ -1187,11 +1282,27 @@ class _TmdbPosterFallbackState extends State<TmdbPosterFallback> {
   @override
   void initState() {
     super.initState();
+    _poster = _resolve();
+  }
+
+  @override
+  void didUpdateWidget(TmdbPosterFallback old) {
+    super.didUpdateWidget(old);
+    if (old.item.kind != widget.item.kind ||
+        old.item.id != widget.item.id ||
+        old.item.tmdb != widget.item.tmdb ||
+        old.item.title != widget.item.title ||
+        old.item.year != widget.item.year) {
+      _poster = _resolve();
+    }
+  }
+
+  Future<String?>? _resolve() {
     final app = AppState.instance;
     final it = widget.item;
-    if (it.kind == MediaKind.live || !app.tmdb.enabled) return;
+    if (it.kind == MediaKind.live || !app.tmdb.enabled) return null;
     final key = '${it.kind.key}:${it.id}:${app.locale.languageCode}';
-    _poster = _lookups[key] ??= app.tmdb
+    return _lookups[key] ??= app.tmdb
         .fetch(
           type: it.kind == MediaKind.series ? 'tv' : 'movie',
           // Own cache key: a miss here must not hide art on the details page.

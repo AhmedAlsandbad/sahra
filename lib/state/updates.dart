@@ -98,6 +98,9 @@ class Updates {
     while (AppState.instance.isPlaying) {
       await Future<void>.delayed(const Duration(minutes: 1));
     }
+    // The wait can be long: the person may have skipped this build
+    // (or turned auto-check off) from Settings meanwhile.
+    if (!autoCheck || _kv('update_skip') == '${newer.build}') return null;
     return newer;
   }
 
@@ -139,8 +142,22 @@ class Updates {
     return _macCanSelfInstall = ok;
   }
 
+  Future<bool>? _installFlight;
+
   /// Gets [info] onto this device. Returns false when it could not start.
-  Future<bool> install(UpdateInfo info) async {
+  /// Single-flight: a second call while one is running joins it
+  /// instead of starting a second download/installer.
+  Future<bool> install(UpdateInfo info) {
+    final flight = _installFlight;
+    if (flight != null) return flight;
+    late final Future<bool> f;
+    f = _install(info).whenComplete(() {
+      if (identical(_installFlight, f)) _installFlight = null;
+    });
+    return _installFlight = f;
+  }
+
+  Future<bool> _install(UpdateInfo info) async {
     lastError = null;
     installWillRestart = false;
     final url = info.downloadUrl;
@@ -235,24 +252,31 @@ class Updates {
     if (want == null) return null;
     final client = http.Client();
     Directory? dir;
+    IOSink? sink;
     try {
       progress.value = 0;
-      final res = await client.send(http.Request('GET', Uri.parse(url)));
+      // A hung connection must not leave the dialog spinning forever:
+      // 30s to first byte, then 30s without a chunk (a slow but
+      // moving download of a large installer is fine).
+      final res = await client
+          .send(http.Request('GET', Uri.parse(url)))
+          .timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) return null;
       dir = await Directory.systemTemp.createTemp('sahra-update-');
       final file = File(p.join(dir.path, info.assetName ?? fallbackName));
-      final sink = file.openWrite();
+      sink = file.openWrite();
       final digest = _DigestSink();
       final hasher = crypto.sha256.startChunkedConversion(digest);
       final total = res.contentLength ?? 0;
       var got = 0;
-      await for (final chunk in res.stream) {
+      await for (final chunk in res.stream.timeout(const Duration(seconds: 30))) {
         sink.add(chunk);
         hasher.add(chunk);
         got += chunk.length;
         if (total > 0) progress.value = got / total;
       }
       await sink.close();
+      sink = null;
       hasher.close();
       if ((total > 0 && got != total) || digest.value?.toString() != want) {
         lastError = UpdateError.checksum;
@@ -263,6 +287,9 @@ class Updates {
       }
       return (file: file, dir: dir);
     } catch (_) {
+      try {
+        await sink?.close();
+      } catch (_) {}
       try {
         await dir?.delete(recursive: true);
       } catch (_) {}

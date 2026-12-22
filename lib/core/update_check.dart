@@ -46,6 +46,22 @@ class UpdateInfo {
   });
 }
 
+/// Whether installing [info] downloads inside Sahra (progress bar,
+/// then Sahra closes/reopens) rather than handing off to the browser.
+/// Needs a direct file AND its SHA-256 to verify (the Atom fallback
+/// has no digest, so it must not promise an in-app install), on a
+/// platform path that can self-install: Windows always, macOS only
+/// when the bundle's folder is writable ([macCanSelfInstall]).
+bool updateInstallsInApp(
+  UpdateInfo info, {
+  required bool isWindows,
+  required bool isMacOS,
+  required bool macCanSelfInstall,
+}) =>
+    info.downloadUrl != null &&
+    info.sha256 != null &&
+    (isWindows || (isMacOS && macCanSelfInstall));
+
 /// `build-42` -> 42; anything else -> null.
 int? buildFromTag(String? tag) {
   final m = RegExp(r'^build-(\d+)$').firstMatch((tag ?? '').trim());

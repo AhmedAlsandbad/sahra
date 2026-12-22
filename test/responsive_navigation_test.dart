@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sahra/ui/widgets/folder_tile.dart';
 import 'package:sahra/ui/widgets/cards.dart';
@@ -91,4 +92,48 @@ void main() {
     expect(find.byType(PlayButton), findsOneWidget);
   });
 
+
+  testWidgets('closed folder drawer is inert: no tap, semantics or focus',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    var taps = 0;
+    Widget app(bool open) => MaterialApp(
+          home: Scaffold(
+            body: FolderDrawerLayout(
+              open: open,
+              onClose: () {},
+              panel: SidePanel(
+                child: TextButton(
+                  onPressed: () => taps++,
+                  child: const Text('Drawer action'),
+                ),
+              ),
+              child: const Center(child: Text('Grid')),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(app(false));
+    await tester.pumpAndSettle();
+    // Not in the semantics tree while closed.
+    expect(find.bySemanticsLabel('Drawer action'), findsNothing);
+    // Tab cannot reach it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.context?.widget,
+        isNot(isA<TextButton>()));
+    // And it cannot be tapped where it sits off-screen.
+    await tester.tapAt(const Offset(20, 300));
+    await tester.pump();
+    expect(taps, 0);
+
+    // Open: reachable again.
+    await tester.pumpWidget(app(true));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Drawer action'), findsOneWidget);
+    await tester.tap(find.text('Drawer action'));
+    await tester.pump();
+    expect(taps, 1);
+    semantics.dispose();
+  });
 }

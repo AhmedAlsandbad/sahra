@@ -434,6 +434,7 @@ class _HomeBodyState extends State<_HomeBody> {
             builder: (c, i) {
               final (m, p) = watching[i];
               return PosterCard(
+                key: ValueKey('watching:${m.kind.key}:${m.id}'),
                 item: m,
                 progress: p.total == null ? null : p.fraction,
                 badge: p.total == null ? '${p.watched}' : '${p.watched}/${p.total}',
@@ -448,7 +449,8 @@ class _HomeBodyState extends State<_HomeBody> {
             count: live.length,
             height: 132,
             itemWidth: 300,
-            builder: (c, i) => LiveNowCard(item: live[i], onTap: () => playLive(c, live[i], list: live)),
+            builder: (c, i) => LiveNowCard(
+                key: ValueKey('live-now:${live[i].id}'), item: live[i], onTap: () => playLive(c, live[i], list: live)),
           );
         case 'recent_channels':
           final recent = _recentChannels;
@@ -457,7 +459,10 @@ class _HomeBodyState extends State<_HomeBody> {
             count: recent.length,
             height: 132,
             itemWidth: 300,
-            builder: (c, i) => LiveNowCard(item: recent[i], onTap: () => playLive(c, recent[i], list: recent)),
+            builder: (c, i) => LiveNowCard(
+                key: ValueKey('recent-channel:${recent[i].id}'),
+                item: recent[i],
+                onTap: () => playLive(c, recent[i], list: recent)),
           );
         case 'trakt_watchlist':
           return _posterRow(HomeRows.label(app, s, id), visible[id] ?? const []);
@@ -531,6 +536,7 @@ class _HomeBodyState extends State<_HomeBody> {
             height: 272,
             itemWidth: 250,
             builder: (c, i) => Column(
+              key: ValueKey('top10:${top[i].kind.key}:${top[i].id}'),
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(child: Top10Card(rank: i + 1, item: top[i], onTap: () => openItem(c, top[i]))),
@@ -618,9 +624,10 @@ class _HomeBodyState extends State<_HomeBody> {
       count: items.length + (showSeeAll ? 1 : 0),
       builder: (c, i) {
         if (i >= items.length) {
-          return _SeeAllTile(label: s.seeAll, onTap: onSeeAll!);
+          return _SeeAllTile(key: const ValueKey('see-all'), label: s.seeAll, onTap: onSeeAll!);
         }
         return PosterCard(
+          key: ValueKey('poster:${items[i].kind.key}:${items[i].id}'),
           item: items[i],
           watched: items[i].kind == MediaKind.movie && _watchedMovies.contains(items[i].id),
           onTap: () => openItem(c, items[i]),
@@ -634,7 +641,7 @@ class _HomeBodyState extends State<_HomeBody> {
 class _SeeAllTile extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
-  const _SeeAllTile({required this.label, required this.onTap});
+  const _SeeAllTile({super.key, required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -880,7 +887,23 @@ class _HeroBannerState extends State<HeroBanner> {
   @override
   void initState() {
     super.initState();
+    AppState.instance.progressTick.addListener(_onProgressTick);
     _load();
+  }
+
+  @override
+  void dispose() {
+    AppState.instance.progressTick.removeListener(_onProgressTick);
+    super.dispose();
+  }
+
+  /// My List may have been toggled elsewhere (poster menu, details):
+  /// refresh the hero button instead of showing the old state.
+  void _onProgressTick() {
+    if (!mounted) return;
+    final on =
+        AppState.instance.catalog.isFavorite(widget.item.kind, widget.item.id);
+    if (on != _fav) setState(() => _fav = on);
   }
 
   @override
@@ -1025,7 +1048,6 @@ class _HeroBannerState extends State<HeroBanner> {
                       label: _fav ? s.removeFav : s.addFav,
                       onPressed: () {
                         setState(() => _fav = AppState.instance.toggleMyList(it.kind, it.id));
-                        AppState.instance.bumpProgress();
                       },
                     ),
                   ],

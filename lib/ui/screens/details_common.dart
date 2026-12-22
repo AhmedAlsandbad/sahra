@@ -663,6 +663,7 @@ class SimilarPanel extends StatelessWidget {
           for (var i = 0; i < items.length && i < count; i++) ...[
             if (i > 0) const SizedBox(width: 12),
             SizedBox(
+              key: ValueKey('similar:${items[i].kind.key}:${items[i].id}'),
               width: 112,
               height: 206,
               child: PosterCard(item: items[i], decodeWidth: 120, onTap: () => openItem(context, items[i])),
@@ -715,7 +716,8 @@ class MoreLikeThis extends StatelessWidget {
                   padding: EdgeInsets.symmetric(horizontal: side),
                   itemCount: items.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 16),
-                  itemBuilder: (c, i) => _RelatedCard(item: items[i]),
+                  itemBuilder: (c, i) => _RelatedCard(
+                      key: ValueKey('related:${items[i].kind.key}:${items[i].id}'), item: items[i]),
                 ),
         ),
       ],
@@ -725,7 +727,7 @@ class MoreLikeThis extends StatelessWidget {
 
 class _RelatedCard extends StatefulWidget {
   final MediaItem item;
-  const _RelatedCard({required this.item});
+  const _RelatedCard({super.key, required this.item});
 
   @override
   State<_RelatedCard> createState() => _RelatedCardState();
@@ -735,6 +737,7 @@ class _RelatedCardState extends State<_RelatedCard> {
   final app = AppState.instance;
   final _artKey = GlobalKey();
   bool _hover = false;
+  bool _focusWithin = false;
 
   void _open() {
     final it = widget.item;
@@ -742,6 +745,35 @@ class _RelatedCardState extends State<_RelatedCard> {
     openItem(context, it);
   }
   late bool _fav = app.catalog.isFavorite(widget.item.kind, widget.item.id);
+
+  @override
+  void initState() {
+    super.initState();
+    app.progressTick.addListener(_onProgressTick);
+  }
+
+  @override
+  void dispose() {
+    app.progressTick.removeListener(_onProgressTick);
+    super.dispose();
+  }
+
+  /// My List may have been toggled elsewhere: refresh the cached state.
+  void _onProgressTick() {
+    if (!mounted) return;
+    final on = app.catalog.isFavorite(widget.item.kind, widget.item.id);
+    if (on != _fav) setState(() => _fav = on);
+  }
+
+  @override
+  void didUpdateWidget(_RelatedCard old) {
+    super.didUpdateWidget(old);
+    // A reused slot now showing another title must not keep the previous
+    // title's My List state.
+    if (old.item.kind != widget.item.kind || old.item.id != widget.item.id) {
+      _fav = app.catalog.isFavorite(widget.item.kind, widget.item.id);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -752,76 +784,92 @@ class _RelatedCardState extends State<_RelatedCard> {
       if (it.hasRating) '★ ${it.rating.toStringAsFixed(1)}',
       if ((it.genre ?? '').isNotEmpty) it.genre!.split(RegExp(r'[,/،]')).first.trim(),
     ].join(' · ');
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: SizedBox(
-        width: 300,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Stack(children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: _open,
-              child: PosterFlightSource(
-                key: _artKey,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: SizedBox(
-                    width: 300,
-                    height: 169,
-                    child: NetImage(it.backdrop ?? it.image,
-                        decodeWidth: 300, fallbackText: it.title),
-                  ),
-                ),
-              ),
-            ),
-            PositionedDirectional(
-              top: 8,
-              end: 8,
-              child: AnimatedOpacity(
-                opacity: _hover || _fav ? 1 : 0,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 150),
-                child: Tooltip(
-                  message: _fav ? s.removeFav : s.addFav,
-                  child: IconButton.filledTonal(
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xB3000000),
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
-                      fixedSize: const Size(38, 38),
+    final favVisible = _hover || _focusWithin || _fav;
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) => setState(() => _focusWithin = focused),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: SizedBox(
+          width: 300,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Stack(children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _open,
+                child: PosterFlightSource(
+                  key: _artKey,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: 300,
+                      height: 169,
+                      child: NetImage(it.backdrop ?? it.image,
+                          key: ValueKey('related-art:${it.kind.key}:${it.id}:${it.backdrop ?? it.image}'),
+                          decodeWidth: 300,
+                          fallbackText: it.title),
                     ),
-                    icon: Icon(_fav ? Icons.check_rounded : Icons.add_rounded,
-                        color: _fav ? kAccent : kOnMedia, size: 20),
-                    onPressed: () =>
-                        setState(() => _fav = app.toggleMyList(it.kind, it.id)),
                   ),
                 ),
               ),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          InkWell(
-            onTap: _open,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              BidiText(it.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-              if (meta.isNotEmpty)
-                Text(meta,
+              PositionedDirectional(
+                top: 8,
+                end: 8,
+                child: ExcludeSemantics(
+                  excluding: !favVisible,
+                  child: ExcludeFocus(
+                    excluding: !favVisible,
+                    child: IgnorePointer(
+                      ignoring: !favVisible,
+                      child: AnimatedOpacity(
+                        opacity: favVisible ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 150),
+                        child: Tooltip(
+                          message: _fav ? s.removeFav : s.addFav,
+                          child: IconButton.filledTonal(
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xB3000000),
+                              side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+                              fixedSize: const Size(38, 38),
+                            ),
+                            icon: Icon(_fav ? Icons.check_rounded : Icons.add_rounded,
+                                color: _fav ? kAccent : kOnMedia, size: 20),
+                            onPressed: () =>
+                                setState(() => _fav = app.toggleMyList(it.kind, it.id)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            InkWell(
+              onTap: _open,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                BidiText(it.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: kMuted)),
-              if ((it.plot ?? '').trim().isNotEmpty)
-                BidiText(it.plot!.trim(),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 12.5, height: 1.35, color: kText.withValues(alpha: 0.78))),
-            ]),
-          ),
-        ]),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                if (meta.isNotEmpty)
+                  Text(meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: kMuted)),
+                if ((it.plot ?? '').trim().isNotEmpty)
+                  BidiText(it.plot!.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5, height: 1.35, color: kText.withValues(alpha: 0.78))),
+              ]),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -857,8 +905,10 @@ class _NameSearchScreen extends StatelessWidget {
                   crossAxisSpacing: 16,
                   mainAxisSpacing: 20),
               itemCount: results.length,
-              itemBuilder: (c, i) =>
-                  PosterCard(item: results[i], onTap: () => openItem(c, results[i])),
+              itemBuilder: (c, i) => PosterCard(
+                  key: ValueKey('name-search:${results[i].kind.key}:${results[i].id}'),
+                  item: results[i],
+                  onTap: () => openItem(c, results[i])),
             ),
     );
   }
@@ -980,71 +1030,77 @@ class _DetailScaffoldState extends State<DetailScaffold> {
                   top: 0,
                   left: 0,
                   right: 0,
-                  child: IgnorePointer(
-                    ignoring: !_showSticky,
-                    child: AnimatedSlide(
-                      offset: _showSticky ? Offset.zero : const Offset(0, -1),
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 220),
-                      curve: Curves.easeOut,
-                      child: AnimatedOpacity(
-                        opacity: _showSticky ? 1 : 0,
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : const Duration(milliseconds: 180),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: kBg.withValues(alpha: 0.94),
-                            border: Border(
-                                bottom: BorderSide(color: kFg.withValues(alpha: 0.10))),
-                          ),
-                          child: SafeArea(
-                            bottom: false,
-                            child: Padding(
-                              // Start padding clears the pinned back button.
-                              padding: const EdgeInsetsDirectional.fromSTEB(76, 8, 20, 8),
-                              child: Row(children: [
-                                if (widget.stickyLogo != null)
-                                  ConstrainedBox(
-                                    constraints:
-                                        const BoxConstraints(maxHeight: 34, maxWidth: 150),
-                                    child: NetImage(widget.stickyLogo,
-                                        fit: BoxFit.contain, decodeWidth: 300),
-                                  )
-                                else
-                                  Flexible(
-                                    child: BidiText(widget.stickyTitle!,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                            fontSize: 17, fontWeight: FontWeight.w700)),
-                                  ),
-                                const Spacer(),
-                                if (widget.onStickyFav != null)
-                                  Tooltip(
-                                    message: widget.stickyFav ? s.removeFav : s.addFav,
-                                    child: IconButton(
-                                      icon: Icon(
-                                          widget.stickyFav
-                                              ? Icons.check_rounded
-                                              : Icons.add_rounded,
-                                          color: widget.stickyFav ? kAccent : kText),
-                                      onPressed: widget.onStickyFav,
-                                    ),
-                                  ),
-                                if (widget.onStickyPlay != null) ...[
-                                  const SizedBox(width: 8),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                        backgroundColor: kText, foregroundColor: kBg),
-                                    onPressed: widget.onStickyPlay,
-                                    icon: Icon(macIcon(Icons.play_arrow_rounded), size: 20),
-                                    label: Text(widget.stickyPlayLabel ?? s.play,
-                                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  ),
-                                ],
-                              ]),
+                  child: ExcludeSemantics(
+                    excluding: !_showSticky,
+                    child: ExcludeFocus(
+                      excluding: !_showSticky,
+                      child: IgnorePointer(
+                        ignoring: !_showSticky,
+                        child: AnimatedSlide(
+                          offset: _showSticky ? Offset.zero : const Offset(0, -1),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          child: AnimatedOpacity(
+                            opacity: _showSticky ? 1 : 0,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: kBg.withValues(alpha: 0.94),
+                                border: Border(
+                                    bottom: BorderSide(color: kFg.withValues(alpha: 0.10))),
+                              ),
+                              child: SafeArea(
+                                bottom: false,
+                                child: Padding(
+                                  // Start padding clears the pinned back button.
+                                  padding: const EdgeInsetsDirectional.fromSTEB(76, 8, 20, 8),
+                                  child: Row(children: [
+                                    if (widget.stickyLogo != null)
+                                      ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxHeight: 34, maxWidth: 150),
+                                        child: NetImage(widget.stickyLogo,
+                                            fit: BoxFit.contain, decodeWidth: 300),
+                                      )
+                                    else
+                                      Flexible(
+                                        child: BidiText(widget.stickyTitle!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 17, fontWeight: FontWeight.w700)),
+                                      ),
+                                    const Spacer(),
+                                    if (widget.onStickyFav != null)
+                                      Tooltip(
+                                        message: widget.stickyFav ? s.removeFav : s.addFav,
+                                        child: IconButton(
+                                          icon: Icon(
+                                              widget.stickyFav
+                                                  ? Icons.check_rounded
+                                                  : Icons.add_rounded,
+                                              color: widget.stickyFav ? kAccent : kText),
+                                          onPressed: widget.onStickyFav,
+                                        ),
+                                      ),
+                                    if (widget.onStickyPlay != null) ...[
+                                      const SizedBox(width: 8),
+                                      FilledButton.icon(
+                                        style: FilledButton.styleFrom(
+                                            backgroundColor: kText, foregroundColor: kBg),
+                                        onPressed: widget.onStickyPlay,
+                                        icon: Icon(macIcon(Icons.play_arrow_rounded), size: 20),
+                                        label: Text(widget.stickyPlayLabel ?? s.play,
+                                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      ),
+                                    ],
+                                  ]),
+                                ),
+                              ),
                             ),
                           ),
                         ),

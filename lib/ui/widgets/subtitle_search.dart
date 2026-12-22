@@ -108,7 +108,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.s),
-              child: Text(_error!, style: const TextStyle(color: kError)),
+              child: Text(_error!, style: TextStyle(color: kError)),
             ),
           if (results == null && _error == null)
             const Padding(padding: EdgeInsets.all(Space.xxl), child: Center(child: CircularProgressIndicator()))

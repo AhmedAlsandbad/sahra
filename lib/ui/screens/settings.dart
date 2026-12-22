@@ -137,6 +137,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// "Remove playlist" deletes the active playlist from this device
+  /// (it is not a sign-out that keeps the library), so it asks first,
+  /// with the same wording as removing one from the playlist list.
+  Future<void> _confirmRemoveActivePlaylist() async {
+    final s = S.of(context);
+    final active = app.activeAccount;
+    if (active == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(s.ar ? 'حذف "${active.name}"؟' : 'Remove "${active.name}"?'),
+        content: Text(s.ar
+            ? 'هيتمسح من الجهاز كل حاجة خاصة بالقائمة دي: المكتبة والمفضلة وسجل المشاهدة.'
+            : "This deletes this playlist's library, favourites and watch history from this device."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kLive, foregroundColor: kOnLive),
+            onPressed: () => Navigator.pop(d, true),
+            child: Text(s.ar ? 'حذف' : 'Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await app.logout();
+  }
+
   late final _traktId = TextEditingController(text: app.db.getKv('trakt_client_id') ?? '');
   late final _tmdbKey = TextEditingController(text: app.db.getKv('tmdb_key') ?? '');
   late final _osKey = TextEditingController(text: app.openSubtitlesKey ?? '');
@@ -298,8 +325,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             label: Text(s.refreshLibrary),
                           ),
                           OutlinedButton.icon(
-                            onPressed: app.logout,
-                            icon: Icon(Icons.logout_rounded),
+                            onPressed: _confirmRemoveActivePlaylist,
+                            icon: Icon(Icons.delete_outline_rounded),
                             label: Text(s.logout),
                           ),
                         ]),
@@ -1000,7 +1027,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<(String, String, String, String, String, String)> get _searchIndex => [
         ('account', 'قوائم التشغيل', 'Playlists', 'playlist account server xtream قائمة حساب سيرفر اشتراك',
             'إضافة وتبديل قوائم التشغيل', 'Add and switch playlists'),
-        ('account', 'الحساب', 'Account', 'account expiry sync refresh logout حساب انتهاء تحديث خروج مكتبة',
+        ('account', 'الحساب', 'Account', 'account expiry sync refresh logout remove delete حساب انتهاء تحديث خروج حذف مكتبة',
             'بيانات الاشتراك وتحديث المكتبة', 'Subscription details and library refresh'),
         ('account', 'تحديث التطبيق', 'App updates', 'update version download تحديث إصدار تنزيل',
             'تنزيل أحدث نسخة من سهرة', 'Download the latest Sahra build'),
@@ -1220,7 +1247,7 @@ class _TraktDialogState extends State<_TraktDialog> {
       backgroundColor: kSurface,
       title: Text(s.traktConnect),
       content: _error != null
-          ? Text(_error!, style: const TextStyle(color: kError))
+          ? Text(_error!, style: TextStyle(color: kError))
           : Column(mainAxisSize: MainAxisSize.min, children: [
               const CircularProgressIndicator(),
               const SizedBox(height: 18),

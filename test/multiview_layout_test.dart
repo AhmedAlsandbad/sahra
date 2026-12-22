@@ -81,4 +81,27 @@ void main() {
       expect(m.ids.length, 4);
     });
   });
+
+  group('empty-slot fill + focus after remove', () {
+    test('first empty slot is filled before growing the grid', () {
+      expect(multiviewFirstEmpty([true, false, true]), 1);
+      expect(multiviewFirstEmpty([false]), 0);
+      expect(multiviewFirstEmpty([true, true]), isNull);
+      expect(multiviewFirstEmpty(const []), isNull);
+    });
+
+    test('removing a tile before the focused one shifts focus with it', () {
+      expect(multiviewFocusAfterRemove(2, 0, 3), 1);
+      expect(multiviewFocusAfterRemove(3, 1, 3), 2);
+      expect(multiviewFocusAfterRemove(1, 2, 3), 1, reason: 'removed after focus');
+      expect(multiviewFocusAfterRemove(0, 1, 2), 0);
+    });
+
+    test('removing the focused tile clamps to the remaining tiles', () {
+      expect(multiviewFocusAfterRemove(2, 2, 3), 2, reason: 'next tile slides in');
+      expect(multiviewFocusAfterRemove(3, 3, 3), 2, reason: 'was last, step back');
+      expect(multiviewFocusAfterRemove(0, 0, 0), 0, reason: 'fresh empty tile');
+    });
+  });
+
 }
