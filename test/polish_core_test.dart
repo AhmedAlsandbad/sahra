@@ -194,7 +194,18 @@ void main() {
   group('AppState account mutations', () {
     test('concurrent switch + remove of the same playlist stays consistent', () async {
       final dir = await Directory.systemTemp.createTemp('sahra-polish-app-');
-      addTearDown(() => dir.delete(recursive: true));
+      addTearDown(() async {
+        // Windows: SQLite handles may still be closing; retry briefly,
+        // then leave the temp dir to the OS rather than fail the test.
+        for (var i = 0; i < 10; i++) {
+          try {
+            await dir.delete(recursive: true);
+            return;
+          } catch (_) {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+        }
+      });
       final secrets = MemorySecretStore();
       final store = await AccountStore.open(dir.path, secrets);
       final ids = <String>[];
