@@ -365,7 +365,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: Updates.instance.autoCheck,
                   onChanged: (v) => setState(() => Updates.instance.autoCheck = v),
                   title: Text(s.ar ? 'دوّر على تحديثات لما سهرة تفتح' : 'Check for updates when Sahra opens'),
-                  subtitle: Text(s.ar ? 'كل 6 ساعات على الأكثر، ومش وانت بتتفرج.' : 'At most every 6 hours, never while you are watching.',
+                  subtitle: Text(s.ar ? 'مرة في الشهر على الأكثر، ومش وانت بتتفرج. وتقدر تدوّر يدويًا بالزرار اللي تحت أي وقت.' : 'At most once a month, never while you are watching. You can also check manually below anytime.',
                       style: TextStyle(color: kMuted, fontSize: 12.5)),
                 ),
                 const SizedBox(height: 8),

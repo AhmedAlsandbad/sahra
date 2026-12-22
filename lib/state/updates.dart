@@ -42,7 +42,7 @@ class Updates {
   /// Download progress (0..1) while an update downloads in-app.
   final ValueNotifier<double?> progress = ValueNotifier(null);
 
-  static const _checkEvery = Duration(hours: 6);
+  static const _checkEvery = Duration(days: 30);
 
   String? get _os => Platform.isMacOS
       ? 'macos'
@@ -59,6 +59,8 @@ class Updates {
   String? _kv(String k) => AppState.instance.accounts.global.getKv(k);
   void _setKv(String k, String? v) => AppState.instance.accounts.global.setKv(k, v);
 
+  /// On by default, but only once a month (see [_checkEvery]); the
+  /// manual Settings check works anytime regardless.
   bool get autoCheck => _kv('update_auto') != '0';
   set autoCheck(bool on) => _setKv('update_auto', on ? '1' : '0');
 
@@ -83,7 +85,7 @@ class Updates {
   Future<bool> openReleasesPage() =>
       launchUrl(Uri.parse(kReleasesPage), mode: LaunchMode.externalApplication);
 
-  /// At launch: wait a little, check at most every 6 hours, and return a
+  /// At launch: wait a little, check at most once a month, and return a
   /// newer build to offer once nothing is playing. Null when there is
   /// nothing to offer, or the person skipped that build.
   Future<UpdateInfo?> checkOnLaunch() async {
