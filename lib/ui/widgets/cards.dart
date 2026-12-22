@@ -549,8 +549,8 @@ class ChannelCard extends StatelessWidget {
     final radius = BorderRadius.circular(14);
     // What's on now (cached EPG only; never fetches).
     final t = DateTime.now();
-    final now = AppState.instance.epg
-        .forChannel(item.id, t, t.add(const Duration(minutes: 1)))
+    final now = AppState.instance.epgOrNull
+        ?.forChannel(item.id, t, t.add(const Duration(minutes: 1)))
         .where((p) => p.isLiveAt(t))
         .firstOrNull;
     final fraction = now == null
@@ -624,6 +624,9 @@ class ChannelCard extends StatelessWidget {
                 top: 2,
                 end: 2,
                 child: IconButton(
+                  tooltip: favorite
+                      ? (S.of(context).ar ? 'شيل من المفضلة' : 'Remove from favourites')
+                      : (S.of(context).ar ? 'أضف للمفضلة' : 'Add to favourites'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 20,
                   onPressed: onFavorite,
@@ -999,38 +1002,59 @@ class _ShelfRowState extends State<ShelfRow> {
     _ctrl.animateTo(target, duration: Duration(milliseconds: 450), curve: Curves.easeOutCubic);
   }
 
-  Widget _arrow(IconData icon, int dir, {required bool left}) => Positioned(
-        left: left ? 0 : null,
-        right: left ? null : 0,
-        top: 0,
-        bottom: 30,
+  Widget _arrow(IconData icon, int dir, {required bool left}) {
+    final ar = S.of(context).ar;
+    // Physical direction, matching the chevron: in RTL the left arrow
+    // still pages towards the (visually) previous shelf items.
+    final label = left
+        ? (ar ? 'العناصر اللي قبل كده' : 'Scroll shelf left')
+        : (ar ? 'العناصر اللي بعد كده' : 'Scroll shelf right');
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      top: 0,
+      bottom: 30,
+      // Semantics live outside the IgnorePointer below: the arrow is
+      // invisible until hover/focus, but a screen reader must still be
+      // able to find and activate it.
+      child: Semantics(
+        button: true,
+        label: label,
+        onTap: () => _page(dir),
         child: ValueListenableBuilder<bool>(
           valueListenable: _hover,
-          builder: (context, hover, child) => ExcludeSemantics(
-            excluding: !hover,
-            child: ExcludeFocus(
-              excluding: !hover,
-              child: AnimatedOpacity(
-                opacity: hover ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                child: IgnorePointer(ignoring: !hover, child: child),
+          builder: (context, hover, child) => AnimatedOpacity(
+            opacity: hover ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: IgnorePointer(ignoring: !hover, child: child),
+          ),
+          child: Tooltip(
+            message: label,
+            // The Semantics node above is the one announced; the InkWell
+            // is the pointer/keyboard target only.
+            child: ExcludeSemantics(
+              child: Material(
+                color: const Color(0x99000000),
+                child: InkWell(
+                  // No ink: avoids repainting the page layer on every hover.
+                  splashFactory: NoSplash.splashFactory,
+                  hoverColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  // Keyboard focus reveals the arrow like hover does, so
+                  // it is never an invisible tab stop.
+                  onFocusChange: (focused) => _hover.value = focused,
+                  onTap: () => _page(dir),
+                  child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
+                ),
               ),
             ),
           ),
-          child: Material(
-            color: const Color(0x99000000),
-            child: InkWell(
-              // No ink: avoids repainting the page layer on every hover.
-              splashFactory: NoSplash.splashFactory,
-              hoverColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              onTap: () => _page(dir),
-              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
-            ),
-          ),
         ),
-      );
+      ),
+    );
+  }
+
 
   @override
   Widget build(BuildContext context) {

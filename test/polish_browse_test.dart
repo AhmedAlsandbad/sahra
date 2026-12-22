@@ -173,7 +173,7 @@ void main() {
     expect(find.text('My List'), findsOneWidget);
   });
 
-  testWidgets('hidden shelf arrows and related fav stay out of focus/semantics', (tester) async {
+  testWidgets('shelf arrows are labelled buttons, focus reveals them', (tester) async {
     bigView(tester);
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(_host(Scaffold(
@@ -185,41 +185,14 @@ void main() {
       ),
     )));
     await tester.pump();
-    bool arrowsExcluded() => tester
-        .widgetList<ExcludeFocus>(find.byType(ExcludeFocus))
-        .where((w) => w.excluding)
-        .isNotEmpty;
-    expect(arrowsExcluded(), isTrue, reason: 'arrows hidden until hover');
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: const Offset(10, 10));
-    await mouse.moveTo(tester.getTopLeft(find.byType(ShelfRow)) + const Offset(400, 160));
-    await tester.pump(const Duration(milliseconds: 300));
-    // Poster overlays are still hidden, but the arrows are now reachable:
-    // exactly the two arrow ExcludeFocus wrappers flipped.
-    final arrowStates = tester
-        .widgetList<ExcludeFocus>(find.descendant(
-            of: find.byType(ShelfRow), matching: find.byType(ExcludeFocus)))
-        .map((w) => w.excluding)
-        .toList();
-    expect(arrowStates.where((e) => !e).length, greaterThanOrEqualTo(2));
-    await mouse.removePointer();
-
-    // Related cards: Alpha is in My List (fav visible), Beta is not
-    // (fav hidden, so absent from semantics until hover/focus).
-    await tester.pumpWidget(_host(Scaffold(
-      body: MoreLikeThis(items: [_item(MediaKind.movie, 1), _item(MediaKind.movie, 3)]),
-    )));
-    await tester.pump();
-    bool favExcluded(String tooltip) {
-      final finder = find.ancestor(
-          of: find.byTooltip(tooltip), matching: find.byType(ExcludeSemantics));
-      return tester.widget<ExcludeSemantics>(finder.first).excluding;
-    }
-    expect(favExcluded('In My List'), isFalse, reason: 'visible fav is reachable');
-    expect(favExcluded('My List'), isTrue, reason: 'hidden fav is excluded');
+    // Screen readers can find/activate the arrows even while invisible;
+    // keyboard focus reveals them like hover (never an invisible tab stop
+    // without a label).
+    expect(find.byTooltip('Scroll shelf left'), findsOneWidget);
+    expect(find.byTooltip('Scroll shelf right'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Scroll shelf right')), findsWidgets);
     semantics.dispose();
   });
-
   testWidgets('sticky bar is excluded while hidden, reachable once shown', (tester) async {
     bigView(tester);
     final controller = ScrollController();

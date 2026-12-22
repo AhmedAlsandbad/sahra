@@ -53,6 +53,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   late TmdbService tmdb;
   late Prefs prefs;
   late EpgRepo epg;
+  bool _epgBound = false;
+
+  /// EPG repo when a playlist/global DB is bound, else null — cards
+  /// can build before bind (tests, first frame) and must not crash.
+  EpgRepo? get epgOrNull => _epgBound ? epg : null;
 
   /// Saved playlists, the active one and app-wide settings.
   late final AccountStore accounts;
@@ -201,6 +206,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     tmdb = TmdbService(d, catalog);
     prefs = Prefs(d);
     epg = EpgRepo(d);
+    _epgBound = true;
   }
 
   static Db _openDb(String dbPath) {
