@@ -16,6 +16,13 @@ class Palette {
   final Brightness brightness;
   final Color text; // primary text
   final Color muted; // secondary text
+  // Semantic colours, tuned per brightness so each clears WCAG AA
+  // (4.5:1) as text on bg/surface/surface2 — the light palette
+  // overrides all four. Pinned by test/theme_contrast_test.dart.
+  final Color live; // LIVE badges, destructive actions
+  final Color onLive; // text/icons on a [live] fill
+  final Color error; // error text
+  final Color success; // success text/icons
 
   const Palette({
     required this.id,
@@ -29,6 +36,10 @@ class Palette {
     this.brightness = Brightness.dark,
     this.text = const Color(0xFFF2F4F8),
     this.muted = const Color(0xFF9EA6B8),
+    this.live = const Color(0xFFFF6B6F),
+    this.onLive = const Color(0xFF0B0E14),
+    this.error = const Color(0xFFFF7A7A),
+    this.success = const Color(0xFF3DDC84),
   });
 
   bool get isDark => brightness == Brightness.dark;
@@ -130,6 +141,12 @@ class Palette {
     glow: Color(0xFFD3E4FF),
     text: Color(0xFF1D1D1F),
     muted: Color(0xFF5E5E66),
+    // Darker semantic colours: the dark-theme pastels wash out on
+    // white (error was ~2.5:1, success ~1.8:1).
+    live: Color(0xFFB42318),
+    onLive: Colors.white,
+    error: Color(0xFFB91C1C),
+    success: Color(0xFF067647),
   );
 
   static const all = [sahra, graphite, light, red, royal, oled, midnight, streaming, studio];
@@ -167,9 +184,12 @@ const kOnMediaMuted = Color(0xFFB4BBC9);
 Palette get mediaPalette => Palette.current.isDark ? Palette.current : Palette.graphite;
 
 /// Semantic colours (used instead of ad-hoc hex values in widgets).
-const kLive = Color(0xFFE5484D); // LIVE badges, destructive actions
-const kError = Color(0xFFFF7A7A); // error text on dark
-const kSuccess = Color(0xFF3DDC84);
+/// Palette-aware: each clears 4.5:1 on the current palette's
+/// bg/surface/surface2, in light mode too.
+Color get kLive => Palette.current.live;
+Color get kOnLive => Palette.current.onLive;
+Color get kError => Palette.current.error;
+Color get kSuccess => Palette.current.success;
 const kInk = Color(0xFF0B0E14); // dark ink on light buttons / logo tiles
 const kScrim = Color(0xC70B0E14); // badges and chips over artwork
 

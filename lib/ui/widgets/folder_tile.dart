@@ -174,7 +174,19 @@ class FolderDrawerLayout extends StatelessWidget {
           bottom: 0,
           start: open ? 0 : -drawerWidth - 20,
           width: drawerWidth,
-          child: RepaintBoundary(child: Focus(autofocus: open, child: panel)),
+          // Closed means closed: off-screen alone still left the panel
+          // tappable at the edge, in the semantics tree for screen
+          // readers, and reachable by Tab.
+          child: IgnorePointer(
+            ignoring: !open,
+            child: ExcludeSemantics(
+              excluding: !open,
+              child: ExcludeFocus(
+                excluding: !open,
+                child: RepaintBoundary(child: Focus(autofocus: open, child: panel)),
+              ),
+            ),
+          ),
         ),
       ]),
     );

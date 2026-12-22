@@ -4,6 +4,7 @@ import 'dart:io' show InternetAddress;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/login_input.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/accounts.dart';
@@ -35,6 +36,7 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
   Timer? _tick;
   _Phase _phase = _Phase.loading;
   bool _submitting = false;
+  bool _starting = false;
   bool _disposedDuringSubmit = false;
   String? _error;
 
@@ -61,6 +63,18 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
   }
 
   Future<void> _start() async {
+    // Re-entry guard: double-tapping Try again (or a tap racing
+    // initState) must not start two pairing servers and leak one.
+    if (_starting) return;
+    _starting = true;
+    try {
+      await _startOnce();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _startOnce() async {
     final old = _server;
     _server = null;
     _tick?.cancel();
@@ -124,8 +138,8 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
   }
 
   /// Credentials arrived from the phone: same path as the manual form,
-  /// including the secure-store question. The outcome is what the
-  /// phone is told; raw errors stay on this screen only.
+  /// including the duplicate and secure-store questions. The outcome
+  /// is what the phone is told; the specific error stays on this screen.
   Future<QrSubmitOutcome> _onSubmit(QrPairingPayload payload) async {
     if (mounted) {
       setState(() {
@@ -134,6 +148,28 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
       });
     }
     try {
+      // Same duplicate warning as the manual form: continuing updates
+      // the saved playlist's password instead of adding a second copy.
+      final existing =
+          AppState.instance.accounts.find(payload.server, payload.username);
+      if (existing != null) {
+        if (!mounted) return _goneFailure();
+        if (await askDuplicatePlaylist(context, existing.name) != true) {
+          if (mounted) {
+            final ar = S.of(context).ar;
+            setState(() => _error = ar
+                ? 'ما كملناش عشان القائمة دي موجودة أصلًا. اللي على الموبايل يقدر يجرّب تاني.'
+                : 'Stopped because this playlist is already saved. The phone can try again.');
+          }
+          return QrSubmitOutcome.failure(
+            errorAr: 'القائمة دي موجودة أصلًا على الجهاز ده، فما ضفناهاش تاني.',
+            errorEn:
+                'This playlist is already saved on this device, so it was not added again.',
+            closeAfter: _disposedDuringSubmit,
+          );
+        }
+        if (!mounted) return _goneFailure();
+      }
       await _login(payload, allowUnsaved: false);
       return const QrSubmitOutcome.success();
     } on SecureStoreUnavailable {
@@ -180,8 +216,9 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
 
   QrSubmitOutcome _failure(Object e) {
     if (mounted) {
-      final s = S.of(context);
-      setState(() => _error = '${s.loginFailed}\n$e');
+      // Same specific, actionable text as the manual form — never a
+      // raw exception dump (it can carry the provider URL).
+      setState(() => _error = describeLoginError(e, ar: S.of(context).ar));
     }
     return QrSubmitOutcome.failure(closeAfter: _disposedDuringSubmit);
   }
@@ -336,7 +373,7 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
         );
       case _Phase.success:
         return [
-          const Icon(Icons.check_circle_rounded, size: 64, color: kSuccess),
+          Icon(Icons.check_circle_rounded, size: 64, color: kSuccess),
           const SizedBox(height: 12),
           Text(ar ? 'تم الاتصال' : 'Connected',
               textAlign: TextAlign.center,
@@ -396,7 +433,7 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
             ),
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: const TextStyle(color: kError)),
+            Text(_error!, style: TextStyle(color: kError)),
           ],
           const SizedBox(height: 16),
           _note(
@@ -437,7 +474,7 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
       Text(body, textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
       const SizedBox(height: 20),
       FilledButton(
-        onPressed: () => unawaited(_start()),
+        onPressed: _starting ? null : () => unawaited(_start()),
         child: Text(ar ? 'حاول تاني' : 'Try again',
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
       ),
