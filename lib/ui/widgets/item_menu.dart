@@ -29,13 +29,10 @@ void openPosterDetails(BuildContext context, MediaItem item) {
 
 bool isInMyList(MediaItem item) => AppState.instance.catalog.isFavorite(item.kind, item.id);
 
-/// Toggles My List (with Trakt sync via AppState) and returns the new state.
-bool togglePosterMyList(MediaItem item) {
-  final app = AppState.instance;
-  final on = app.toggleMyList(item.kind, item.id);
-  app.bumpProgress();
-  return on;
-}
+/// Toggles My List (with Trakt sync via AppState, which bumps the tick
+/// centrally) and returns the new state.
+bool togglePosterMyList(MediaItem item) =>
+    AppState.instance.toggleMyList(item.kind, item.id);
 
 /// Details for a Continue-watching entry (movie or its series).
 void openContinueDetails(BuildContext context, ProgressEntry entry) {

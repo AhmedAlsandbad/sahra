@@ -36,6 +36,10 @@ class SearchScreenState extends State<SearchScreen> {
   List<PeerResult> _elsewhere = const [];
   MediaKind? _type; // null = all
   bool _searching = false;
+  // Bumped on every new search intent; a debounced run whose generation
+  // is stale (superseded by showQuery/_rerun/submit/catalog change)
+  // must not overwrite newer results.
+  int _searchGen = 0;
 
   // Discovery shelves, computed once and dropped when the catalog changes.
   List<MediaItem>? _topRated;
@@ -52,7 +56,22 @@ class SearchScreenState extends State<SearchScreen> {
 
   void _onCatalogChanged() {
     _topRated = _newlyAdded = _channelChips = null;
-    if (mounted && _ctrl.text.trim().isEmpty) setState(() {});
+    if (!mounted) return;
+    final q = _ctrl.text;
+    if (q.trim().isEmpty) {
+      setState(() {});
+    } else {
+      // Catalog sync or playlist switch: the shown results belong to the
+      // old catalog, so rerun the query against the new one.
+      _invalidatePending();
+      _runSearch(q);
+    }
+  }
+
+  /// Cancels any debounced run and invalidates its generation.
+  void _invalidatePending() {
+    _debounce?.cancel();
+    _searchGen++;
   }
 
   void focus() {
@@ -67,6 +86,7 @@ class SearchScreenState extends State<SearchScreen> {
     _ctrl.selection = TextSelection.collapsed(offset: q.length);
     _record(q);
     _focus.requestFocus();
+    _invalidatePending();
     if (q.trim().isEmpty) {
       _onChanged(q);
     } else {
@@ -75,10 +95,13 @@ class SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  void _runSearch(String q) {
+  void _runSearch(String q, [int? gen]) {
     if (!mounted) return;
+    final g = gen ?? ++_searchGen;
+    if (g != _searchGen) return;
     final results = _app.catalog.search(q);
     final elsewhere = onlyElsewhere(results, _app.searchOtherPlaylists(q));
+    if (!mounted || g != _searchGen) return;
     setState(() {
       _results = results;
       _elsewhere = elsewhere;
@@ -87,7 +110,7 @@ class SearchScreenState extends State<SearchScreen> {
   }
 
   void _onChanged(String q) {
-    _debounce?.cancel();
+    _invalidatePending();
     if (q.trim().isEmpty) {
       setState(() {
         _searching = false;
@@ -98,7 +121,8 @@ class SearchScreenState extends State<SearchScreen> {
     }
     // Keep showing the previous results while typing; spinner only on first query.
     if (_results.isEmpty && !_searching) setState(() => _searching = true);
-    _debounce = Timer(const Duration(milliseconds: 90), () => _runSearch(q));
+    final gen = _searchGen;
+    _debounce = Timer(const Duration(milliseconds: 90), () => _runSearch(q, gen));
   }
 
   /// Recent searches are recorded on submit/selection, never per keystroke.
@@ -117,6 +141,7 @@ class SearchScreenState extends State<SearchScreen> {
     _ctrl.selection = TextSelection.collapsed(offset: q.length);
     _record(q);
     _focus.requestFocus();
+    _invalidatePending();
     setState(() => _searching = _results.isEmpty);
     _runSearch(q);
   }
@@ -172,10 +197,12 @@ class SearchScreenState extends State<SearchScreen> {
 
   /// "In your other playlists": titles the active playlist doesn't carry,
   /// tagged with the playlist they come from. Opening one switches to it.
+  List<PeerResult> get _elsewhereVisible => _elsewhere
+      .where((r) => r.item.kind != MediaKind.live && (_type == null || r.item.kind == _type))
+      .toList();
+
   List<Widget> _elsewhereSlivers(S s, double side, bool compact) {
-    final items = _elsewhere
-        .where((r) => r.item.kind != MediaKind.live && (_type == null || r.item.kind == _type))
-        .toList();
+    final items = _elsewhereVisible;
     if (items.isEmpty) return const [];
     return [
       SliverPadding(
@@ -210,7 +237,12 @@ class SearchScreenState extends State<SearchScreen> {
               _app.openFromPlaylist(r, openItem);
             }
 
-            return PosterCard(item: r.item, badge: r.account.name, onTap: open, otherPlaylist: true);
+            return PosterCard(
+                key: ValueKey('elsewhere:${r.account.id}:${r.item.kind.key}:${r.item.id}'),
+                item: r.item,
+                badge: r.account.name,
+                onTap: open,
+                otherPlaylist: true);
           },
         ),
       ),
@@ -307,8 +339,14 @@ class SearchScreenState extends State<SearchScreen> {
             ),
             itemCount: items.length,
             itemBuilder: (c, i) => channel
-                ? ChannelCard(item: items[i], onTap: () => _open(c, items[i]))
-                : PosterCard(item: items[i], onTap: () => _open(c, items[i])),
+                ? ChannelCard(
+                    key: ValueKey('search:${items[i].kind.key}:${items[i].id}'),
+                    item: items[i],
+                    onTap: () => _open(c, items[i]))
+                : PosterCard(
+                    key: ValueKey('search:${items[i].kind.key}:${items[i].id}'),
+                    item: items[i],
+                    onTap: () => _open(c, items[i])),
           ),
         ),
       ];
@@ -318,7 +356,10 @@ class SearchScreenState extends State<SearchScreen> {
           child: ShelfRow(
             title: title,
             count: items.length,
-            builder: (c, i) => PosterCard(item: items[i], onTap: () => _open(c, items[i])),
+            builder: (c, i) => PosterCard(
+                key: ValueKey('discover:${items[i].kind.key}:${items[i].id}'),
+                item: items[i],
+                onTap: () => _open(c, items[i])),
           ),
         );
 
@@ -341,7 +382,7 @@ class SearchScreenState extends State<SearchScreen> {
                   onChanged: _onChanged,
                   onSubmitted: (q) {
                     _record(q);
-                    _debounce?.cancel();
+                    _invalidatePending();
                     if (q.trim().isNotEmpty) _runSearch(q);
                   },
                   textInputAction: TextInputAction.search,
@@ -412,7 +453,11 @@ class SearchScreenState extends State<SearchScreen> {
                 Icon(Icons.search_off_rounded, size: 52, color: kAccent.withValues(alpha: 0.6)),
                 const SizedBox(height: 12),
                 Text(
-                  s.ar ? 'مفيش نتايج لـ "$query"' : 'No results for "$query"',
+                  _elsewhereVisible.isNotEmpty
+                      ? (s.ar
+                          ? 'مش موجود في البلايليست دي، بس لقيناه في بلايليستاتك التانية'
+                          : 'Not in this playlist — found in your other playlists')
+                      : (s.ar ? 'مفيش نتايج لـ "$query"' : 'No results for "$query"'),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: kMuted, fontSize: 16),
                 ),
@@ -437,7 +482,7 @@ class SearchScreenState extends State<SearchScreen> {
               ]),
             ),
           ),
-          if (topRated.isNotEmpty) shelf(s.topRated, topRated),
+          if (_elsewhereVisible.isEmpty && topRated.isNotEmpty) shelf(s.topRated, topRated),
         ] else ...[
           if (hero != null)
             SliverPadding(

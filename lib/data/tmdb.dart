@@ -575,29 +575,28 @@ class TmdbService {
   }
 
   /// Actor / crew page data (bio + filmography), cached for 30 days.
-  Future<PersonInfo?> person(int id, String language) async {
+  /// Null when TMDB is disabled or the person isn't found; network
+  /// failures throw so the page can offer a retry ([force] also
+  /// bypasses a cached miss).
+  Future<PersonInfo?> person(int id, String language, {bool force = false}) async {
     if (!enabled) return null;
-    try {
-      final j = await catalog.details('tmdb:person:v3:$id:$language', () async {
-        final r = await _get('/person/$id', {
-          'language': language == 'ar' ? 'ar' : 'en-US',
-          'append_to_response': 'combined_credits',
-        });
-        if (r == null) return <String, dynamic>{'_none': true};
-        // Arabic bios are often empty: fall back to English.
-        if (language == 'ar' && (toStr(r['biography']) == null)) {
-          final en = await _get('/person/$id', {'language': 'en-US'});
-          if (en != null) r['biography'] = en['biography'];
-        }
-        // v2: stripped payload (see stripTmdbPersonPayload), after the
-        // biography fallback above has had its chance to fill the bio.
-        return stripTmdbPersonPayload(r);
-      }, maxAge: const Duration(days: 30));
-      if (j['_none'] == true) return null;
-      return parsePersonPayload(j, id);
-    } catch (_) {
-      return null;
-    }
+    final j = await catalog.details('tmdb:person:v3:$id:$language', () async {
+      final r = await _get('/person/$id', {
+        'language': language == 'ar' ? 'ar' : 'en-US',
+        'append_to_response': 'combined_credits',
+      });
+      if (r == null) return <String, dynamic>{'_none': true};
+      // Arabic bios are often empty: fall back to English.
+      if (language == 'ar' && (toStr(r['biography']) == null)) {
+        final en = await _get('/person/$id', {'language': 'en-US'});
+        if (en != null) r['biography'] = en['biography'];
+      }
+      // v2: stripped payload (see stripTmdbPersonPayload), after the
+      // biography fallback above has had its chance to fill the bio.
+      return stripTmdbPersonPayload(r);
+    }, maxAge: force ? Duration.zero : const Duration(days: 30));
+    if (j['_none'] == true) return null;
+    return parsePersonPayload(j, id);
   }
 
   /// Maps TMDB recommendations onto titles that exist in the user's library,

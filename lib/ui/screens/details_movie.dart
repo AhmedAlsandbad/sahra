@@ -39,7 +39,11 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   bool _loading = true;
   bool _tmdbLoading = true;
   late final List<MediaItem> _versions = _findVersions();
-  late MediaItem _selected = _versions.isNotEmpty ? _versions.first : widget.item;
+  // Default to the copy the user opened (progress, My List and provider
+  // details all refer to it); another copy is an explicit chip choice.
+  late MediaItem _selected =
+      _versions.where((v) => v.id == widget.item.id).firstOrNull ?? widget.item;
+  bool _loadFailed = false;
 
   /// Other copies of the same movie (4K / FHD / HD / SD), best first.
   List<MediaItem> _findVersions() {
@@ -77,11 +81,18 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
     try {
       _details = await app.catalog
           .details('vod:${widget.item.id}', () => app.api.vodInfo(widget.item.id));
-    } catch (_) {}
+    } catch (_) {
+      // No cached copy to fall back on: surface a retry instead of a
+      // silently half-empty page.
+      if (_details == null) _loadFailed = true;
+    }
     if (!mounted) return;
     _onTraktChanged();
     setState(() => _loading = false);
@@ -311,8 +322,8 @@ class _MovieDetailsScreenState extends State<MovieDetailsScreen> {
                   ),
                 ),
               ),
-              if (_loading && _details == null)
-                SliverToBoxAdapter(child: LoadState(loading: true, onRetry: _load)),
+              if ((_loading && _details == null) || _loadFailed)
+                SliverToBoxAdapter(child: LoadState(loading: _loading, onRetry: _load)),
               SliverToBoxAdapter(
                 child: CastSection(
                   cast: _tmdb?.cast ?? const [],
