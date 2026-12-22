@@ -172,7 +172,11 @@ class _HoverRevealState extends State<_HoverReveal> {
               valueListenable: _visible,
               builder: (context, visible, _) => IgnorePointer(
                 ignoring: !visible,
-                child: ExcludeFocus(
+                // Invisible actions must not exist for a screen reader
+                // either — opacity 0 alone leaves them announced.
+                child: ExcludeSemantics(
+                  excluding: !visible,
+                  child: ExcludeFocus(
                   excluding: !visible,
                   child: AnimatedOpacity(
                     opacity: visible ? 1 : 0,
@@ -180,6 +184,7 @@ class _HoverRevealState extends State<_HoverReveal> {
                         ? Duration.zero
                         : const Duration(milliseconds: 180),
                     child: widget.overlay(context, visible),
+                  ),
                   ),
                 ),
               ),
@@ -586,6 +591,9 @@ class ChannelCard extends StatelessWidget {
                 top: 2,
                 end: 2,
                 child: IconButton(
+                  tooltip: favorite
+                      ? (S.of(context).ar ? 'شيل من المفضلة' : 'Remove from favourites')
+                      : (S.of(context).ar ? 'أضف للمفضلة' : 'Add to favourites'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 20,
                   onPressed: onFavorite,
@@ -939,11 +947,25 @@ class _ShelfRowState extends State<ShelfRow> {
     _ctrl.animateTo(target, duration: Duration(milliseconds: 450), curve: Curves.easeOutCubic);
   }
 
-  Widget _arrow(IconData icon, int dir, {required bool left}) => Positioned(
-        left: left ? 0 : null,
-        right: left ? null : 0,
-        top: 0,
-        bottom: 30,
+  Widget _arrow(IconData icon, int dir, {required bool left}) {
+    final ar = S.of(context).ar;
+    // Physical direction, matching the chevron: in RTL the left arrow
+    // still pages towards the (visually) previous shelf items.
+    final label = left
+        ? (ar ? 'العناصر اللي قبل كده' : 'Scroll shelf left')
+        : (ar ? 'العناصر اللي بعد كده' : 'Scroll shelf right');
+    return Positioned(
+      left: left ? 0 : null,
+      right: left ? null : 0,
+      top: 0,
+      bottom: 30,
+      // Semantics live outside the IgnorePointer below: the arrow is
+      // invisible until hover/focus, but a screen reader must still be
+      // able to find and activate it.
+      child: Semantics(
+        button: true,
+        label: label,
+        onTap: () => _page(dir),
         child: ValueListenableBuilder<bool>(
           valueListenable: _hover,
           builder: (context, hover, child) => AnimatedOpacity(
@@ -951,20 +973,32 @@ class _ShelfRowState extends State<ShelfRow> {
             duration: const Duration(milliseconds: 180),
             child: IgnorePointer(ignoring: !hover, child: child),
           ),
-          child: Material(
-            color: const Color(0x99000000),
-            child: InkWell(
-              // No ink: avoids repainting the page layer on every hover.
-              splashFactory: NoSplash.splashFactory,
-              hoverColor: Colors.transparent,
-              highlightColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              onTap: () => _page(dir),
-              child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
+          child: Tooltip(
+            message: label,
+            // The Semantics node above is the one announced; the InkWell
+            // is the pointer/keyboard target only.
+            child: ExcludeSemantics(
+              child: Material(
+                color: const Color(0x99000000),
+                child: InkWell(
+                  // No ink: avoids repainting the page layer on every hover.
+                  splashFactory: NoSplash.splashFactory,
+                  hoverColor: Colors.transparent,
+                  highlightColor: Colors.transparent,
+                  focusColor: Colors.transparent,
+                  // Keyboard focus reveals the arrow like hover does, so
+                  // it is never an invisible tab stop.
+                  onFocusChange: (focused) => _hover.value = focused,
+                  onTap: () => _page(dir),
+                  child: SizedBox(width: 44, child: Icon(icon, size: 34, color: kOnMedia)),
+                ),
+              ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

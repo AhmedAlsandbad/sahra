@@ -157,12 +157,15 @@ class FolderDrawerLayout extends StatelessWidget {
         Positioned.fill(
           child: IgnorePointer(
             ignoring: !open,
-            child: AnimatedOpacity(
+            child: ExcludeSemantics(
+              excluding: !open,
+              child: AnimatedOpacity(
               opacity: open ? 1 : 0,
               duration: const Duration(milliseconds: 200),
               child: GestureDetector(
                 onTap: onClose,
                 child: const ColoredBox(color: Color(0x8C000000)),
+              ),
               ),
             ),
           ),
@@ -174,7 +177,7 @@ class FolderDrawerLayout extends StatelessWidget {
           bottom: 0,
           start: open ? 0 : -drawerWidth - 20,
           width: drawerWidth,
-          child: RepaintBoundary(child: Focus(autofocus: open, child: panel)),
+          child: RepaintBoundary(child: ExcludeSemantics(excluding: !open, child: ExcludeFocus(excluding: !open, child: Focus(autofocus: open, child: panel)))),
         ),
       ]),
     );

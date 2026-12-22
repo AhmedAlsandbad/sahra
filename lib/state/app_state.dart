@@ -89,6 +89,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// applied only if that playlist is still (or again) the active one.
   final _catalogSyncs = <String, Future<void>>{};
 
+  /// Serializes account mutations (switch / pause / remove / login /
+  /// edit). Each public entry point enqueues its unlocked `_*` body, so
+  /// bodies may call each other directly without deadlocking on the
+  /// queue they already hold, while two mutations started back-to-back
+  /// (e.g. switch to a playlist, then remove it) run strictly in order
+  /// and can never interleave half-swapped state.
+  Future<void> _accountQueue = Future<void>.value();
+
+  Future<T> _serializeAccount<T>(Future<T> Function() op) {
+    final result = _accountQueue.then((_) => op());
+    // The queue itself never fails: one mutation throwing (bad login…)
+    // must not wedge every later one.
+    _accountQueue = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Menu-bar commands; screens that can handle one listen here.
   final commands = StreamController<AppCommand>.broadcast();
 
@@ -176,6 +192,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _bind(Db d) {
+    // Variant ids are per-playlist: never carry them across a bind.
+    liveVariants.clear();
     db = d;
     catalog = CatalogRepo(d);
     progress = ProgressRepo(d);
@@ -424,6 +442,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<Db?> _deactivate() async {
+    liveVariants.clear();
     _closePeers();
     _catalogRefreshTimer?.cancel();
     _reminderTimer?.cancel();
@@ -470,14 +489,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Pauses or resumes a playlist. Pausing the open one switches to the
   /// next playlist that isn't paused; with none, nothing changes and this
   /// returns false.
-  Future<bool> setPlaylistPaused(String id, bool paused) async {
+  Future<bool> setPlaylistPaused(String id, bool paused) =>
+      _serializeAccount(() => _setPlaylistPaused(id, paused));
+
+  Future<bool> _setPlaylistPaused(String id, bool paused) async {
     final info = accounts.byId(id);
     if (info == null || info.paused == paused) return info != null;
     if (paused && activeAccount?.id == id) {
       final next = accounts.accounts.where((a) => a.id != id && !a.paused).firstOrNull;
       if (next == null) return false;
       await accounts.update(info.copyWith(paused: true));
-      await switchAccount(next.id);
+      await _switchAccount(next.id);
       if (activeAccount?.id == id) {
         await accounts.update(info.copyWith(paused: false));
         _changed();
@@ -492,7 +514,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<void> switchAccount(String id) async {
+  Future<void> switchAccount(String id) => _serializeAccount(() => _switchAccount(id));
+
+  Future<void> _switchAccount(String id) async {
     if (activeAccount?.id == id) return;
     // Choosing a paused playlist resumes it.
     if (accounts.byId(id) case final info? when info.paused) {
@@ -514,7 +538,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// securely; call again with [allowUnsaved] once the person agrees to
   /// go on without saving it. Signing in again to a playlist that is
   /// already saved (e.g. its password wasn't kept) reuses it and its library.
-  Future<void> login(Account a, {String? name, bool allowUnsaved = false}) async {
+  Future<void> login(Account a, {String? name, bool allowUnsaved = false}) =>
+      _serializeAccount(() => _login(a, name: name, allowUnsaved: allowUnsaved));
+
+  Future<void> _login(Account a, {String? name, bool allowUnsaved = false}) async {
     final api = XtreamApi(a);
     final info = await api.authenticate();
     final existing = accounts.find(a.server, a.username);
@@ -534,7 +561,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Renames a playlist and/or changes its credentials (verified first).
-  Future<void> editAccount(AccountInfo info, {Account? credentials, bool allowUnsaved = false}) async {
+  Future<void> editAccount(AccountInfo info, {Account? credentials, bool allowUnsaved = false}) =>
+      _serializeAccount(() => _editAccount(info, credentials: credentials, allowUnsaved: allowUnsaved));
+
+  Future<void> _editAccount(AccountInfo info, {Account? credentials, bool allowUnsaved = false}) async {
     if (credentials != null) {
       final res = await XtreamApi(credentials).authenticate();
       info = info.copyWith(server: credentials.server, username: credentials.username);
@@ -554,7 +584,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Forgets a playlist and deletes its library, favourites and history.
   /// Removing the active one switches to another playlist, or to sign-in.
-  Future<void> removeAccount(String id) async {
+  Future<void> removeAccount(String id) => _serializeAccount(() => _removeAccount(id));
+
+  Future<void> _removeAccount(String id) async {
     _closePeers(id);
     if (activeAccount?.id == id) {
       final old = await _deactivate();

@@ -279,9 +279,9 @@ Map<String, dynamic> stripTmdbPersonPayload(Map<String, dynamic> j) {
 class TmdbService {
   final Db db;
   final CatalogRepo catalog;
-  final http.Client _client = http.Client();
+  final http.Client _client;
 
-  TmdbService(this.db, this.catalog);
+  TmdbService(this.db, this.catalog, {http.Client? client}) : _client = client ?? http.Client();
 
   static const _base = 'https://api.themoviedb.org/3';
   static String img(String path, [String size = 'w780']) => 'https://image.tmdb.org/t/p/$size$path';
@@ -311,7 +311,14 @@ class TmdbService {
       'Accept': 'application/json',
       if (bearer) 'Authorization': 'Bearer $key',
     }).timeout(const Duration(seconds: 20));
-    if (r.statusCode != 200) return null;
+    // 404 is a confirmed "no such title/person/season" — callers cache
+    // that briefly as `_none`. Anything else (429, 5xx, a bad key, a
+    // captive portal…) is transient: throw so the details cache stores
+    // nothing instead of negative-caching an outage for days.
+    if (r.statusCode == 404) return null;
+    if (r.statusCode != 200) {
+      throw http.ClientException('TMDB HTTP ${r.statusCode}', uri);
+    }
     return await decodeJsonBytesAsync(r.bodyBytes) as Map<String, dynamic>;
   }
 

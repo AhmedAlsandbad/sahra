@@ -552,20 +552,78 @@ class CatalogRepo {
     }
   }
 
+  /// How long a confirmed-empty result (`_none`, `{}`, no episodes) is
+  /// trusted. Empty answers are often a provider/TMDB hiccup rather than
+  /// the truth, so they must never inherit the days-long TTL of a real
+  /// payload — and entries cached that way by older builds expire on
+  /// this TTL too, not on [details]' maxAge.
+  static const negativeTtl = Duration(minutes: 15);
+
+  final Map<String, Future<Map<String, dynamic>>> _detailsInFlight = {};
+
+  static bool _isNegativeResult(Map<String, dynamic> value) =>
+      value.isEmpty ||
+      value['_none'] == true ||
+      (value.containsKey('episodes') && parseEpisodes(value).isEmpty);
+
+  static bool _looksNegativeJson(String json) {
+    final j = json.trim();
+    return j == '{}' ||
+        j.contains('"_none":true') ||
+        j.contains('"_none": true') ||
+        j.contains('"episodes":[]') ||
+        j.contains('"episodes": []') ||
+        j.contains('"episodes":{}') ||
+        j.contains('"episodes": {}');
+  }
+
   /// Returns fresh-enough cached details, otherwise fetches and stores them.
   /// Falls back to stale cache when offline. A stale entry is only decoded
   /// if the fetch fails (or returns something unusable) — the common
   /// stale-then-refetch path never pays the decode.
+  ///
+  /// Concurrent calls for the same [key] share one fetch (hover prefetch
+  /// racing the page open, two rows of the same show…); a joiner whose
+  /// [cacheUsable] rejects the shared result still falls back to a usable
+  /// cached copy. Transient fetch failures throw (and cache nothing) —
+  /// only a confirmed-empty result is stored, and only for [negativeTtl].
   Future<Map<String, dynamic>> details(
     String key,
     Future<Map<String, dynamic>> Function() fetch, {
     Duration maxAge = const Duration(hours: 24),
     bool Function(Map<String, dynamic>)? cacheUsable,
   }) async {
+    final pending = _detailsInFlight[key];
+    if (pending != null) {
+      final shared = await pending;
+      if (cacheUsable != null && !cacheUsable(shared)) {
+        final cached = cachedDetails(key);
+        if (cached != null && cacheUsable(cached)) return cached;
+      }
+      return shared;
+    }
+    final result = _details(key, fetch, maxAge: maxAge, cacheUsable: cacheUsable);
+    _detailsInFlight[key] = result;
+    try {
+      return await result;
+    } finally {
+      if (identical(_detailsInFlight[key], result)) _detailsInFlight.remove(key);
+    }
+  }
+
+  Future<Map<String, dynamic>> _details(
+    String key,
+    Future<Map<String, dynamic>> Function() fetch, {
+    required Duration maxAge,
+    bool Function(Map<String, dynamic>)? cacheUsable,
+  }) async {
     final r = db.raw.select('SELECT json, fetched_at FROM details WHERE key = ?', [key]);
     final now = DateTime.now().millisecondsSinceEpoch;
+    final effectiveMaxAge = r.isNotEmpty && _looksNegativeJson(r.first['json'] as String)
+        ? (maxAge < negativeTtl ? maxAge : negativeTtl)
+        : maxAge;
     final isFresh = r.isNotEmpty &&
-        now - (r.first['fetched_at'] as int) < maxAge.inMilliseconds;
+        now - (r.first['fetched_at'] as int) < effectiveMaxAge.inMilliseconds;
 
     Map<String, dynamic>? cached;
     var cacheLoaded = false;
@@ -590,7 +648,13 @@ class CatalogRepo {
 
     if (isFresh) {
       final hit = await loadCached();
-      if (usable(hit)) return hit!;
+      // The JSON peek above catches the common negative shapes without a
+      // decode; this catches the rest (e.g. an episodes list whose
+      // entries all fail to parse) once decoded.
+      final negativeExpired = hit != null &&
+          _isNegativeResult(hit) &&
+          now - (r.first['fetched_at'] as int) >= negativeTtl.inMilliseconds;
+      if (usable(hit) && !negativeExpired) return hit!;
     }
     try {
       final fresh = await fetch();
@@ -601,13 +665,17 @@ class CatalogRepo {
         if (usable(hit)) return hit!;
       }
       final encoded = await encodeJsonAsync(fresh);
+      // Stamp at completion, not at fetch start: a slow provider must not
+      // eat into the TTL. (Negative results need no backdating: the
+      // freshness check above already caps their age at [negativeTtl].)
+      final completedAt = DateTime.now().millisecondsSinceEpoch;
       db.raw.execute(
         'INSERT INTO details(key, json, fetched_at) VALUES(?, ?, ?) '
         'ON CONFLICT(key) DO UPDATE SET json = excluded.json, fetched_at = excluded.fetched_at',
-        [key, encoded, now],
+        [key, encoded, completedAt],
       );
       _rememberDetails(key, fresh);
-      _maybePruneDetails(now);
+      _maybePruneDetails(completedAt);
       return fresh;
     } catch (e) {
       final hit = await loadCached();
@@ -651,5 +719,6 @@ class CatalogRepo {
       db.raw.execute('DELETE FROM $t');
     }
     _detailsLru.clear();
+    _detailsInFlight.clear();
   }
 }
