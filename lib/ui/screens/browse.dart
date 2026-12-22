@@ -139,6 +139,18 @@ class _BrowseScreenState extends State<BrowseScreen> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
+  /// Empty-state escape hatch: drop the in-folder search and the chips.
+  void _clearSearchAndFilters() {
+    _filterTimer?.cancel();
+    _itemFilterController.clear();
+    setState(() {
+      _itemFilter = '';
+      _filters = const BrowseFilters();
+      _load();
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
   void _select(String id) {
     _filterTimer?.cancel();
     setState(() {
@@ -302,8 +314,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   value: _sort,
                   live: false,
                   onChanged: (v) {
-                    _sort = v;
-                    _select(_sel);
+                    setState(() {
+                      _sort = v;
+                      _load();
+                    });
+                    if (_scroll.hasClients) _scroll.jumpTo(0);
                   },
                 ),
                 _DensityToggle(
@@ -327,15 +342,23 @@ class _BrowseScreenState extends State<BrowseScreen> {
             child: EmptyState(
               icon: Icons.search_off_rounded,
               title: s.noResults,
-              message: _filters.isEmpty
-                  ? (s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.')
-                  : (s.ar ? 'جرّب تخفف الفلاتر.' : 'Try loosening the filters.'),
-              action: _filters.isEmpty
+              message: _itemFilter.trim().isNotEmpty
+                  ? (s.ar
+                      ? 'مفيش حاجة في القسم ده بتطابق "${_itemFilter.trim()}".'
+                      : 'Nothing in this folder matches "${_itemFilter.trim()}".')
+                  : _filters.isEmpty
+                      ? (s.ar ? 'جرّب كلمة تانية أو قسم تاني.' : 'Try another word or folder.')
+                      : (s.ar ? 'جرّب تخفف الفلاتر.' : 'Try loosening the filters.'),
+              action: _itemFilter.trim().isEmpty && _filters.isEmpty
                   ? null
                   : OutlinedButton.icon(
-                      onPressed: () => _applyFilters(const BrowseFilters()),
+                      onPressed: _clearSearchAndFilters,
                       icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
-                      label: Text(s.ar ? 'شيل الفلاتر' : 'Clear filters'),
+                      label: Text(_itemFilter.trim().isNotEmpty && !_filters.isEmpty
+                          ? (s.ar ? 'امسح البحث والفلاتر' : 'Clear search & filters')
+                          : _itemFilter.trim().isNotEmpty
+                              ? (s.ar ? 'امسح البحث' : 'Clear search')
+                              : (s.ar ? 'شيل الفلاتر' : 'Clear filters')),
                     ),
             ),
           )
@@ -354,6 +377,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 final it = list[i];
                 // Grid rows are partial; open details with the full row.
                 return RepaintBoundary(
+                  key: ValueKey('browse:${it.kind.key}:${it.id}'),
                   child: PosterCard(
                     item: it,
                     // Decode at the density's cell extent, not a fixed size.

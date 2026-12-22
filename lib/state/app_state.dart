@@ -714,8 +714,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// My List, mirrored to the Trakt watchlist when Trakt is connected.
+  /// Bumps [progressTick] centrally so every surface showing My List
+  /// state (home rows, hero, cards) refreshes, whoever toggled it —
+  /// callers must not bump again.
   bool toggleMyList(MediaKind kind, int id) {
     final on = catalog.toggleFavorite(kind, id);
+    bumpProgress();
     if (trakt.connected && (kind == MediaKind.movie || kind == MediaKind.series)) {
       final item = catalog.item(kind, id);
       if (item != null) {

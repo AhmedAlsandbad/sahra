@@ -33,6 +33,7 @@ class _PersonScreenState extends State<PersonScreen> {
   final app = AppState.instance;
   PersonInfo? _info;
   bool _loading = true;
+  bool _error = false;
   List<MediaItem> _movies = const [];
   List<MediaItem> _series = const [];
   List<TmdbRef> _elsewhere = const [];
@@ -44,17 +45,35 @@ class _PersonScreenState extends State<PersonScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) async {
     final id = widget.member.id;
     if (id == null) {
       setState(() => _loading = false);
       return;
     }
-    final info = await app.tmdb.person(id, app.locale.languageCode);
+    setState(() {
+      _loading = true;
+      _error = false;
+    });
+    PersonInfo? info;
+    try {
+      info = await app.tmdb.person(id, app.locale.languageCode, force: force);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = true;
+        });
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _info = info;
       _loading = false;
+      // Enabled but nothing came back (not found / bad key): offer a
+      // retry that bypasses the cached miss.
+      _error = info == null && app.tmdb.enabled;
       if (info != null) {
         _movies = app.tmdb.inLibrary(info.movies.take(80).toList(), MediaKind.movie, max: 40);
         _series = app.tmdb.inLibrary(info.shows.take(80).toList(), MediaKind.series, max: 40);
@@ -128,7 +147,17 @@ class _PersonScreenState extends State<PersonScreen> {
         const SizedBox(height: 16),
         if (_loading)
           CircularProgressIndicator(color: kAccent)
-        else if (info?.bio != null) ...[
+        else if (_error) ...[
+          Text(s.loadFailed,
+              textAlign: compact ? TextAlign.center : null,
+              style: TextStyle(color: kMuted, fontSize: 15)),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _load(force: true),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(s.retry),
+          ),
+        ] else if (info?.bio != null) ...[
           Text(
             info!.bio!,
             maxLines: _bioOpen ? null : 6,
@@ -210,6 +239,7 @@ class _PersonScreenState extends State<PersonScreen> {
                 itemBuilder: (context, i) {
                   final r = refs[i];
                   return SizedBox(
+                    key: ValueKey('person-other:${r.id}'),
                     width: 140,
                     child: Tooltip(
                       message: s.ar ? 'مش موجود في قوايمك' : 'Not in your playlists',
@@ -264,6 +294,7 @@ class _PersonScreenState extends State<PersonScreen> {
                 itemCount: items.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 16),
                 itemBuilder: (context, i) => SizedBox(
+                  key: ValueKey('person:${items[i].kind.key}:${items[i].id}'),
                   width: 160,
                   child: PosterCard(item: items[i], onTap: () => openItem(context, items[i])),
                 ),
