@@ -146,4 +146,25 @@ void main() {
     expect(p.recovering, isFalse);
     expect(p.onFailure(at(6))!.inSeconds, 1);
   });
+
+  test('cancelPending on user pause unblocks the next attempt after resume', () {
+    final p = LiveReconnectPolicy()..start(t0);
+    expect(p.onFailure(at(0))!.inSeconds, 1);
+    expect(p.waiting, isTrue);
+    // User pauses during the countdown: timer cancelled, policy forgets
+    // the pending attempt but keeps the count/recovering state.
+    p.cancelPending();
+    expect(p.waiting, isFalse);
+    expect(p.attempts, 1);
+    expect(p.recovering, isTrue);
+    // A fresh failure is no longer swallowed as a duplicate.
+    expect(p.onFailure(at(1))!.inSeconds, 2);
+    p.cancelPending();
+    // After resume the stall watchdog can fire again.
+    p.resumed(at(10));
+    expect(p.isStalled(at(15), wantsPlayback: true), isFalse);
+    expect(p.isStalled(at(16), wantsPlayback: true), isTrue);
+    expect(p.isStalled(at(16), wantsPlayback: false), isFalse, reason: 'still paused');
+  });
+
 }

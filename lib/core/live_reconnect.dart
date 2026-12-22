@@ -131,6 +131,17 @@ class LiveReconnectPolicy {
     if (_attempts > 0 && now.difference(_healthySince!) >= healthyResetAfter) _attempts = 0;
   }
 
+  /// The user paused while a reconnect was pending and the caller cancelled
+  /// its timer: forget the pending attempt so the stall watchdog can
+  /// schedule a fresh one after resume, instead of [isStalled] and
+  /// [onFailure] staying blocked by a wait that will never fire. The
+  /// attempt count (and therefore [recovering]) is kept.
+  void cancelPending() {
+    _waiting = false;
+    _advancedWhileWaiting = false;
+    _advancedWhileWaitingAt = null;
+  }
+
   /// Playback resumed after a user pause: restart the stall clock.
   void resumed(DateTime now) {
     _lastPosition = null;

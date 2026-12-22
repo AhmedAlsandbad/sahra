@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../platform/mac_bridge.dart';
 import '../../core/strings.dart';
 import '../../core/intro_timing.dart';
+import '../../core/player_ui.dart';
 import '../../core/buffer_profile.dart';
 import '../../core/live_reconnect.dart';
 import '../../core/smart_names.dart';
@@ -70,6 +71,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // its bubble, never the whole player screen.
   final ValueNotifier<double?> _scrubHover = ValueNotifier(null);
   final ValueNotifier<double?> _scrubDrag = ValueNotifier(null);
+  // True between drag start/end, so a tap-cancel (drag won the gesture
+  // arena) doesn't clear the drag's preview.
+  bool _scrubDragging = false;
   final FocusNode _seekFocus = FocusNode(debugLabel: 'seek bar');
   List<({int startMs, String title})> _chapters = const [];
 
@@ -416,6 +420,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
+  /// Cancels a pending live reconnect (attempt + countdown). Called when
+  /// the user pauses, so a reconnect can never un-pause them, and when a
+  /// fresh open supersedes the pending attempt. The policy forgets the
+  /// pending attempt too, so the stall watchdog can schedule a new one
+  /// after resume instead of waiting on a cancelled timer.
+  void _cancelReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _reconnectAt = null;
+    _reconnectInSec.value = 0;
+    _live.cancelPending();
+  }
+
   /// Live channels: a dropped, ended or stalled stream is reopened with
   /// backoff for as long as the player is open (never while the user has
   /// paused it).
@@ -446,7 +465,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _reopenLive(PlayRequest request) async {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    if (_closing || _reopening || !identical(request, current)) return;
+    // A user pause wins over any reconnect, however it was triggered
+    // (timer, retry button, a lookup that was already in flight).
+    if (_closing || _reopening || _userPaused || !identical(request, current)) return;
     // Smart playlists: after 3 failed attempts on this quality, fall back to
     // the next quality of the same channel that hasn't been tried yet.
     final variants = _variants;
@@ -466,7 +487,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // from another saved playlist, if one has it.
     if (!movedToVariant && _live.attempts >= 3) {
       final src = await _peerFor(request);
-      if (_closing || !identical(request, current)) return;
+      if (_closing || _userPaused || !identical(request, current)) return;
       if (src != null) {
         request = request.copyWith(url: src.url);
         setState(() => current = request);
@@ -482,6 +503,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _reopening = false;
     }
     if (_closing || !identical(request, current)) return;
+    if (_userPaused) {
+      // Paused while the reopen was loading: the open may have landed
+      // after the pause, so re-assert it instead of un-pausing the user.
+      unawaited(player.pause());
+      return;
+    }
     _live.onReopened(DateTime.now());
     if (mounted) setState(() {});
   }
@@ -494,14 +521,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _pickVariant(MediaItem v) {
     if (_closing || v.id == current.id) return;
     _triedVariants.clear();
-    _reconnectTimer?.cancel();
+    _cancelReconnect();
     setState(() => current = current.copyWith(id: v.id, url: app.api.liveUrl(v.id)));
     unawaited(_open(current));
   }
 
   /// "Retry now" on the reconnect overlay.
   void _retryLiveNow() {
-    if (_closing || _reopening || !current.isLive) return;
+    if (_closing || _reopening || _userPaused || !current.isLive) return;
     _countdownTimer?.cancel();
     _reconnectAt = null;
     _reconnectInSec.value = 0;
@@ -845,9 +872,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open(PlayRequest r, {bool reconnect = false}) async {
     final session = ++_session;
+    // A pending seek target belongs to the previous title/stream.
+    _clearPendingSeek();
     if (!reconnect) {
-      _reconnectTimer?.cancel();
-      _reconnectTimer = null;
+      _cancelReconnect();
       _userPaused = false;
       _live.start(DateTime.now());
     }
@@ -949,7 +977,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _nativeOpening = true;
       _nativeOpenSession = session;
       try {
-        await player.open(Media(r.url), play: true);
+        // A reconnect open must not un-pause a user who paused while it
+        // was loading; fresh opens reset _userPaused above and play.
+        await player.open(Media(r.url), play: !_userPaused);
       } finally {
         if (_nativeOpenSession == session) _nativeOpening = false;
       }
@@ -975,7 +1005,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!nearResume()) {
         await player.seek(Duration(milliseconds: r.startMs));
         if (session != _session || _closing) return;
-        await player.play();
+        if (!_userPaused) await player.play();
       }
     }
     if (session != _session || _closing) return;
@@ -1106,6 +1136,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _onPosition(Duration d) {
     if (!mounted) return;
     final pos = d.inMilliseconds;
+    // The pending seek landed: ±10s bases on the real position again.
+    final pending = _pendingSeekTarget;
+    if (pending != null && (pos - pending.inMilliseconds).abs() <= 1500) {
+      _clearPendingSeek();
+    }
     final prevRaw = _lastPosMs;
     _lastPosMs = pos;
     final rawDelta = pos - prevRaw;
@@ -1255,7 +1290,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final target = _introEndMs;
     if (target == null) return; // known timing only, never a guessed jump
     _naturalMs = 0;
-    await player.seek(Duration(milliseconds: target));
+    await _seekTo(Duration(milliseconds: target));
   }
 
   /// Skip the closing credits: straight to the next episode when queued,
@@ -1279,23 +1314,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final count = int.tryParse('${await native.getProperty('chapter-list/count')}') ?? 0;
       if (count < 1) return;
       final chapters = <({int startMs, String title})>[];
-      final introRe = RegExp(r'intro|opening|^op$|^op\b|title sequence|credits? open|مقدمة|مقدمه|تتر|شارة', caseSensitive: false);
-      final creditsRe = RegExp(r'credits?|ending|^ed$|^ed\b|outro|نهاية|النهاية|تتر النهاية', caseSensitive: false);
-      final durSec = player.state.duration.inSeconds;
+      final durSec = player.state.duration.inMilliseconds / 1000;
       for (var i = 0; i < count; i++) {
         final title = '${await native.getProperty('chapter-list/$i/title')}';
         final start = double.tryParse('${await native.getProperty('chapter-list/$i/time')}');
         if (start == null || start < 0) continue;
         chapters.add((startMs: (start * 1000).round(), title: title.trim()));
         if (session != _session || _closing) return;
-        if (i < count - 1 && start < 15 * 60 && introRe.hasMatch(title.trim())) {
+        // Pure classifier: credits only near the end (second half and
+        // within max(600s, 25% of runtime)), intro only in the first
+        // 15 minutes — a mid-episode "Ending" chapter is neither.
+        final kind = classifyChapter(title, startSec: start, durationSec: durSec);
+        if (kind == ChapterKind.intro && i < count - 1) {
           final next = double.tryParse('${await native.getProperty('chapter-list/${i + 1}/time')}');
           if (next == null || next <= start || next > 15 * 60) continue;
           // Chapter data applies to this file and takes precedence over learned timings.
           _introStartMs = (start * 1000).round();
           _introEndMs = (next * 1000).round();
-        } else if (creditsRe.hasMatch(title.trim()) && start > 60 &&
-            (durSec <= 0 || start < durSec - 3)) {
+        } else if (kind == ChapterKind.credits) {
           // A credits/ending chapter near the end: enables Skip credits
           // and brings the up-next card up as credits start.
           _creditsStartMs = (start * 1000).round();
@@ -1443,9 +1479,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _togglePlayback() {
     if (_ended) return;
-    // Remember user pauses so a paused live channel is never "reconnected".
+    // Remember user pauses so a paused live channel is never "reconnected":
+    // pausing cancels any pending reconnect outright, resuming restarts
+    // the stall clock so a still-dead stream is detected afresh.
     _userPaused = player.state.playing;
-    if (!_userPaused) _live.resumed(DateTime.now());
+    if (_userPaused) {
+      _cancelReconnect();
+    } else {
+      _live.resumed(DateTime.now());
+    }
     _showFeedback(_Feedback(
       icon: _userPaused ? Icons.pause_rounded : Icons.play_arrow_rounded,
       align: Alignment.center,
@@ -1463,6 +1505,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _sleepMinutes = 0;
       if (!mounted || _closing || !player.state.playing) return;
       _userPaused = true;
+      _cancelReconnect();
       unawaited(player.pause());
       _poke();
       _flash(S.of(context).ar ? 'مؤقت النوم وقّف التشغيل' : 'Sleep timer paused playback');
@@ -1555,6 +1598,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _toastTimer?.cancel();
     _feedbackTimer?.cancel();
     _seekAccumTimer?.cancel();
+    _pendingSeekTimer?.cancel();
     _zapBannerTimer?.cancel();
     _digitTimer?.cancel();
     _channelSearchCtrl.dispose();
@@ -1641,8 +1685,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final next = liveRequest(r.channels[idx < 0 ? idx + n : idx], list: r.channels);
     _previousChannel = r;
     _triedVariants.clear();
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
+    _cancelReconnect();
     _live.start(DateTime.now());
     setState(() => current = next);
     _nowPlaying.notifyItemChanged();
@@ -2034,11 +2077,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   int _seekGeneration = 0;
+  // Target of the last seek that playback hasn't reached yet. Rapid ±10s
+  // presses base on this instead of the (stale) player position, so three
+  // quick presses move 30s, not 10s three times. Cleared when position
+  // lands on it, on a fresh open, or after a short expiry (seek failed /
+  // clamped at the end, where position never quite reaches the target).
+  Duration? _pendingSeekTarget;
+  Timer? _pendingSeekTimer;
+
+  void _clearPendingSeek() {
+    _pendingSeekTimer?.cancel();
+    _pendingSeekTimer = null;
+    _pendingSeekTarget = null;
+  }
 
   Future<void> _seekTo(Duration target) async {
     final generation = ++_seekGeneration;
     final session = _session;
     final wasPlaying = player.state.playing;
+    _pendingSeekTarget = target;
+    _pendingSeekTimer?.cancel();
+    _pendingSeekTimer = Timer(const Duration(seconds: 2), () {
+      if (generation == _seekGeneration) _pendingSeekTarget = null;
+    });
     await player.seek(target);
     if (wasPlaying && mounted && !_closing && session == _session && generation == _seekGeneration) {
       await _refreshVideoSurface();
@@ -2046,9 +2107,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _seekBy(int seconds) {
-    if (_ended) return;
+    // Live has no seekable timeline: J/L and friends must not seek the
+    // live stream (arrows zap instead, handled by the caller).
+    if (_ended || current.isLive) return;
     final d = player.state.duration;
-    var target = player.state.position + Duration(seconds: seconds);
+    var target = (_pendingSeekTarget ?? player.state.position) + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (d > Duration.zero && target > d) target = d;
     unawaited(_seekTo(target));
@@ -2123,6 +2186,77 @@ class _PlayerScreenState extends State<PlayerScreen> {
           }
         },
       };
+
+  /// True when the primary focus sits inside a widget matching [test]
+  /// (the focused control's own Focus node is a descendant of it).
+  bool _primaryFocusWithin(bool Function(Widget widget) test) {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return false;
+    var found = false;
+    context.visitAncestorElements((element) {
+      if (test(element.widget)) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  /// Player shortcuts, with fall-through: CallbackShortcuts consumed every
+  /// bound key even when the callback did nothing, so typing in the
+  /// channel search toggled pause/fullscreen/mute, Enter never reached a
+  /// focused button, and space/arrows hijacked focused buttons and
+  /// sliders. Returning [KeyEventResult.ignored] here lets the key reach
+  /// the focused control (or default focus traversal) instead. See
+  /// [playerShortcutFallsThrough] for the exact rules.
+  KeyEventResult _onPlayerKeyEvent(FocusNode node, KeyEvent event) {
+    _poke();
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final fallsThrough = playerShortcutFallsThrough(
+      escape: key == LogicalKeyboardKey.escape,
+      enter: key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter,
+      spaceOrArrow: key == LogicalKeyboardKey.space ||
+          key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight ||
+          key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown,
+      textEditingFocused: _channelSearchFocus.hasFocus ||
+          _primaryFocusWithin((w) => w is EditableText || w is TextField),
+      digitEntryPending: _digitEntry.isNotEmpty,
+      controlFocused: _primaryFocusWithin((w) =>
+          w is Slider ||
+          w is EditableText ||
+          w is TextField ||
+          w is IconButton ||
+          w is ButtonStyleButton ||
+          w is InkWell ||
+          w is PopupMenuButton ||
+          w is DropdownButton ||
+          w is ChoiceChip ||
+          w is ActionChip ||
+          w is FilterChip ||
+          w is InputChip ||
+          w is Switch ||
+          w is Checkbox ||
+          w is Radio),
+    );
+    if (fallsThrough) return KeyEventResult.ignored;
+    var handled = false;
+    for (final binding in _keys.entries) {
+      if (binding.key.accepts(event, HardwareKeyboard.instance)) {
+        binding.value();
+        handled = true;
+      }
+    }
+    if (!handled && key == LogicalKeyboardKey.numpadEnter && _digitEntry.isNotEmpty) {
+      _digitTimer?.cancel();
+      _commitDigitEntry();
+      handled = true;
+    }
+    return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
 
   // ------------------------------------------------------ stats overlay
 
@@ -2640,15 +2774,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final showEnding = _ended && current.isEpisode;
     final nextEpisode = current.queue.isEmpty ? null : current.queue.first;
 
-    return CallbackShortcuts(
-      bindings: _keys,
-      child: Focus(
-        autofocus: true,
-        onKeyEvent: (_, __) {
-          _poke();
-          return KeyEventResult.ignored;
-        },
-        child: Scaffold(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _onPlayerKeyEvent,
+      child: Scaffold(
           backgroundColor: Colors.black,
           body: MouseRegion(
             cursor: showUi ? SystemMouseCursors.basic : SystemMouseCursors.none,
@@ -2888,7 +3017,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (showEnding && !_anyPanel) _episodeEnding(s, nextEpisode),
                   if (_showStats) _statsOverlay(s),
                   if (_vodError != null && !current.isLive) _errorCard(s),
-                  if (current.isLive && _live.recovering)
+                  if (current.isLive && _live.recovering && !_userPaused)
                     Align(
                       alignment: const Alignment(0, -0.8),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2916,7 +3045,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ),
         ),
-      ),
     );
   }
 
@@ -3147,7 +3275,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         right: 0,
         bottom: 0,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(24, 60, 24, 14),
+          // Narrow windows get the padding back as row width.
+          padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 760 ? 12 : 24, 60,
+              MediaQuery.sizeOf(context).width < 760 ? 12 : 24, 14),
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.bottomCenter,
@@ -3159,7 +3290,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (r.isLive) _liveStrip(s) else _scrubber(),
             const SizedBox(height: 6),
             LayoutBuilder(builder: (context, box) {
-              final compact = box.maxWidth < 760;
+              // Compact (<760) drops what already lives in a panel (speed,
+              // PiP, volume slider) so the row cannot overflow; very
+              // narrow rows also drop ±10s / zap. See playerChromeLayout.
+              final chrome = playerChromeLayout(box.maxWidth);
               return Row(children: [
                 // ---- bottom-left: transport + volume + time
                 StreamBuilder<bool>(
@@ -3172,13 +3306,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     tip: '${(snap.data ?? false) ? (s.ar ? 'إيقاف مؤقت' : 'Pause') : (s.ar ? 'تشغيل' : 'Play')} (Space)',
                   ),
                 ),
-                if (!r.isLive) ...[
+                if (!r.isLive && chrome.showSeekOrZap) ...[
                   _btn(Icons.replay_10_rounded, () => _seekBy(-10),
                       tip: '${s.ar ? 'رجوع 10 ثواني' : 'Back 10 seconds'} (J)'),
                   _btn(Icons.forward_10_rounded, () => _seekBy(10),
                       tip: '${s.ar ? 'تقديم 10 ثواني' : 'Forward 10 seconds'} (L)'),
                 ],
-                if (r.isLive && r.channels.length > 1) ...[
+                if (r.isLive && r.channels.length > 1 && chrome.showSeekOrZap) ...[
                   _btn(Icons.keyboard_arrow_left_rounded, () => _zap(-1),
                       tip: s.ar ? 'القناة السابقة' : 'Previous channel'),
                   _btn(Icons.keyboard_arrow_right_rounded, () => _zap(1),
@@ -3189,12 +3323,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   builder: (_, volume, __) => _VolumeControl(
                     volume: volume,
                     expandAlways: !_desktop,
+                    collapseSlider: chrome.collapseVolumeSlider,
                     muteTip: '${volume == 0 ? (s.ar ? 'تشغيل الصوت' : 'Unmute') : (s.ar ? 'كتم الصوت' : 'Mute')} (M)',
                     onMute: () { _toggleMute(); _poke(); },
                     onChanged: (v) { _setVolume(v, flash: false); _poke(); },
                   ),
                 ),
-                if (!r.isLive && !compact)
+                if (!r.isLive && chrome.showTime)
                   StreamBuilder<int>(
                     stream: player.stream.position.map((d) => d.inSeconds).distinct(),
                     initialData: player.state.position.inSeconds,
@@ -3217,7 +3352,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 const Spacer(),
                 // ---- bottom-right: episodes, audio/subs, speed, PiP, fullscreen
-                if (r.isEpisode && r.queue.isNotEmpty && !compact)
+                if (r.isEpisode && r.queue.isNotEmpty && chrome.showNextEpisode)
                   FilledButton.icon(
                     onPressed: _ready ? () { _playNext(); _poke(); } : null,
                     icon: const Icon(Icons.skip_next_rounded),
@@ -3230,7 +3365,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 if (r.isLive && r.channels.length > 1)
                   _btn(Icons.format_list_bulleted_rounded, _openChannels,
                       tip: '${s.ar ? 'القنوات' : 'Channels'} (C)', color: _channelsOpen ? kAccent : null),
-                if (r.isLive && _previousChannel != null)
+                if (r.isLive && _previousChannel != null && chrome.showRecall)
                   _btn(Icons.history_rounded, _recallChannel,
                       tip: '${s.ar ? 'القناة اللي فاتت' : 'Last channel'} (⌫)'),
                 _btn(Icons.subtitles_outlined, () => setState(() {
@@ -3249,13 +3384,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     }),
                     tip: s.ar ? 'إعدادات الصورة والصوت' : 'Picture & sound settings',
                     color: _panel ? kAccent : null),
-                if (!r.isLive)
+                if (!r.isLive && chrome.showSpeed)
                   _SpeedButton(
                     speed: _speed,
                     ar: s.ar,
                     onSpeed: (v) { _setSpeed(v); _poke(); },
                   ),
-                if (_desktop)
+                if (_desktop && chrome.showPip)
                   _btn(Icons.picture_in_picture_alt_rounded, () => _togglePip(),
                       tip: '${s.ar ? 'صورة داخل صورة' : 'Picture in picture'} (P)',
                       color: _pip ? kAccent : null),
@@ -3324,16 +3459,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onDecrease: () => _seekBy(-10),
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
+                    // Commit on tap-up / drag-end only, never tap-down: a
+                    // press that turns into a drag used to seek twice
+                    // (once where it landed, once where it was released).
+                    // Tap-down just previews, like drag start.
                     onTapDown: (d) {
                       _seekFocus.requestFocus();
+                      _scrubDrag.value = fractionAt(d.localPosition.dx);
+                      _onScrubPreview(_scrubDrag.value, durMs);
+                      _poke();
+                    },
+                    onTapUp: (d) {
+                      final v = fractionAt(d.localPosition.dx);
+                      _scrubDrag.value = null;
                       if (durMs > 0) {
-                        unawaited(_seekTo(
-                            Duration(milliseconds: (fractionAt(d.localPosition.dx) * durMs).round())));
+                        unawaited(_seekTo(Duration(milliseconds: (v * durMs).round())));
                       }
                       _poke();
                     },
+                    onTapCancel: () {
+                      if (!_scrubDragging) _scrubDrag.value = null;
+                    },
                     onHorizontalDragStart: (d) {
                       _seekFocus.requestFocus();
+                      _scrubDragging = true;
                       _scrubDrag.value = fractionAt(d.localPosition.dx);
                       _onScrubPreview(_scrubDrag.value, durMs);
                     },
@@ -3342,6 +3491,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       _onScrubPreview(_scrubDrag.value, durMs);
                     },
                     onHorizontalDragEnd: (_) {
+                      _scrubDragging = false;
                       final v = _scrubDrag.value;
                       _scrubDrag.value = null;
                       if (v != null && durMs > 0) {
@@ -3349,7 +3499,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       }
                       _poke();
                     },
-                    onHorizontalDragCancel: () => _scrubDrag.value = null,
+                    onHorizontalDragCancel: () {
+                      _scrubDragging = false;
+                      _scrubDrag.value = null;
+                    },
                     child: SizedBox(
                       height: 28,
                       width: width,
@@ -4901,12 +5054,16 @@ class _FeedbackLayer extends StatelessWidget {
 class _VolumeControl extends StatefulWidget {
   final double volume;
   final bool expandAlways;
+  // Compact chrome: never expand the slider (hover or touch), or the
+  // bottom row overflows. Volume stays adjustable in the tune panel.
+  final bool collapseSlider;
   final String muteTip;
   final VoidCallback onMute;
   final ValueChanged<double> onChanged;
   const _VolumeControl({
     required this.volume,
     required this.expandAlways,
+    this.collapseSlider = false,
     required this.muteTip,
     required this.onMute,
     required this.onChanged,
@@ -4931,7 +5088,7 @@ class _VolumeControlState extends State<_VolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    final expanded = widget.expandAlways || _hover;
+    final expanded = !widget.collapseSlider && (widget.expandAlways || _hover);
     final reduced = MediaQuery.disableAnimationsOf(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),

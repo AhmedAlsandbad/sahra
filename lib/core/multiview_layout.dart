@@ -71,3 +71,23 @@ List<(double, double, double, double)> multiviewRects(
 /// simultaneous-connection limit, so the user must confirm first.
 bool multiviewNeedsConfirm(int currentTiles, int? maxConnections) =>
     maxConnections != null && maxConnections >= 1 && currentTiles + 1 > maxConnections;
+
+/// Index of the first empty tile, or null when every tile is playing.
+/// "Add channel" fills this slot before growing the grid, so an empty
+/// tile never sits beside a newly added one.
+int? multiviewFirstEmpty(List<bool> occupied) {
+  final i = occupied.indexOf(false);
+  return i < 0 ? null : i;
+}
+
+/// Audio-focus index after removing tile [removed], leaving [remaining]
+/// tiles. Removing a tile before the focused one shifts focus down with
+/// its tile (otherwise focus silently moves to the next channel);
+/// removing the focused tile itself keeps the index (the next tile slides
+/// in), clamped to the last tile. [remaining] 0 (a fresh empty tile is
+/// about to replace it) focuses 0.
+int multiviewFocusAfterRemove(int focus, int removed, int remaining) {
+  if (remaining <= 0) return 0;
+  if (removed < focus) return focus - 1;
+  return focus.clamp(0, remaining - 1);
+}

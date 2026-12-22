@@ -423,10 +423,13 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
   }
 
   void _remove(int i) {
+    if (i < 0 || i >= _slots.length) return;
     final s = _slots.removeAt(i);
     s.cancel();
     s.player.dispose();
-    if (_focus >= _slots.length) _focus = _slots.isEmpty ? 0 : _slots.length - 1;
+    // Focus follows its tile: removing a tile before the focused one
+    // shifts the index down instead of handing audio to the next tile.
+    _focus = multiviewFocusAfterRemove(_focus, i, _slots.length);
     if (_slots.isEmpty) _addSlot(null);
     // Remaining tiles grow into the freed space: raise their buckets.
     _syncTextureSizes();
@@ -465,8 +468,18 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     ));
   }
 
+  /// Picks a channel for tile [index], or — when [index] is null, the
+  /// app-bar "Add channel" — for the first empty tile, growing the grid
+  /// only when no tile is empty. Filling an empty tile starts a new
+  /// stream just like adding one, so both go through the connection
+  /// guard; swapping the channel on a playing tile does not.
   Future<void> _pick(int? index) async {
-    if (index == null && !await _guardAdd()) return;
+    if (index != null && (index < 0 || index >= _slots.length)) return;
+    final target = index ??
+        multiviewFirstEmpty([for (final s in _slots) s.channel != null]);
+    if (target == null && _slots.length >= _max) return;
+    final fillsEmpty = target == null || _slots[target].channel == null;
+    if (fillsEmpty && !await _guardAdd()) return;
     if (!mounted) return;
     final ch = await showDialog<MediaItem>(
       context: context,
@@ -474,16 +487,16 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
     );
     if (ch == null || !mounted) return;
     setState(() {
-      if (index == null) {
+      if (target == null) {
         if (_slots.length < _max) {
           _addSlot(ch);
           _focus = _slots.length - 1;
           // Existing tiles shrink to make room: lower their buckets.
           _syncTextureSizes();
         }
-      } else {
-        _play(_slots[index], ch);
-        _focus = index;
+      } else if (target < _slots.length) {
+        _play(_slots[target], ch);
+        _focus = target;
       }
       _applyAudio();
     });
@@ -558,7 +571,7 @@ class _MultiviewScreenState extends State<MultiviewScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   actions: [
                     _layoutMenu(s),
-                    if (n < _max)
+                    if (n < _max || _slots.any((x) => x.channel == null))
                       TextButton.icon(
                         onPressed: () => _pick(null),
                         icon: const Icon(Icons.add_rounded),
