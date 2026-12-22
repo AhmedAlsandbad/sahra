@@ -99,6 +99,8 @@ final Map<IconData, IconData> _macIcons = {
   Icons.view_timeline_outlined: CupertinoIcons.calendar,
   Icons.view_timeline_rounded: CupertinoIcons.calendar_today,
   Icons.visibility: CupertinoIcons.eye,
+  Icons.visibility_rounded: CupertinoIcons.eye,
+  Icons.visibility_off_rounded: CupertinoIcons.eye_slash,
   Icons.visibility_off: CupertinoIcons.eye_slash,
   Icons.visibility_off_outlined: CupertinoIcons.eye_slash,
   Icons.volume_off_rounded: CupertinoIcons.speaker_slash_fill,

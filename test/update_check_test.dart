@@ -145,4 +145,43 @@ void main() {
     final ok = MockClient((_) async => http.Response(jsonEncode(release()), 200));
     expect((await fetchLatestRelease(os: 'macos', client: ok))!.build, 43);
   });
+
+  const atom = '''
+<feed><entry>
+<id>tag:github.com,2008:Repository/1/build-62</id>
+<link rel="alternate" type="text/html" href="https://github.com/AhmedAlsandbad/sahra/releases/tag/build-62"/>
+<title>Sahra 1.3.0 (build 62)</title>
+<content type="html">&lt;p&gt;Faster &amp;amp; smoother.&lt;/p&gt;</content>
+</entry></feed>''';
+
+  test('atom feed parses to deterministic asset urls, no digest', () {
+    final info = parseReleasesAtom(atom, os: 'macos', arm: true)!;
+    expect(info.build, 62);
+    expect(info.name, 'Sahra 1.3.0 (build 62)');
+    expect(info.downloadUrl,
+        'https://github.com/AhmedAlsandbad/sahra/releases/download/build-62/Sahra-macOS-arm64.zip');
+    expect(info.fallbackUrl, endsWith('Sahra-macOS-arm64.dmg'));
+    expect(info.sha256, isNull);
+    expect(info.notes, contains('Faster'));
+  });
+
+  test('rate-limited API falls back to the atom feed', () async {
+    final client = MockClient((req) async => req.url.path.endsWith('.atom')
+        ? http.Response(atom, 200)
+        : http.Response('rate limited', 403,
+            headers: {'x-ratelimit-remaining': '0'}));
+    final r = await fetchLatestReleaseResult(os: 'windows', client: client);
+    expect(r.info!.build, 62);
+    expect(r.error, isNull);
+  });
+
+  test('failure keeps its specific kind for the UI', () async {
+    final client = MockClient((_) async => http.Response('nope', 403,
+        headers: {'x-ratelimit-remaining': '0'}));
+    final r = await fetchLatestReleaseResult(os: 'windows', client: client);
+    expect(r.info, isNull);
+    expect(r.error, UpdateCheckError.rateLimited);
+    expect(describeUpdateError(r.error, ar: false), contains('rate-limiting'));
+    expect(describeUpdateError(r.error, ar: true), contains('GitHub'));
+  });
 }

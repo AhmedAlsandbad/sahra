@@ -279,7 +279,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   void _filterChannels(String value) {
     _filterTimer?.cancel();
-    _filterTimer = Timer(const Duration(milliseconds: 180), () {
+    _filterTimer = Timer(const Duration(milliseconds: 90), () {
       if (!mounted) return;
       setState(() {
         _channelFilter = value;
@@ -596,7 +596,23 @@ class _LiveScreenState extends State<LiveScreen> {
                     title: s.ar ? 'مفيش قنوات مفضلة لسه' : 'No favourite channels yet',
                     message: s.favHint,
                   )
-                : EmptyState(icon: Icons.search_off_rounded, title: s.noResults),
+                : EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: s.noResults,
+                    message: _channelFilter.isEmpty
+                        ? null
+                        : (s.ar ? 'مفيش قناة بالاسم ده هنا.' : 'No channel with that name here.'),
+                    action: _channelFilter.isEmpty
+                        ? null
+                        : OutlinedButton.icon(
+                            onPressed: () {
+                              _channelFilterController.clear();
+                              _filterChannels('');
+                            },
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            label: Text(s.ar ? 'امسح البحث' : 'Clear search'),
+                          ),
+                  ),
           )
         else if (_view == _LiveView.list)
           SliverPadding(

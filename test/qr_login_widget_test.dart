@@ -24,15 +24,15 @@ void main() {
 
     await t.pumpWidget(wrap(LoginScreen(), 'en'));
     await t.pump();
-    expect(find.text('Add by QR'), findsOneWidget);
+    expect(find.text('Add by QR from your phone'), findsOneWidget);
 
     await t.pumpWidget(wrap(LoginScreen(addMode: true), 'en'));
     await t.pump();
-    expect(find.text('Add by QR'), findsOneWidget);
+    expect(find.text('Add by QR from your phone'), findsOneWidget);
 
     await t.pumpWidget(wrap(LoginScreen(), 'ar'));
     await t.pump();
-    expect(find.text('الإضافة برمز QR'), findsOneWidget);
+    expect(find.text('الإضافة برمز QR من الموبايل'), findsOneWidget);
 
     await t.pumpWidget(wrap(
         LoginScreen(
@@ -40,7 +40,29 @@ void main() {
                 id: '1', name: 'Home', server: 'http://h', username: 'u')),
         'en'));
     await t.pump();
-    expect(find.text('Add by QR'), findsNothing);
+    expect(find.text('Add by QR from your phone'), findsNothing);
     expect(find.byIcon(Icons.qr_code_2_rounded), findsNothing);
+  });
+
+  testWidgets('QR button is visible without scrolling in a small window', (t) async {
+    t.view.physicalSize = const Size(900, 620);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      locale: const Locale('en'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: LoginScreen(addMode: true),
+    ));
+    await t.pump();
+    final rect = t.getRect(find.byKey(const Key('qr-login-button')));
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(620),
+        reason: 'QR button must not sit below the fold: $rect');
   });
 }

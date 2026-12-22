@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:http/http.dart' as http;
 
@@ -186,21 +188,131 @@ bool isNewerBuild(int latest, String currentBuild) {
   return now != null && latest > now;
 }
 
-/// Asks GitHub for the newest build. Null on any network or format error.
-Future<UpdateInfo?> fetchLatestRelease(
+/// Why an update check failed, so the UI can say something exact
+/// instead of a generic "couldn't reach GitHub".
+enum UpdateCheckError { timeout, network, rateLimited, http, invalid }
+
+typedef UpdateCheckResult = ({UpdateInfo? info, UpdateCheckError? error, int? status});
+
+const kReleasesAtom = 'https://github.com/AhmedAlsandbad/sahra/releases.atom';
+
+/// Parses the first entry of GitHub's releases Atom feed. The feed is
+/// not subject to the unauthenticated API rate limit (60/hour/IP —
+/// the failure Mo hit), so it is the fallback when the API refuses.
+/// Asset URLs are deterministic per tag; no SHA-256 is available from
+/// the feed, so in-app install safely degrades to the DMG/page path.
+UpdateInfo? parseReleasesAtom(String xml, {required String os, bool arm = true}) {
+  final entry = RegExp(r'<entry>([\s\S]*?)</entry>').firstMatch(xml)?.group(1);
+  if (entry == null) return null;
+  final tag = RegExp(r'/releases/tag/(build-\d+)').firstMatch(entry)?.group(1);
+  final build = buildFromTag(tag);
+  if (build == null) return null;
+  String? unescape(String? s) => s
+      ?.replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&amp;', '&');
+  final title = unescape(RegExp(r'<title>([\s\S]*?)</title>').firstMatch(entry)?.group(1))?.trim();
+  final content = unescape(RegExp(r'<content[^>]*>([\s\S]*?)</content>').firstMatch(entry)?.group(1));
+  String? assetUrl(String? name) =>
+      name == null ? null : 'https://github.com/AhmedAlsandbad/sahra/releases/download/$tag/$name';
+  final want = assetNameFor(os: os, arm: arm);
+  final fallbackWant = fallbackAssetNameFor(os: os, arm: arm);
+  return UpdateInfo(
+    build: build,
+    pageUrl: 'https://github.com/AhmedAlsandbad/sahra/releases/tag/$tag',
+    name: (title == null || title.isEmpty) ? null : title,
+    notes: notesExcerpt(content),
+    downloadUrl: assetUrl(want),
+    assetName: want,
+    fallbackUrl: assetUrl(fallbackWant),
+    fallbackAssetName: fallbackWant,
+  );
+}
+
+/// Asks GitHub for the newest build: API first (it carries SHA-256
+/// digests), one retry, then the Atom feed when the API is rate
+/// limited or unreachable. The error kind survives to the UI.
+Future<UpdateCheckResult> fetchLatestReleaseResult(
     {required String os, bool arm = true, http.Client? client}) async {
   final c = client ?? http.Client();
+  UpdateCheckError? lastError;
+  int? lastStatus;
   try {
-    final res = await c.get(Uri.parse(kReleasesApi), headers: const {
-      'Accept': 'application/vnd.github+json',
-      'User-Agent': 'Sahra',
-    }).timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) return null;
-    final j = jsonDecode(res.body);
-    return j is Map<String, dynamic> ? parseLatestRelease(j, os: os, arm: arm) : null;
-  } catch (_) {
-    return null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final res = await c.get(Uri.parse(kReleasesApi), headers: const {
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'Sahra',
+        }).timeout(const Duration(seconds: 12));
+        lastStatus = res.statusCode;
+        if (res.statusCode == 200) {
+          final j = jsonDecode(res.body);
+          final info =
+              j is Map<String, dynamic> ? parseLatestRelease(j, os: os, arm: arm) : null;
+          if (info != null) return (info: info, error: null, status: 200);
+          lastError = UpdateCheckError.invalid;
+          break;
+        }
+        final remaining = res.headers['x-ratelimit-remaining'];
+        if (res.statusCode == 403 || res.statusCode == 429 || remaining == '0') {
+          lastError = UpdateCheckError.rateLimited;
+          break; // retrying the API only burns the same budget
+        }
+        lastError = UpdateCheckError.http;
+      } on TimeoutException {
+        lastError = UpdateCheckError.timeout;
+      } on SocketException {
+        lastError = UpdateCheckError.network;
+      } on http.ClientException {
+        lastError = UpdateCheckError.network;
+      } on FormatException {
+        lastError = UpdateCheckError.invalid;
+        break;
+      }
+      if (attempt == 0) await Future<void>.delayed(const Duration(milliseconds: 600));
+    }
+    // Atom fallback: same answer, no API budget.
+    try {
+      final res = await c.get(Uri.parse(kReleasesAtom), headers: const {
+        'Accept': 'application/atom+xml',
+        'User-Agent': 'Sahra',
+      }).timeout(const Duration(seconds: 12));
+      if (res.statusCode == 200) {
+        final info = parseReleasesAtom(res.body, os: os, arm: arm);
+        if (info != null) return (info: info, error: null, status: res.statusCode);
+      }
+    } catch (_) {
+      // Keep the API error: it is the more specific one.
+    }
+    return (info: null, error: lastError ?? UpdateCheckError.network, status: lastStatus);
   } finally {
     if (client == null) c.close();
   }
 }
+
+/// Asks GitHub for the newest build. Null on any network or format error.
+Future<UpdateInfo?> fetchLatestRelease(
+        {required String os, bool arm = true, http.Client? client}) async =>
+    (await fetchLatestReleaseResult(os: os, arm: arm, client: client)).info;
+
+/// Exact, actionable update-check failure text.
+String describeUpdateError(UpdateCheckError? error, {required bool ar, int? status}) =>
+    switch (error) {
+      UpdateCheckError.rateLimited => ar
+          ? 'GitHub حدّد عدد الطلبات من شبكتك مؤقتًا. افتح صفحة الإصدارات أو حاول بعد ساعة.'
+          : 'GitHub is rate-limiting requests from your network for now. Open the releases page or try again in an hour.',
+      UpdateCheckError.timeout => ar
+          ? 'GitHub ما ردش في الوقت المناسب. اتأكد من النت وحاول تاني.'
+          : "GitHub didn't answer in time. Check your connection and try again.",
+      UpdateCheckError.network => ar
+          ? 'مش قادر أوصل لـ GitHub. اتأكد من اتصال النت أو الـ VPN.'
+          : "Can't reach GitHub. Check your internet connection or VPN.",
+      UpdateCheckError.http => ar
+          ? 'GitHub رد بخطأ${status == null ? '' : ' ($status)'}. حاول تاني بعد شوية.'
+          : 'GitHub answered with an error${status == null ? '' : ' ($status)'}. Try again in a bit.',
+      _ => ar
+          ? 'مقدرتش أقرا بيانات الإصدار من GitHub. افتح صفحة الإصدارات يدويًا.'
+          : "Couldn't read the release data from GitHub. Open the releases page manually.",
+    };

@@ -1,5 +1,5 @@
 /// The app's version, kept in step with `version:` in pubspec.yaml.
-const kAppVersion = '1.2.0';
+const kAppVersion = '1.3.0';
 
 /// The release build number, passed in by CI with
 /// `--dart-define=SAHRA_BUILD=<run number>`. Empty in local builds.

@@ -27,7 +27,7 @@ import '../widgets/smooth_scroll.dart';
 import '../widgets/shortcuts_sheet.dart';
 import '../widgets/mac_icons.dart';
 import '../widgets/update_dialog.dart';
-import '../../core/update_check.dart' show kReleasesPage;
+import '../../core/update_check.dart';
 import '../../state/updates.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -98,11 +98,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await showUpdateDialog(context, newer);
       return;
     }
-    final msg = !r.reached
-        ? (ar ? 'مقدرتش أوصل لـ GitHub دلوقتي. جرّب تاني بعد شوية.' : "Couldn't reach GitHub right now. Try again in a bit.")
-        : Updates.instance.isLocalBuild
-            ? (ar ? 'دي نسخة محلية، فمش هقدر أقارنها بالإصدارات.' : 'This is a local build, so it cannot be compared with releases.')
-            : (ar ? 'انت على أحدث نسخة.' : "You're on the latest version.");
+    if (!r.reached) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(describeUpdateError(r.error, ar: ar, status: r.status)),
+        duration: const Duration(seconds: 8),
+        action: SnackBarAction(
+          label: ar ? 'افتح الإصدارات' : 'Open releases',
+          onPressed: () => Updates.instance.openReleasesPage(),
+        ),
+      ));
+      return;
+    }
+    final msg = Updates.instance.isLocalBuild
+        ? (ar ? 'دي نسخة محلية، فمش هقدر أقارنها بالإصدارات.' : 'This is a local build, so it cannot be compared with releases.')
+        : (ar ? 'انت على أحدث نسخة.' : "You're on the latest version.");
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
   // Only the user's own keys go in the fields, never the built-in ones.

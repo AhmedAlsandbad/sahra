@@ -234,7 +234,8 @@ class AccountStore {
 
   /// The saved playlist for this server and user name, if any.
   AccountInfo? find(String server, String username) {
-    String norm(String v) => v.trim().toLowerCase().replaceAll(RegExp(r'/+$'), '');
+    String norm(String v) =>
+        Account(server: v, username: '', password: '').base.toLowerCase();
     for (final a in accounts) {
       if (norm(a.server) == norm(server) && a.username.trim() == username.trim()) return a;
     }
