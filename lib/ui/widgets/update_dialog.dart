@@ -4,12 +4,18 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_version.dart';
 import '../../core/strings.dart';
+import '../../core/theme.dart';
 import '../../core/update_check.dart';
 import '../../state/updates.dart';
 
 /// "A new version of Sahra is ready" with Install / Skip / Later.
 Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) =>
-    showDialog<void>(context: context, builder: (_) => _UpdateDialog(info));
+    // Not barrier-dismissible: while a download/install is running a
+    // stray tap outside must not strand it; Skip/Later cover idle.
+    showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _UpdateDialog(info));
 
 class _UpdateDialog extends StatefulWidget {
   final UpdateInfo info;
@@ -24,6 +30,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   bool _failed = false;
 
   Future<void> _install() async {
+    if (_busy) return; // single-flight (Updates.install guards too)
     setState(() {
       _busy = true;
       _failed = false;
@@ -47,14 +54,26 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     final ar = S.of(context).ar;
     final info = widget.info;
     final mac = Platform.isMacOS;
-    // In-app download (progress bar, Sahra restarts) vs browser hand-off.
-    // On a Mac that depends on the sandbox letting Sahra replace its own
-    // bundle; the usual /Applications copy takes the DMG path.
-    final inApp = Platform.isWindows || (mac && Updates.instance.macCanSelfInstall);
+    // In-app download (progress bar, Sahra restarts) vs browser hand-off:
+    // derived from the actual file + checksum + platform path, so an
+    // Atom-fallback update (no SHA-256) never promises an in-app
+    // install it cannot do.
+    final inApp = updateInstallsInApp(
+      info,
+      isWindows: Platform.isWindows,
+      isMacOS: mac,
+      macCanSelfInstall: mac && Updates.instance.macCanSelfInstall,
+    );
+    // Mac browser path is the DMG only when the release carries one;
+    // otherwise install() opens the releases page.
+    final macDmg = mac && !inApp && info.fallbackUrl != null;
     final current = kAppBuild.trim();
     final name = info.name;
     final hint = TextStyle(color: Theme.of(context).hintColor, fontSize: 13.5, height: 1.4);
-    return AlertDialog(
+    return PopScope(
+      // Back/Escape must not dismiss mid-download/install either.
+      canPop: !_busy,
+      child: AlertDialog(
       title: Text(ar ? 'نسخة جديدة من سهرة' : 'A new version of Sahra'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -87,7 +106,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                         : (ar
                             ? 'هيتنزّل هنا، وسهرة هتقفل عشان المثبّت يكمّل. بياناتك وبلايليستاتك هتفضل زي ما هي.'
                             : 'It downloads here, then Sahra closes so the installer can finish. Your playlists and data stay as they are.'))
-                    : mac
+                    : macDmg
                         ? (ar
                             ? 'هيتنزّل في المتصفح. افتحه واسحب سهرة لـ Applications مكان القديمة، وبياناتك وبلايليستاتك هتفضل زي ما هي.'
                             : 'It downloads in your browser. Open it and drag Sahra into Applications over the old one. Your playlists and data stay as they are.')
@@ -113,7 +132,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                         : (ar
                             ? 'التنزيل ما كملش. جرّب تاني أو افتح صفحة الإصدارات.'
                             : "The download didn't finish. Try again or open the releases page."),
-                    style: const TextStyle(color: Color(0xFFE5243B), fontSize: 13)),
+                    style: TextStyle(color: kError, fontSize: 13)),
               ],
             ]),
       ),
@@ -137,6 +156,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           label: Text(ar ? 'نزّل التحديث' : 'Download update'),
         ),
       ],
+      ),
     );
   }
 }

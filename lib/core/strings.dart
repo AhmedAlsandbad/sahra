@@ -103,7 +103,9 @@ class S {
   String get refreshLibrary => _t('تحديث المكتبة', 'Refresh library');
   String get lastSync => _t('آخر تحديث', 'Last updated');
   String get language => _t('اللغة', 'Language');
-  String get logout => _t('تسجيل خروج', 'Log out');
+  // Not "Log out": this deletes the playlist from the device (see the
+  // confirmation in settings), so the label says so.
+  String get logout => _t('حذف القائمة', 'Remove playlist');
   String get traktHelp => _t(
       'في إعدادات تطبيق Trakt للتطوير، استخدم http://localhost كـ Redirect URI. سهرة بيربط الحساب بكود الجهاز؛ الصق بيانات التطبيق هنا.',
       'For a Trakt development app, use http://localhost as the Redirect URI. Sahra connects using a device code; paste your app credentials here.');

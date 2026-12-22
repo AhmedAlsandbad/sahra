@@ -79,7 +79,7 @@ class _LoginScreenState extends State<LoginScreen> {
     // duplicate; continuing updates its password and switches to it.
     if (edit == null && !allowUnsaved) {
       final existing = AppState.instance.accounts.find(parsed.server, parsed.username);
-      if (existing != null && await _askDuplicate(existing.name) != true) return;
+      if (existing != null && await askDuplicatePlaylist(context, existing.name) != true) return;
       if (!mounted) return;
     }
     setState(() {
@@ -121,24 +121,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<bool?> _askDuplicate(String name) {
-    final ar = S.of(context).ar;
-    return showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.playlist_add_check_rounded),
-        title: Text(ar ? 'القائمة دي موجودة أصلًا' : 'This playlist is already saved'),
-        content: Text(ar
-            ? '«$name» بنفس السيرفر واسم المستخدم موجودة. لو كملت، سهرة هتحدّث كلمة المرور وتنقلك ليها بدل ما تعمل نسخة تانية.'
-            : '"$name" with the same server and username already exists. Continuing updates its password and switches to it instead of adding a duplicate.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ar ? 'حدّث وكمّل' : 'Update and continue')),
-        ],
-      ),
-    );
   }
 
   /// The secure store refused the password: never fall back to saving it

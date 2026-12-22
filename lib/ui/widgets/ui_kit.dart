@@ -2,6 +2,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../../core/strings.dart';
 import '../../core/theme.dart';
 import 'mac_icons.dart';
 
@@ -143,9 +144,9 @@ class LiveBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(color: kLive, borderRadius: BorderRadius.circular(5)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 6, height: 6, decoration: BoxDecoration(color: kText, shape: BoxShape.circle)),
+        Container(width: 6, height: 6, decoration: BoxDecoration(color: kOnLive, shape: BoxShape.circle)),
         const SizedBox(width: 4),
-        Text(label, style: TextStyle(color: kText, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+        Text(label, style: TextStyle(color: kOnLive, fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
       ]),
     );
   }
@@ -287,4 +288,25 @@ class SectionHeader extends StatelessWidget {
       ],
     ]);
   }
+}
+
+/// Same server + username already saved: say so instead of a mystery
+/// duplicate; continuing updates its password and switches to it.
+/// Shared by the manual form and QR add so both warn identically.
+Future<bool?> askDuplicatePlaylist(BuildContext context, String name) {
+  final ar = S.of(context).ar;
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.playlist_add_check_rounded),
+      title: Text(ar ? 'القائمة دي موجودة أصلًا' : 'This playlist is already saved'),
+      content: Text(ar
+          ? '«$name» بنفس السيرفر واسم المستخدم موجودة. لو كملت، سهرة هتحدّث كلمة المرور وتنقلك ليها بدل ما تعمل نسخة تانية.'
+          : '"$name" with the same server and username already exists. Continuing updates its password and switches to it instead of adding a duplicate.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ar ? 'حدّث وكمّل' : 'Update and continue')),
+      ],
+    ),
+  );
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/layout.dart';
+import '../../core/minute_tick.dart';
 import '../../core/normalize.dart';
 import '../../core/smart_names.dart';
 import '../../core/strings.dart';
@@ -77,6 +78,10 @@ class _LiveScreenState extends State<LiveScreen> {
   int _epgFetched = 0;
   List<MediaItem> _visibleList = const [];
 
+  // Rebuild on the minute so now/next EPG and progress bars roll
+  // over while the tab sits open (the EPG cache is minute-bucketed).
+  late final MinuteTicker _minuteTicker;
+
   // Digit-entry zap (type a channel number, pause, it plays).
   String _zapDigits = '';
   bool _zapMiss = false;
@@ -94,6 +99,19 @@ class _LiveScreenState extends State<LiveScreen> {
     _scroll.addListener(_loadMoreOnScroll);
     _scroll.addListener(_extendEpgOnScroll);
     HardwareKeyboard.instance.addHandler(_onKey);
+    _minuteTicker = MinuteTicker(_onMinute);
+  }
+
+  void _onMinute() {
+    if (!mounted) return;
+    try {
+      // Inactive tabs get TickerMode off: don't rebuild (or refetch
+      // EPG) behind another tab; the next visible minute catches up.
+      if (!TickerMode.getNotifier(context).value) return;
+    } catch (_) {
+      // No TickerMode ancestor (tests): treat as visible.
+    }
+    setState(() {});
   }
 
   void _setView(_LiveView v) {
@@ -375,6 +393,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   @override
   void dispose() {
+    _minuteTicker.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
     _zapTimer?.cancel();
     _scroll.dispose();

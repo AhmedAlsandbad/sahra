@@ -184,4 +184,26 @@ void main() {
     expect(describeUpdateError(r.error, ar: false), contains('rate-limiting'));
     expect(describeUpdateError(r.error, ar: true), contains('GitHub'));
   });
+
+  test('in-app install needs file + checksum + a self-install path', () {
+    UpdateInfo info({String? url, String? sha}) => UpdateInfo(
+        build: 63, pageUrl: 'https://example.com', downloadUrl: url, sha256: sha);
+    const url = 'https://github.com/x/Sahra-Setup.exe';
+    final sha = 'ab' * 32;
+    bool inApp(UpdateInfo i,
+            {bool win = false, bool mac = false, bool self = false}) =>
+        updateInstallsInApp(i,
+            isWindows: win, isMacOS: mac, macCanSelfInstall: self);
+    // Windows with a verified file: in-app. Without checksum (Atom
+    // fallback) or without a file: browser, whatever the platform.
+    expect(inApp(info(url: url, sha: sha), win: true), isTrue);
+    expect(inApp(info(url: url), win: true), isFalse);
+    expect(inApp(info(sha: sha), win: true), isFalse);
+    // Mac only when it can replace its own bundle.
+    expect(inApp(info(url: url, sha: sha), mac: true, self: true), isTrue);
+    expect(inApp(info(url: url, sha: sha), mac: true), isFalse);
+    expect(inApp(info(url: url), mac: true, self: true), isFalse);
+    // Other platforms never install in-app.
+    expect(inApp(info(url: url, sha: sha)), isFalse);
+  });
 }

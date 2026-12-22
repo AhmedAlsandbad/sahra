@@ -115,7 +115,7 @@ class AccountList extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: Text(s.ar ? 'إلغاء' : 'Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: kLive, foregroundColor: kText),
+            style: FilledButton.styleFrom(backgroundColor: kLive, foregroundColor: kOnLive),
             onPressed: () => Navigator.pop(d, true),
             child: Text(s.ar ? 'حذف' : 'Remove'),
           ),

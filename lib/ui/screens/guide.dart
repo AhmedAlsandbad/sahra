@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/minute_tick.dart';
 import '../../core/normalize.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
@@ -12,6 +13,7 @@ import '../../state/app_state.dart';
 import '../launcher.dart';
 import '../widgets/cached_image.dart';
 import '../widgets/stream_preview.dart';
+import '../widgets/ui_kit.dart';
 import '../../core/bidi.dart';
 
 /// TiviMate-style TV guide: channels down the side, programmes on a timeline.
@@ -41,6 +43,8 @@ class _GuideScreenState extends State<GuideScreen> {
   Map<int, List<EpgProgram>> _programs = const {};
   Set<String> _reminderKeys = const {};
   String _filter = '';
+  final _filterController = TextEditingController();
+  Timer? _filterLoadTimer;
   int _page = 0;
   int _loadGeneration = 0;
   bool _loading = true;
@@ -65,6 +69,10 @@ class _GuideScreenState extends State<GuideScreen> {
   Timer? _previewKeepAlive;
   int _maxConnections = 1;
   bool get _previewEnabled => app.db.getKv('seek_preview') != '0';
+
+  // Rebuild on the minute so the now line / live programme stay
+  // current while the guide sits open.
+  late final MinuteTicker _minuteTicker;
 
   final _vLeft = ScrollController();
   final _vRight = ScrollController();
@@ -93,6 +101,7 @@ class _GuideScreenState extends State<GuideScreen> {
     _vRight.addListener(() => _sync(_vRight, _vLeft));
     _h.addListener(_onHScroll);
     _load();
+    _minuteTicker = MinuteTicker(_onMinute);
     if (_previewEnabled) {
       app.maxConnections().then((n) => _maxConnections = n);
     }
@@ -229,7 +238,23 @@ class _GuideScreenState extends State<GuideScreen> {
     });
   }
 
+  void _onMinute() {
+    if (!mounted) return;
+    try {
+      // A route above us (the player) turns TickerMode off: don't
+      // rebuild the guide behind it.
+      if (!TickerMode.getNotifier(context).value) return;
+    } catch (_) {
+      // No TickerMode ancestor (tests): treat as visible.
+    }
+    setState(() {});
+  }
+
   void _setFilter(String v) {
+    // The previewed channel may be filtered out; don't keep streaming
+    // it (and holding the connection) over the filtered list.
+    _hoverTimer?.cancel();
+    _stopPreview();
     setState(() {
       _filter = v;
       _page = 0;
@@ -238,6 +263,23 @@ class _GuideScreenState extends State<GuideScreen> {
     });
     if (_vLeft.hasClients) _vLeft.jumpTo(0);
     if (_vRight.hasClients) _vRight.jumpTo(0);
+    // Filtered-in channels may never have had their EPG fetched (the
+    // guide only loads the page it first opened on). Fetch theirs,
+    // debounced so typing doesn't spawn a refresh per keystroke;
+    // already-fresh channels are skipped by the repo.
+    _filterLoadTimer?.cancel();
+    if (_channels.isNotEmpty) {
+      _filterLoadTimer = Timer(const Duration(milliseconds: 400), () {
+        if (!mounted || _channels.isEmpty) return;
+        setState(() => _loading = true);
+        _load();
+      });
+    }
+  }
+
+  void _clearFilter() {
+    _filterController.clear();
+    _setFilter('');
   }
 
   void _goToPage(int page) {
@@ -409,6 +451,9 @@ class _GuideScreenState extends State<GuideScreen> {
 
   @override
   void dispose() {
+    _minuteTicker.dispose();
+    _filterLoadTimer?.cancel();
+    _filterController.dispose();
     _hoverTimer?.cancel();
     _previewKeepAlive?.cancel();
     _preview.dispose();
@@ -479,6 +524,22 @@ class _GuideScreenState extends State<GuideScreen> {
       body: Column(children: [
         _toolbar(s, compact),
         if (_emptyEpg) _emptyBanner(s, compact),
+        if (_channels.isEmpty && _filter.trim().isNotEmpty)
+          Expanded(
+            child: EmptyState(
+              icon: Icons.search_off_rounded,
+              title: s.noResults,
+              message: s.ar
+                  ? 'مفيش قناة بالاسم ده في الدليل ده.'
+                  : 'No channel with that name in this guide.',
+              action: OutlinedButton.icon(
+                onPressed: _clearFilter,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: Text(s.ar ? 'امسح البحث' : 'Clear search'),
+              ),
+            ),
+          )
+        else
         Expanded(child: Stack(children: [
         Positioned.fill(child: Directionality(
         // Time always flows left → right.
@@ -695,6 +756,7 @@ class _GuideScreenState extends State<GuideScreen> {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: kMuted, fontWeight: FontWeight.w600));
     final filter = TextField(
+      controller: _filterController,
       onChanged: _setFilter,
       decoration: InputDecoration(
         isDense: true,
