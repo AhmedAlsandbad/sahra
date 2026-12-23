@@ -166,26 +166,19 @@ jobs:
   # One download per CPU architecture instead of a single universal app:
   # each drops roughly 40-45% (the universal zip carries libmpv/FFmpeg and
   # the Flutter engine twice). `flutter build macos` has no
-  # --target-platform option, so each leg builds the universal app and then
-  # thins it with `ditto --arch` and signs it again (ad-hoc, keeping the
-  # entitlements). The verify step then proves with lipo that every bundled
-  # binary really is single-arch, so a mislabeled artifact fails the build.
+  # --target-platform option, so the job builds the universal app once and
+  # then thins it twice with `ditto --arch`, signing each copy again
+  # (ad-hoc, keeping the entitlements). One Mac machine makes both
+  # downloads: with one job per architecture, GitHub often never gave the
+  # Apple Silicon job a machine. The verify step proves with lipo that
+  # every bundled binary really is single-arch, so a mislabeled artifact
+  # fails the build.
   macos:
     needs: prepare
     permissions:
       contents: write
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - id: arm64
-            lipo_arch: arm64
-            label: Apple Silicon
-          - id: intel
-            lipo_arch: x86_64
-            label: Intel
-    name: macos (${{ matrix.id }})
+    name: macos
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -197,7 +190,7 @@ jobs:
           flutter create --platforms=macos,ios --org app.sahra --project-name sahra .
           bash tool/patch_platforms.sh
       - run: flutter pub get
-      - name: Build macOS (${{ matrix.label }})
+      - name: Build macOS (universal)
         env:
           # Optional repo secrets; empty when unset, and the app then asks for keys.
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
@@ -216,41 +209,39 @@ jobs:
       - name: Upload macOS debug symbols
         uses: actions/upload-artifact@v4
         with:
-          name: Sahra-macOS-${{ matrix.id }}-symbols-build-${{ github.run_number }}
+          name: Sahra-macOS-symbols-build-${{ github.run_number }}
           path: build/symbols
           if-no-files-found: error
           retention-days: 30
-      - name: Thin to ${{ matrix.lipo_arch }} and sign again
+      - name: Thin, sign, package and verify (Apple Silicon and Intel)
         run: |
           set -euo pipefail
           SRC=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
-          mkdir -p build/thin
-          APP="build/thin/$(basename "$SRC")"
-          ditto --arch ${{ matrix.lipo_arch }} "$SRC" "$APP"
           shopt -s nullglob
-          for item in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.dylib; do
-            codesign --force --sign - --timestamp=none "$item"
+          for pair in arm64:arm64 intel:x86_64; do
+            id=${pair%%:*}
+            arch=${pair##*:}
+            echo "::group::$id ($arch)"
+            mkdir -p "build/thin-$id"
+            APP="build/thin-$id/$(basename "$SRC")"
+            ditto --arch "$arch" "$SRC" "$APP"
+            for item in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.dylib; do
+              codesign --force --sign - --timestamp=none "$item"
+            done
+            codesign --force --sign - --timestamp=none --preserve-metadata=entitlements "$APP"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "Sahra-macOS-$id.zip"
+            # Verify the zipped app (signature + single-arch).
+            rm -rf "/tmp/unzip-$id" && mkdir -p "/tmp/unzip-$id"
+            ditto -x -k "Sahra-macOS-$id.zip" "/tmp/unzip-$id"
+            bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip-$id/*.app | head -1)" "$arch"
+            STAGE=$(mktemp -d)
+            ditto "$APP" "$STAGE/$(basename "$APP")"
+            ln -s /Applications "$STAGE/Applications"
+            hdiutil create -volname "Sahra" -srcfolder "$STAGE" -ov -format UDZO "Sahra-macOS-$id.dmg"
+            rm -rf "$STAGE"
+            ls -lh "Sahra-macOS-$id.dmg" "Sahra-macOS-$id.zip"
+            echo "::endgroup::"
           done
-          codesign --force --sign - --timestamp=none --preserve-metadata=entitlements "$APP"
-          echo "APP_DIR=build/thin" >> "$GITHUB_ENV"
-      - name: Package
-        run: |
-          APP=$(ls -d "$APP_DIR"/*.app | head -1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "Sahra-macOS-${{ matrix.id }}.zip"
-      - name: Verify the zipped app (signature + single-arch ${{ matrix.lipo_arch }})
-        run: |
-          mkdir -p /tmp/unzip && ditto -x -k "Sahra-macOS-${{ matrix.id }}.zip" /tmp/unzip
-          bash tool/verify_macos_app.sh "$(ls -d /tmp/unzip/*.app | head -1)" "${{ matrix.lipo_arch }}"
-      - name: Package DMG (${{ matrix.label }})
-        run: |
-          set -euo pipefail
-          APP=$(ls -d "$APP_DIR"/*.app | head -1)
-          STAGE=$(mktemp -d)
-          trap 'rm -rf "$STAGE"' EXIT
-          ditto "$APP" "$STAGE/$(basename "$APP")"
-          ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Sahra" -srcfolder "$STAGE" -ov -format UDZO "Sahra-macOS-${{ matrix.id }}.dmg"
-          ls -lh "Sahra-macOS-${{ matrix.id }}.dmg" "Sahra-macOS-${{ matrix.id }}.zip"
       - name: Upload macOS files to draft release
         uses: softprops/action-gh-release@v2
         with:
@@ -258,18 +249,19 @@ jobs:
           draft: true
           fail_on_unmatched_files: true
           files: |
-            Sahra-macOS-${{ matrix.id }}.dmg
-            Sahra-macOS-${{ matrix.id }}.zip
+            Sahra-macOS-arm64.dmg
+            Sahra-macOS-arm64.zip
+            Sahra-macOS-intel.dmg
+            Sahra-macOS-intel.zip
       - name: Artifact sizes
         run: |
           {
-            echo "### macOS artifacts (${{ matrix.label }})"
+            echo "### macOS artifacts"
             echo "| File | Size |"
             echo "| --- | ---: |"
-            echo "| Sahra-macOS-${{ matrix.id }}.dmg | $(du -h "Sahra-macOS-${{ matrix.id }}.dmg" | cut -f1) |"
-            echo "| Sahra-macOS-${{ matrix.id }}.zip | $(du -h "Sahra-macOS-${{ matrix.id }}.zip" | cut -f1) |"
-            APP=$(ls -d "$APP_DIR"/*.app | head -1)
-            echo "| $(basename "$APP") (unzipped) | $(du -sh "$APP" | cut -f1) |"
+            for f in Sahra-macOS-arm64.dmg Sahra-macOS-arm64.zip Sahra-macOS-intel.dmg Sahra-macOS-intel.zip; do
+              echo "| $f | $(du -h "$f" | cut -f1) |"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
   ios:
