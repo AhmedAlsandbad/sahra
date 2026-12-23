@@ -33,6 +33,11 @@ class UpdateInfo {
   final String? fallbackUrl;
   final String? fallbackAssetName;
 
+  /// False when the release lists its files and none is for this
+  /// computer (a build whose Mac part couldn't get a Mac machine, say):
+  /// it isn't an update here, since its page has nothing to install.
+  final bool hasFileForThisComputer;
+
   const UpdateInfo({
     required this.build,
     required this.pageUrl,
@@ -43,6 +48,7 @@ class UpdateInfo {
     this.sha256,
     this.fallbackUrl,
     this.fallbackAssetName,
+    this.hasFileForThisComputer = true,
   });
 }
 
@@ -187,6 +193,7 @@ UpdateInfo? parseLatestRelease(Map<String, dynamic> json, {required String os, b
     sha256: url == null ? null : digest,
     fallbackUrl: fallbackUrl,
     fallbackAssetName: fallbackUrl == null ? null : fallbackWant,
+    hasFileForThisComputer: want == null || url != null || fallbackUrl != null,
   );
 }
 

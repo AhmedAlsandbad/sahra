@@ -74,7 +74,10 @@ class Updates {
     final info = r.info;
     // A local build (no build number) still gets told what the latest
     // release is, with the page offered, instead of a dead end.
-    final newer = info != null && (isLocalBuild || isNewerBuild(info.build, kAppBuild))
+    // A release without this computer's files is reached but not offered.
+    final newer = info != null &&
+            info.hasFileForThisComputer &&
+            (isLocalBuild || isNewerBuild(info.build, kAppBuild))
         ? info
         : null;
     available.value = isLocalBuild ? null : newer;
