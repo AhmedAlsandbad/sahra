@@ -77,3 +77,66 @@ PlayerChromeLayout playerChromeLayout(double rowWidth) {
     collapseVolumeSlider: compact,
   );
 }
+
+/// What a double tap / double click on the video does.
+enum SurfaceDoubleTap { seekBack, seekForward, fullscreen, togglePlay }
+
+/// Desktop: a double click anywhere toggles fullscreen, like QuickTime,
+/// IINA or Netflix in a browser. Touch: the outer thirds seek ±10s on
+/// video-on-demand and the middle toggles playback.
+SurfaceDoubleTap surfaceDoubleTap({
+  required bool desktop,
+  required bool live,
+  required double x,
+  required double width,
+}) {
+  if (desktop) return SurfaceDoubleTap.fullscreen;
+  if (!live && x < width / 3) return SurfaceDoubleTap.seekBack;
+  if (!live && x > width * 2 / 3) return SurfaceDoubleTap.seekForward;
+  return SurfaceDoubleTap.togglePlay;
+}
+
+/// Tells a desktop double click from two single clicks without delaying
+/// the first one: the first click acts at once (play / pause), and a
+/// second click close enough in time and place counts as a double click.
+class ClickTracker {
+  ClickTracker({this.window = const Duration(milliseconds: 350), this.slop = 24});
+
+  final Duration window;
+  final double slop;
+  Duration? _lastAt;
+  double _lastX = 0, _lastY = 0;
+
+  /// Records a click at [at] (any monotonic clock) and position; true when
+  /// it completes a double click. A double click resets, so a third click
+  /// starts over.
+  bool isDoubleClick(Duration at, double x, double y) {
+    final last = _lastAt;
+    final near = (x - _lastX).abs() <= slop && (y - _lastY).abs() <= slop;
+    if (last != null && at - last <= window && at >= last && near) {
+      _lastAt = null;
+      return true;
+    }
+    _lastAt = at;
+    _lastX = x;
+    _lastY = y;
+    return false;
+  }
+}
+
+/// Polls [read] until it returns [want] or [timeout] passes; true when it
+/// got there. macOS full screen is an animated transition, so the window
+/// only reports it a moment after the request.
+Future<bool> waitForWindowState(
+  Future<bool> Function() read,
+  bool want, {
+  Duration timeout = const Duration(milliseconds: 1500),
+  Duration step = const Duration(milliseconds: 50),
+}) async {
+  final sw = Stopwatch()..start();
+  while (true) {
+    if (await read() == want) return true;
+    if (sw.elapsed >= timeout) return false;
+    await Future<void>.delayed(step);
+  }
+}

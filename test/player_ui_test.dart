@@ -86,4 +86,50 @@ void main() {
       expect(chrome.collapseVolumeSlider, isFalse);
     });
   });
+
+  group('surfaceDoubleTap', () {
+    test('desktop: a double click anywhere toggles full screen', () {
+      for (final x in [10.0, 500.0, 990.0]) {
+        expect(surfaceDoubleTap(desktop: true, live: false, x: x, width: 1000),
+            SurfaceDoubleTap.fullscreen);
+      }
+    });
+    test('touch: sides seek on video, the middle and live toggle playback', () {
+      expect(surfaceDoubleTap(desktop: false, live: false, x: 50, width: 900), SurfaceDoubleTap.seekBack);
+      expect(surfaceDoubleTap(desktop: false, live: false, x: 850, width: 900), SurfaceDoubleTap.seekForward);
+      expect(surfaceDoubleTap(desktop: false, live: false, x: 450, width: 900), SurfaceDoubleTap.togglePlay);
+      expect(surfaceDoubleTap(desktop: false, live: true, x: 50, width: 900), SurfaceDoubleTap.togglePlay);
+    });
+  });
+
+  group('ClickTracker', () {
+    test('two quick clicks in one place are a double click', () {
+      final t = ClickTracker();
+      expect(t.isDoubleClick(const Duration(milliseconds: 1000), 100, 100), isFalse);
+      expect(t.isDoubleClick(const Duration(milliseconds: 1200), 104, 98), isTrue);
+    });
+    test('slow or distant second clicks are single clicks, and a third starts over', () {
+      final t = ClickTracker();
+      expect(t.isDoubleClick(const Duration(milliseconds: 0), 100, 100), isFalse);
+      expect(t.isDoubleClick(const Duration(milliseconds: 600), 100, 100), isFalse);
+      expect(t.isDoubleClick(const Duration(milliseconds: 700), 300, 100), isFalse);
+      expect(t.isDoubleClick(const Duration(milliseconds: 800), 300, 100), isTrue);
+      expect(t.isDoubleClick(const Duration(milliseconds: 900), 300, 100), isFalse);
+    });
+  });
+
+  group('waitForWindowState', () {
+    test('waits for an animated change to show up', () async {
+      var calls = 0;
+      final ok = await waitForWindowState(() async => ++calls >= 4, true,
+          step: const Duration(milliseconds: 1));
+      expect(ok, isTrue);
+      expect(calls, 4);
+    });
+    test('gives up after the timeout', () async {
+      final ok = await waitForWindowState(() async => false, true,
+          timeout: const Duration(milliseconds: 20), step: const Duration(milliseconds: 5));
+      expect(ok, isFalse);
+    });
+  });
 }

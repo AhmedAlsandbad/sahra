@@ -45,7 +45,7 @@ class PlayerScreen extends StatefulWidget {
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
+class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
   final AppState app = AppState.instance;
   late final Player player = Player(
     configuration: PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
@@ -198,6 +198,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    // Full screen can also change from outside: the green button, the
+    // View menu (Ctrl+Cmd+F) or a swipe on Mac. Keep the player in step.
+    if (_desktop) windowManager.addListener(this);
     current = widget.request;
     app.playbackStarted();
     if (!current.isLive && app.db.getKv('seek_preview') != '0') {
@@ -1575,6 +1578,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _closing = true;
+    if (_desktop) windowManager.removeListener(this);
     if (_fullscreen && _mobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations(DeviceOrientation.values);
@@ -2036,8 +2040,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _wasMaximized = await windowManager.isMaximized();
         if (_wasMaximized) await windowManager.unmaximize();
         await windowManager.setFullScreen(true);
-        if (!await windowManager.isFullScreen()) {
-          // Fallback: borderless + maximized covers everything but the taskbar.
+        // macOS animates into full screen and reports it only once the
+        // animation starts, so wait rather than read it straight away
+        // (reading early used to fall into the borderless fallback on top
+        // of the real full screen, which then couldn't be left).
+        if (!await waitForWindowState(windowManager.isFullScreen, true)) {
+          if (Platform.isMacOS) throw StateError('full screen did not start');
+          // Windows fallback: borderless + maximized covers everything but the taskbar.
           await windowManager.setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false);
           MacBridge.setTitleBarHidden(true);
           await windowManager.maximize();
@@ -2050,6 +2059,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           if (!_wasMaximized) await windowManager.unmaximize();
         } else {
           await windowManager.setFullScreen(false);
+          await waitForWindowState(windowManager.isFullScreen, false);
         }
         if (_wasMaximized) await windowManager.maximize();
       }
@@ -2074,6 +2084,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } finally {
       _fullscreenChanging = false;
     }
+  }
+
+  @override
+  void onWindowEnterFullScreen() {
+    if (!mounted || _pip || _fullscreen) return;
+    setState(() => _fullscreen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_syncScaler());
+    });
+  }
+
+  @override
+  void onWindowLeaveFullScreen() {
+    if (!mounted || _fakeFullscreen || !_fullscreen) return;
+    setState(() => _fullscreen = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_syncScaler());
+    });
   }
 
   int _seekGeneration = 0;
@@ -2130,6 +2158,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _setVolume(_volume + 5),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _setVolume(_volume - 5),
         const SingleActivator(LogicalKeyboardKey.keyF): () => _toggleFullscreen(),
+        // Windows' usual full-screen key. (On Mac, Ctrl+Cmd+F is the View
+        // menu's own and the window listener follows it.)
+        const SingleActivator(LogicalKeyboardKey.f11): () => _toggleFullscreen(),
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_digitEntry.isNotEmpty) {
             _digitTimer?.cancel();
@@ -2645,13 +2676,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
       });
     }
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted || _anyPanel || _scrubDrag.value != null) return;
+      if (!mounted || _anyPanel || _hoverChrome || _scrubDrag.value != null) return;
       if (player.state.playing) {
         setState(() => _chrome = false);
         _scheduleChromeUnmount();
       }
     });
   }
+
+  final _clicks = ClickTracker();
+  final _clickClock = Stopwatch()..start();
+  bool _lastClickToggled = false;
+
+  /// Desktop click on the video: closes an open panel, otherwise plays /
+  /// pauses straight away. A second quick click undoes that and toggles
+  /// full screen instead, so a double click never leaves it paused.
+  void _onDesktopClick(TapUpDetails d) {
+    final isDouble = _clicks.isDoubleClick(
+        _clickClock.elapsed, d.localPosition.dx, d.localPosition.dy);
+    if (isDouble) {
+      if (_lastClickToggled) _togglePlayback();
+      _lastClickToggled = false;
+      unawaited(_toggleFullscreen());
+      _poke();
+      return;
+    }
+    if (_anyPanel) {
+      _lastClickToggled = false;
+      _onSurfaceTap();
+      return;
+    }
+    _lastClickToggled = !_ended;
+    _togglePlayback();
+    _poke();
+  }
+
+  /// The pointer is over the top or bottom controls: they stay up.
+  bool _hoverChrome = false;
+
+  Widget _chromeHover(Widget child) => MouseRegion(
+        onEnter: (_) => _hoverChrome = true,
+        onExit: (_) {
+          _hoverChrome = false;
+          _poke();
+        },
+        child: child,
+      );
 
   void _onSurfaceTap() {
     if (_anyPanel) {
@@ -2798,32 +2868,45 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 if (_pip)
                   _pipOverlay()
                 else ...[
-                  // One click toggles controls; double click toggles fullscreen.
+                  // Desktop: a click plays / pauses at once and a double
+                  // click toggles full screen (like Netflix in a browser or
+                  // the Apple TV app). Touch: a tap shows the controls, and a
+                  // double tap seeks ±10s at the sides or pauses in the middle.
                   Listener(
                     onPointerPanZoomStart: _onSwipeStart,
                     onPointerPanZoomUpdate: _onSwipeUpdate,
                     onPointerPanZoomEnd: _onSwipeEnd,
-                    child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _onSurfaceTap,
-                    onDoubleTapDown: (d) => _doubleTapPos = d.localPosition,
-                    onDoubleTap: () {
-                      if (_anyPanel) return;
-                      final w = MediaQuery.sizeOf(context).width;
-                      final x = _doubleTapPos?.dx ?? w / 2;
-                      if (!current.isLive && x < w / 3) {
-                        _doubleTapSeek(-1);
-                      } else if (!current.isLive && x > w * 2 / 3) {
-                        _doubleTapSeek(1);
-                      } else if (_desktop) {
-                        _toggleFullscreen();
-                      } else {
-                        _togglePlayback();
-                        _poke();
-                      }
-                    },
-                    child: const SizedBox.expand(),
-                  ),
+                    child: _desktop
+                        ? GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: _onDesktopClick,
+                            child: const SizedBox.expand(),
+                          )
+                        : GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _onSurfaceTap,
+                            onDoubleTapDown: (d) => _doubleTapPos = d.localPosition,
+                            onDoubleTap: () {
+                              if (_anyPanel) return;
+                              final w = MediaQuery.sizeOf(context).width;
+                              switch (surfaceDoubleTap(
+                                  desktop: false,
+                                  live: current.isLive,
+                                  x: _doubleTapPos?.dx ?? w / 2,
+                                  width: w)) {
+                                case SurfaceDoubleTap.seekBack:
+                                  _doubleTapSeek(-1);
+                                case SurfaceDoubleTap.seekForward:
+                                  _doubleTapSeek(1);
+                                case SurfaceDoubleTap.fullscreen:
+                                  _toggleFullscreen();
+                                case SurfaceDoubleTap.togglePlay:
+                                  _togglePlayback();
+                                  _poke();
+                              }
+                            },
+                            child: const SizedBox.expand(),
+                          ),
                   ),
                   // Cinematic loading: blurred artwork + title while the
                   // stream starts; a plain spinner for mid-playback rebuffer.
@@ -3154,9 +3237,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _btn(IconData icon, VoidCallback? onTap, {String? tip, double size = 28, Color? color}) => IconButton(
         tooltip: tip,
+        // Plain icons over the video, with a soft circle only on hover or
+        // keyboard focus, like the Apple TV app and Netflix: a row of grey
+        // discs read as a toolbar and covered the picture.
         style: IconButton.styleFrom(
-          backgroundColor: Colors.white.withValues(alpha: 0.08),
+          backgroundColor: Colors.transparent,
           foregroundColor: kOnMedia,
+          hoverColor: Colors.white.withValues(alpha: 0.14),
+          focusColor: Colors.white.withValues(alpha: 0.18),
+          highlightColor: Colors.white.withValues(alpha: 0.22),
           disabledBackgroundColor: Colors.transparent,
           minimumSize: const Size(44, 44),
         ),
@@ -3178,7 +3267,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         left: 0,
         right: 0,
         top: 0,
-        child: Container(
+        child: _chromeHover(Container(
           // macOS windowed: clear the traffic lights of the see-through title bar.
           padding: EdgeInsets.fromLTRB(16, 14 + MediaQuery.paddingOf(context).top, 16, 40),
           decoration: const BoxDecoration(
@@ -3227,7 +3316,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ]),
             ),
           ]),
-        ),
+        )),
       ),
 
       // ---------------- center transport (touch / compact only;
@@ -3274,7 +3363,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         left: 0,
         right: 0,
         bottom: 0,
-        child: Container(
+        child: _chromeHover(Container(
           // Narrow windows get the padding back as row width.
           padding: EdgeInsets.fromLTRB(
               MediaQuery.sizeOf(context).width < 760 ? 12 : 24, 60,
@@ -3402,7 +3491,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ]);
             }),
           ]),
-        ),
+        )),
       ),
     ]);
   }

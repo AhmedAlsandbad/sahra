@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show InternetAddress;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -441,6 +442,14 @@ class _QrLoginScreenState extends State<QrLoginScreen> {
               ar
                   ? 'الموبايل والجهاز ده لازم يكونوا على نفس شبكة الواي فاي اللي واثق فيها.'
                   : 'Your phone and this device must be on the same Wi-Fi network you trust.'),
+          // Windows Firewall asks the first time Sahra listens on the
+          // network; a "no" there blocks the phone without any error here.
+          if (defaultTargetPlatform == TargetPlatform.windows)
+            _note(
+                Icons.shield_outlined,
+                ar
+                    ? 'لو Windows سألك تسمح لسهرة على الشبكة، اختار "شبكات خاصة" ودوس سماح، وإلا الموبايل مش هيوصل.'
+                    : 'If Windows asks whether to allow Sahra on networks, pick private networks and choose Allow, or your phone won\'t reach it.'),
           _note(
               Icons.timer_outlined,
               ar
