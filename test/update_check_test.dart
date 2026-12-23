@@ -6,7 +6,11 @@ import 'package:http/testing.dart';
 import 'package:sahra/core/update_check.dart';
 
 Map<String, dynamic> release(
-        {String tag = 'build-43', bool prerelease = false, String? name, String? body}) =>
+        {String tag = 'build-43',
+        bool prerelease = false,
+        String? name,
+        String? body,
+        bool windowsOnly = false}) =>
     {
       'tag_name': tag,
       'name': name,
@@ -16,10 +20,12 @@ Map<String, dynamic> release(
       'html_url': 'https://github.com/AhmedAlsandbad/sahra/releases/tag/$tag',
       'assets': [
         for (final n in [
-          'Sahra-macOS-arm64.dmg',
-          'Sahra-macOS-arm64.zip',
-          'Sahra-macOS-intel.dmg',
-          'Sahra-macOS-intel.zip',
+          if (!windowsOnly) ...[
+            'Sahra-macOS-arm64.dmg',
+            'Sahra-macOS-arm64.zip',
+            'Sahra-macOS-intel.dmg',
+            'Sahra-macOS-intel.zip',
+          ],
           'Sahra-Setup.exe',
         ])
           {
@@ -205,5 +211,16 @@ void main() {
     expect(inApp(info(url: url), mac: true, self: true), isFalse);
     // Other platforms never install in-app.
     expect(inApp(info(url: url, sha: sha)), isFalse);
+  });
+
+  test('a Windows-only release is no update for a Mac', () {
+    final mac = parseLatestRelease(release(windowsOnly: true), os: 'macos')!;
+    expect(mac.hasFileForThisComputer, isFalse);
+    expect(mac.downloadUrl, isNull);
+    final win = parseLatestRelease(release(windowsOnly: true), os: 'windows')!;
+    expect(win.hasFileForThisComputer, isTrue);
+    expect(parseLatestRelease(release(), os: 'macos')!.hasFileForThisComputer, isTrue);
+    // iOS and Android only ever get the page, so they keep being told.
+    expect(parseLatestRelease(release(windowsOnly: true), os: 'ios')!.hasFileForThisComputer, isTrue);
   });
 }
