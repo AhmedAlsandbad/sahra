@@ -81,7 +81,8 @@ class _BootState extends State<_Boot> {
   Future<void> _initWindow() async {
     try {
       await windowManager.ensureInitialized();
-      await windowManager.setMinimumSize(const Size(900, 600));
+      // 720x480 (was 900x600): compact layout + split-screen reachable (HIG).
+      await windowManager.setMinimumSize(const Size(720, 480));
       await windowManager.setTitle('Sahra');
     } catch (_) {}
   }

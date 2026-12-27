@@ -1887,7 +1887,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } catch (_) {}
       await windowManager.setAlwaysOnTop(false);
       await MacBridge.restoreTitleBar();
-      await windowManager.setMinimumSize(const Size(900, 600));
+      await windowManager.setMinimumSize(const Size(720, 480));
       final b = _savedBounds;
       if (b != null) await windowManager.setBounds(b);
     } catch (_) {}
@@ -1897,7 +1897,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Widget btn(IconData i, VoidCallback f, {double size = 20}) => IconButton(
           onPressed: f,
           iconSize: size,
-          style: IconButton.styleFrom(backgroundColor: const Color(0x99000000)),
+          style: IconButton.styleFrom(backgroundColor: const Color(0x99000000), minimumSize: const Size(TouchTarget.min, TouchTarget.min)),
           icon: Icon(macIcon(i), color: kOnMedia),
         );
     return Listener(
@@ -3158,7 +3158,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
           backgroundColor: Colors.white.withValues(alpha: 0.08),
           foregroundColor: kOnMedia,
           disabledBackgroundColor: Colors.transparent,
-          minimumSize: const Size(44, 44),
+          minimumSize: const Size(TouchTarget.min, TouchTarget.min),
+        ).copyWith(
+          // Visible accent ring when keyboard-focused (spec Wave 1).
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: kAccent, width: 2)
+                : BorderSide.none,
+          ),
         ),
         onPressed: onTap == null
             ? null
@@ -3504,7 +3511,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       _scrubDrag.value = null;
                     },
                     child: SizedBox(
-                      height: 28,
+                      // 44pt hit area (HIG floor); painted track stays thin.
+                      height: TouchTarget.min,
                       width: width,
                       child: ListenableBuilder(
                         listenable: Listenable.merge([_scrubHover, _scrubDrag]),
