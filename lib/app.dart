@@ -27,6 +27,7 @@ import 'ui/screens/login.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 import 'ui/widgets/account_switcher.dart';
+import 'ui/widgets/focus_ring.dart';
 import 'ui/widgets/mac_icons.dart';
 import 'ui/widgets/shortcuts_sheet.dart';
 
@@ -530,7 +531,7 @@ class _TopNav extends StatelessWidget {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       height: kTopNavHeight + titleBar,
-      padding: EdgeInsets.only(left: 28, right: 28, top: titleBar),
+      padding: EdgeInsets.only(left: Space.s300, right: Space.s300, top: titleBar),
       decoration: BoxDecoration(
         // Fully opaque once scrolled, so nothing ghosts through the bar.
         color: solid ? kBg : null,
@@ -546,7 +547,8 @@ class _TopNav extends StatelessWidget {
       child: Row(
         children: [
           // ---- logo
-          InkWell(
+          FocusRing(
+            child: InkWell(
             borderRadius: BorderRadius.circular(12),
             onTap: () => onSelect(_Tab.home),
             child: Padding(
@@ -569,9 +571,10 @@ class _TopNav extends StatelessWidget {
                           child: Image.asset('assets/sahra_brand.png', fit: BoxFit.cover, cacheWidth: 96),
                         ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: Space.s100),
                 Text(s.appName, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: kText)),
               ]),
+            ),
             ),
           ),
           // ---- sections: text links with a glowing indicator (TV / Netflix style)
@@ -592,14 +595,17 @@ class _TopNav extends StatelessWidget {
             active: selected == _Tab.search,
             onTap: onSearch,
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: Space.s100),
           if (AppState.instance.activeAccount case final active?) ...[
             Tooltip(
               message: '${s.ar ? 'القائمة' : 'Playlist'}: ${active.name}',
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => showAccountSwitcher(context),
-                child: AccountAvatar(info: active, size: 42),
+              child: FocusRing(
+                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => showAccountSwitcher(context),
+                  child: AccountAvatar(info: active, size: TouchTarget.min),
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -631,15 +637,17 @@ class _SearchPill extends StatelessWidget {
     final fg = active ? kOnAccent : kText;
     return Tooltip(
       message: '$label  ($hint)',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(21),
+      child: FocusRing(
+        borderRadius: const BorderRadius.all(Radius.circular(22)),
+        child: InkWell(
+        borderRadius: BorderRadius.circular(22),
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: TouchTarget.min,
+          padding: const EdgeInsets.symmetric(horizontal: Space.s150),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(21),
+            borderRadius: BorderRadius.circular(22),
             color: active ? kAccent : kFg.withValues(alpha: 0.08),
             border: Border.all(color: active ? kAccent : kFg.withValues(alpha: 0.14)),
           ),
@@ -648,7 +656,7 @@ class _SearchPill extends StatelessWidget {
             const SizedBox(width: 8),
             Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 14)),
             if (showHint) ...[
-              const SizedBox(width: 10),
+              const SizedBox(width: Space.s100),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -660,6 +668,7 @@ class _SearchPill extends StatelessWidget {
               ),
             ],
           ]),
+        ),
         ),
       ),
     );
@@ -677,19 +686,22 @@ class _RoundAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
+      child: FocusRing(
+        borderRadius: const BorderRadius.all(Radius.circular(22)),
+        child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          width: 42,
-          height: 42,
+          width: TouchTarget.min,
+          height: TouchTarget.min,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: active ? kAccent : kFg.withValues(alpha: 0.08),
             border: Border.all(color: active ? kAccent : kFg.withValues(alpha: 0.14)),
           ),
           child: Icon(macIcon(icon), size: 22, color: active ? kOnAccent : kText),
+        ),
         ),
       ),
     );
@@ -717,12 +729,15 @@ class _NavLinkState extends State<_NavLink> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: FocusRing(
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        child: InkWell(
+        borderRadius: BorderRadius.circular(14),
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          constraints: const BoxConstraints(minHeight: TouchTarget.min),
+          padding: const EdgeInsets.fromLTRB(Space.s150, Space.s100, Space.s150, Space.s050),
           decoration: BoxDecoration(
             color: a ? kAccent.withValues(alpha: 0.12) : (_hover ? kFg.withValues(alpha: 0.05) : Colors.transparent),
             borderRadius: BorderRadius.circular(14),
@@ -738,7 +753,7 @@ class _NavLinkState extends State<_NavLink> {
               ),
               child: Text(widget.text),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: Space.s075),
             AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
@@ -751,6 +766,7 @@ class _NavLinkState extends State<_NavLink> {
               ),
             ),
           ]),
+        ),
         ),
       ),
     );

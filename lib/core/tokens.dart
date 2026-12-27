@@ -2,17 +2,43 @@ import 'package:flutter/widgets.dart';
 
 /// Design tokens: one spacing scale, radii, motion and elevation used across
 /// the app so screens share the same rhythm.
+/// Atlassian 8px-base spacing scale (unified design spec 2026-12-27):
+/// the ONE scale for Sahra — no off-scale spacing (10/14/18/22/28/36).
+/// Legacy names stay as aliases so existing screens keep compiling;
+/// new/touched code uses the s### token names.
 abstract final class Space {
-  static const double xs = 4;
-  static const double s = 8;
-  static const double m = 12;
-  static const double l = 16;
-  static const double xl = 24;
-  static const double xxl = 32;
-  static const double xxxl = 48;
+  static const double s025 = 2;
+  static const double s050 = 4;
+  static const double s075 = 6;
+  static const double s100 = 8;
+  static const double s150 = 12;
+  static const double s200 = 16;
+  static const double s250 = 20;
+  static const double s300 = 24;
+  static const double s400 = 32;
+  static const double s500 = 40;
+  static const double s600 = 48;
+  static const double s800 = 64;
+  static const double s1000 = 80;
 
-  /// Horizontal page gutter for the current width.
-  static double gutter(double width) => width < 600 ? 18 : (width < 1100 ? 28 : 40);
+  // Legacy aliases (same values, on-scale).
+  static const double xs = s050;
+  static const double s = s100;
+  static const double m = s150;
+  static const double l = s200;
+  static const double xl = s300;
+  static const double xxl = s400;
+  static const double xxxl = s600;
+
+  /// Horizontal page gutter for the current width (snapped on-scale:
+  /// was 18/28/40, now space-200/300/500).
+  static double gutter(double width) =>
+      width < 600 ? s200 : (width < 1100 ? s300 : s500);
+}
+
+/// Minimum hit area for touch controls (HIG 44pt floor, spec Wave 1).
+abstract final class TouchTarget {
+  static const double min = 44;
 }
 
 abstract final class Radii {

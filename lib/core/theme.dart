@@ -249,6 +249,13 @@ ThemeData _buildTheme(Palette p) {
       TargetPlatform.linux: FadeSlidePageTransitionsBuilder(),
     }),
     focusColor: p.accent.withValues(alpha: 0.18),
+    // HIG 44pt hit-area floor for every icon button, glyph unchanged.
+    iconButtonTheme: const IconButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(TouchTarget.min, TouchTarget.min)),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+    ),
     hoverColor: (dark ? Colors.white : Colors.black).withValues(alpha: 0.04),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -279,6 +286,7 @@ ThemeData _buildTheme(Palette p) {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
+        minimumSize: const Size(0, TouchTarget.min),
         foregroundColor: p.accent,
         textStyle: const TextStyle(fontFamily: kFontFamily, fontFamilyFallback: kFontFallback, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: radiusM),
