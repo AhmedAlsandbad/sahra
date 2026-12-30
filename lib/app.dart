@@ -372,7 +372,7 @@ class _ShellState extends State<Shell> {
         _Tab.movies => (Icons.movie_outlined, Icons.movie_rounded, s.movies),
         _Tab.live => (Icons.live_tv_outlined, Icons.live_tv_rounded, s.live),
         _Tab.search => (Icons.search_rounded, Icons.search_rounded, s.search),
-        _Tab.settings => (Icons.person_outline_rounded, Icons.person_rounded, s.settings),
+        _Tab.settings => (Icons.settings_outlined, Icons.settings_rounded, s.settings),
       };
 
   bool _onScroll(ScrollUpdateNotification n) {
@@ -611,7 +611,7 @@ class _TopNav extends StatelessWidget {
             const SizedBox(width: 10),
           ],
           _RoundAction(
-            icon: Icons.tune_rounded,
+            icon: Icons.settings_outlined,
             tooltip: s.settings,
             active: selected == _Tab.settings,
             onTap: () => onSelect(_Tab.settings),

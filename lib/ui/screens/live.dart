@@ -228,7 +228,14 @@ class _LiveScreenState extends State<LiveScreen> {
   void _commitZap() {
     if (!mounted || _zapDigits.isEmpty) return;
     final n = int.tryParse(_zapDigits);
-    final hit = _visibleList.where((m) => m.channelNum == n).firstOrNull;
+    var hit = _visibleList.where((m) => m.channelNum == n).firstOrNull;
+    var zapList = _visibleList;
+    // A paged list holds only the rows scrolled so far: look the number up
+    // in the whole folder before saying it doesn't exist.
+    if (hit == null && n != null && _isPaged) {
+      hit = app.catalog.liveByNumber(n, categoryId: _pagedCategoryId, filter: _channelFilter);
+      if (hit != null) zapList = [hit];
+    }
     if (hit == null) {
       setState(() => _zapMiss = true);
       _zapTimer = Timer(const Duration(milliseconds: 900), () {
@@ -242,7 +249,7 @@ class _LiveScreenState extends State<LiveScreen> {
       return;
     }
     setState(() => _zapDigits = '');
-    _play(hit, _visibleList);
+    _play(hit, zapList);
   }
 
   /// "All channels" and provider folders page through SQL; favourites and

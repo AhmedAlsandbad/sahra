@@ -208,7 +208,7 @@ int nextEpisodeIndex(int seriesId, List<EpisodeInfo> episodes) {
   if (last == null) return 0;
   final i = episodes.indexWhere((e) => e.id == last.itemId);
   if (i < 0) return 0;
-  if (last.watched || last.fraction >= ProgressRepo.watchedThreshold) {
+  if (last.watched || ProgressRepo.isFinished(last.positionMs, last.durationMs)) {
     return (i + 1 < episodes.length) ? i + 1 : i;
   }
   return i;

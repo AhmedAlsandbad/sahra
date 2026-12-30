@@ -44,6 +44,17 @@ class ProgressRepo {
   static const watchedThreshold = 0.90;
   static const minResumeMs = 30000;
 
+  /// Whether a title counts as finished at [posMs] of [durMs]: from the
+  /// end credits when they're known, else within the last 5% (at least
+  /// 30 s, at most 5 min). A fixed 90% would end a two-hour film with
+  /// twelve minutes still to go.
+  static bool isFinished(int posMs, int durMs, {int? creditsAtMs}) {
+    if (durMs <= 0) return false;
+    if (creditsAtMs != null && creditsAtMs > durMs ~/ 2 && posMs >= creditsAtMs) return true;
+    final tail = (durMs * 0.05).round().clamp(30000, 300000);
+    return durMs - posMs <= tail;
+  }
+
   ProgressEntry? get(String key) {
     final r = db.raw.select('SELECT * FROM progress WHERE key = ?', [key]);
     return r.isEmpty ? null : ProgressEntry.fromRow(r.first);

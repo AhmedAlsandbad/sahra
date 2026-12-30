@@ -559,6 +559,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
         kind: r.kind,
         title: r.title,
         year: r.year,
+        // An episode's tmdb is the show's; the series match needs it too.
+        tmdb: r.tmdb,
         season: r.season,
         episode: r.episode,
         skip: {..._peersTried},
@@ -895,10 +897,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     _lastProcessedPosMs = 0;
     _lastPositionProcessMs = -1000;
     _autoSkipped = false;
-    _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro_start:${r.seriesId}') ?? '');
-    _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('intro:${r.seriesId}') ?? '');
+    _introStartMs = r.seriesId == null ? null : int.tryParse(app.db.getKv(_markKey('intro_start', r)) ?? '');
+    _introEndMs = r.seriesId == null ? null : int.tryParse(app.db.getKv(_markKey('intro', r)) ?? '');
     _creditsStartMs = null;
-    _creditsLeftMs = r.seriesId == null ? null : int.tryParse(app.db.getKv('credits_left:${r.seriesId}') ?? '');
+    _creditsLeftMs = r.seriesId == null ? null : int.tryParse(app.db.getKv(_markKey('credits_left', r)) ?? '');
     _chapters = const [];
     _vodError = null;
     // Remembered playback speed per series (or per movie).
@@ -1012,9 +1014,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       }
     }
     if (session != _session || _closing) return;
-    if (!r.isLive && _speed != 1.0) {
+    // The player keeps its rate from the last title, so set it every time:
+    // 1x for live and for a title with no saved speed.
+    final rate = r.isLive ? 1.0 : _speed;
+    if (player.state.rate != rate) {
       try {
-        await player.setRate(_speed);
+        await player.setRate(rate);
       } catch (_) {}
     }
     if (session != _session || _closing) return;
@@ -1224,17 +1229,22 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     }
   }
 
+  /// Intro and credits marks are kept per season: openings often change
+  /// between seasons, and a whole-show mark would skip real scenes.
+  String _markKey(String base, PlayRequest r) =>
+      r.season == null ? '$base:${r.seriesId}' : '$base:${r.seriesId}:s${r.season}';
+
   void _learnIntro(int startMs, int endMs) {
     final sid = current.seriesId;
     if (sid == null || endMs <= startMs) return;
     _introStartMs = startMs;
     _introEndMs = endMs;
-    app.db.setKv('intro_start:$sid', '$startMs');
-    app.db.setKv('intro:$sid', '$endMs');
+    app.db.setKv(_markKey('intro_start', current), '$startMs');
+    app.db.setKv(_markKey('intro', current), '$endMs');
   }
 
   /// Manual intro / credits marks for this show (Picture & sound panel),
-  /// for releases without chapters. They apply to every episode.
+  /// for releases without chapters. They apply to every episode of the season.
   void _markIntro({required bool start}) {
     final sid = current.seriesId;
     if (sid == null) return;
@@ -1242,10 +1252,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     final ar = S.of(context).ar;
     if (start) {
       _introStartMs = pos;
-      app.db.setKv('intro_start:$sid', '$pos');
+      app.db.setKv(_markKey('intro_start', current), '$pos');
       if (_introEndMs != null && _introEndMs! <= pos) {
         _introEndMs = null;
-        app.db.setKv('intro:$sid', null);
+        app.db.setKv(_markKey('intro', current), null);
       }
       _flash(ar ? 'اتحددت بداية المقدمة' : 'Intro start set');
     } else {
@@ -1256,9 +1266,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       }
       _introStartMs = from;
       _introEndMs = pos;
-      app.db.setKv('intro_start:$sid', '$from');
-      app.db.setKv('intro:$sid', '$pos');
-      _flash(ar ? 'اتحددت نهاية المقدمة لكل الحلقات' : 'Intro end set for every episode');
+      app.db.setKv(_markKey('intro_start', current), '$from');
+      app.db.setKv(_markKey('intro', current), '$pos');
+      _flash(ar ? 'اتحددت نهاية المقدمة لكل حلقات الموسم ده' : 'Intro end set for every episode this season');
     }
     setState(() {});
   }
@@ -1270,7 +1280,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     if (sid == null || dur <= 0 || pos >= dur) return;
     _creditsLeftMs = dur - pos;
     _creditsStartMs = pos;
-    app.db.setKv('credits_left:$sid', '${dur - pos}');
+    app.db.setKv(_markKey('credits_left', current), '${dur - pos}');
     _flash(S.of(context).ar ? 'اتحددت بداية التتر' : 'Credits start set');
     setState(() {});
   }
@@ -1278,8 +1288,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
   void _clearMarks() {
     final sid = current.seriesId;
     if (sid == null) return;
-    for (final k in ['intro_start:$sid', 'intro:$sid', 'credits_left:$sid']) {
-      app.db.setKv(k, null);
+    for (final b in ['intro_start', 'intro', 'credits_left']) {
+      app.db.setKv(_markKey(b, current), null);
+      app.db.setKv('$b:$sid', null); // marks saved per show by older versions
     }
     _introStartMs = null;
     _introEndMs = null;
@@ -1364,7 +1375,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     final dur = player.state.duration.inMilliseconds;
     if (dur <= 0 || (pos < 5000 && !forceWatched)) return;
 
-    final watched = forceWatched || pos / dur >= ProgressRepo.watchedThreshold;
+    final watched = forceWatched || ProgressRepo.isFinished(pos, dur, creditsAtMs: _creditsStartMs);
     final key = r.isEpisode ? episodeKey(r.id) : movieKey(r.id);
     if (autosave && key == _lastSavedKey && pos == _lastSavedPosMs) return;
     app.progress.save(ProgressEntry(
@@ -1378,13 +1389,15 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       subtitle: r.subtitle,
       image: r.image,
       ext: r.ext,
-      positionMs: watched ? dur : pos,
+      // The real position, even when finished: a rewatch or an accidental
+      // skip to the end can still return to it.
+      positionMs: pos,
       durationMs: dur,
       watched: watched,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     ));
     _lastSavedKey = key;
-    _lastSavedPosMs = watched ? dur : pos;
+    _lastSavedPosMs = pos;
 
     if (watched && !_markedWatched) {
       _markedWatched = true;
@@ -2303,8 +2316,22 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     _poke();
   }
 
+  bool _statsBusy = false;
+
+  /// One read at a time (a slow player can take over a second), and a
+  /// read that finishes after the title changed is dropped.
   Future<void> _pollStats() async {
-    if (!_showStats || _closing) return;
+    if (!_showStats || _closing || _statsBusy) return;
+    _statsBusy = true;
+    final session = _session;
+    try {
+      await _readStats(session);
+    } finally {
+      _statsBusy = false;
+    }
+  }
+
+  Future<void> _readStats(int session) async {
     final ar = S.of(context).ar;
     String fmtBitrate(String? raw) {
       final v = double.tryParse(raw ?? '');
@@ -2333,9 +2360,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
             await prop('frame-drop-count') ?? await prop('decoder-frame-drop-count') ?? '—'),
         (ar ? 'البفر' : 'Buffer', cacheSecs == null ? '—' : '${cacheSecs.toStringAsFixed(1)}s'),
       ];
-      if (_showStats && mounted) _stats.value = rows;
+      if (_showStats && mounted && session == _session) _stats.value = rows;
     } catch (_) {
-      if (_showStats && mounted) _stats.value = [(ar ? 'الإحصائيات' : 'Stats', '—')];
+      if (_showStats && mounted && session == _session) _stats.value = [(ar ? 'الإحصائيات' : 'Stats', '—')];
     }
   }
 

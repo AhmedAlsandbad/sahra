@@ -4,8 +4,14 @@ Sahra for Mac, Windows and iPhone.
 - Netflix-style home: billboard, Top 10, Continue watching, Watching now, Picked for you, live now and your own rows, all movable in Customize home.
 - Several Xtream playlists at once: search covers all of them, the home page carries on what you started on another playlist and shows what's new there, and the same title never shows twice.
 - If a title won't play on one playlist, Sahra plays it from your other playlist by itself.
-- Skip intro and credits (you can mark them yourself), next episode, and new-episode alerts.
+- Skip intro and credits (you can mark them yourself, per season), next episode, and new-episode alerts.
+- A title counts as watched at the end credits or in its last few minutes, not at 90%, and your real stopping point is kept.
 - Trakt sync for history and your watchlist (see "Good to know" below for whether it's built in).
+
+**Library and backups**
+- A broken reply from your provider never empties a section of your library.
+- Restoring a backup applies all of it or nothing, matches each playlist exactly, and always fetches a fresh library.
+- Changing a playlist's server or user name starts a clean library for the new source.
 
 **Player**
 - On Mac and Windows: click the video to play or pause, double-click for full screen (F also works, and F11 on Windows).

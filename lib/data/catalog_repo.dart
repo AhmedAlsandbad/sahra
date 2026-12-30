@@ -212,6 +212,17 @@ class CatalogRepo {
         .toList();
   }
 
+  /// The channel with provider number [n], in [categoryId] when given, for
+  /// typed channel numbers on rows not paged in yet.
+  MediaItem? liveByNumber(int n, {String? categoryId, String filter = ''}) {
+    final q = normalizeForSearch(filter);
+    final rows = db.raw.select(
+        "SELECT * FROM items WHERE kind = 'live' AND num = ? AND (? IS NULL OR category_id = ?) "
+        "AND (? = '' OR instr(COALESCE(norm, ''), ?) > 0) ORDER BY name, id LIMIT 1",
+        [n, categoryId, categoryId, q, q]);
+    return rows.isEmpty ? null : MediaItem.fromRow(rows.first);
+  }
+
   int liveCount({String filter = '', String? categoryId}) {
     final q = normalizeForSearch(filter);
     final where = StringBuffer(

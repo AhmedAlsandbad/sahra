@@ -58,7 +58,7 @@ class CatalogSync {
   /// Bump when the derived-column logic (title/dkey/q/norm) or row mapping
   /// changes: stored section hashes are keyed by it, so a bump forces one
   /// full rewrite instead of skipping sections built by the old logic.
-  static const _derivedVersion = 2; // 2: quality from category names
+  static const _derivedVersion = 3; // 2: quality from category names; 3: one search row per id
 
   static String _hashKey(String kind) => 'sync_hash_v$_derivedVersion\_$kind';
 
@@ -74,7 +74,7 @@ class CatalogSync {
         String kind, String catAction, String streamAction, _Section Function(List<dynamic>) reduce) async {
       final fetched = await Future.wait([api.listHashed(catAction), api.listHashed(streamAction)]);
       final reduced = reduce(fetched[1].list);
-      return _Section(reduced.providerEmpty, reduced.rows,
+      return _Section(reduced.providerEmpty, uniqueRows(reduced.rows),
           kind: kind,
           categories: fetched[0].list,
           hash: '${fetched[0].hash}.${fetched[1].hash}');
@@ -97,7 +97,9 @@ class CatalogSync {
           row['kind'] as String: row['n'] as int,
       };
       for (final s in sections) {
-        if ((previous[s.kind] ?? 0) > 0 && s.providerEmpty) {
+        // A reply with entries but none usable (no id or name) is as empty
+        // as an empty one: keep the library rather than wipe the section.
+        if ((previous[s.kind] ?? 0) > 0 && (s.providerEmpty || s.rows.isEmpty)) {
           throw XtreamException('Provider returned an empty section; the existing library was preserved');
         }
       }
@@ -198,6 +200,23 @@ class CatalogSync {
       d.dispose();
     }
     return count;
+  }
+
+  /// Keeps the last row for each id, in first-seen order, so the search
+  /// index gets one entry per item (items use INSERT OR REPLACE).
+  static List<List<Object?>> uniqueRows(List<List<Object?>> rows) {
+    final byId = <Object?, int>{};
+    final out = <List<Object?>>[];
+    for (final r in rows) {
+      final at = byId[r[1]];
+      if (at == null) {
+        byId[r[1]] = out.length;
+        out.add(r);
+      } else {
+        out[at] = r;
+      }
+    }
+    return out;
   }
 
   static String? _catOf(Map m) {

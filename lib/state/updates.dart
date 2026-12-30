@@ -97,8 +97,11 @@ class Updates {
     final last = int.tryParse(_kv('update_last') ?? '') ?? 0;
     if (now - last < _checkEvery.inMilliseconds) return null;
     await Future<void>.delayed(const Duration(seconds: 10));
-    _setKv('update_last', '$now');
-    final newer = (await check()).newer;
+    final result = await check();
+    // Only a check that reached GitHub counts: offline at launch tries
+    // again next launch instead of waiting a month.
+    if (result.reached) _setKv('update_last', '$now');
+    final newer = result.newer;
     if (newer == null || _kv('update_skip') == '${newer.build}') return null;
     while (AppState.instance.isPlaying) {
       await Future<void>.delayed(const Duration(minutes: 1));
