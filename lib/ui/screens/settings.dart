@@ -1,3 +1,4 @@
+import 'watch_history.dart';
 import 'dart:async';
 
 import 'dart:convert';
@@ -565,10 +566,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               // ---------------- watch history
               if (_section == 'about')
                 _card(s.ar ? 'سجل المشاهدة' : 'Watch history', [
+                  FilledButton.tonalIcon(
+                    onPressed: () => Navigator.of(context)
+                        .push(MaterialPageRoute<void>(builder: (_) => const WatchHistoryScreen())),
+                    icon: const Icon(Icons.history_rounded),
+                    label: Text(s.ar ? 'اعرض سجل المشاهدة' : 'Show watch history'),
+                  ),
+                  SizedBox(height: 16),
                   Text(
                       s.ar
-                          ? 'امسح صف متابعة المشاهدة من الرئيسية. اللي خلصته وعلّمته متشاف هيفضل زي ما هو.'
-                          : 'Clear the Continue Watching row from Home. Finished/watched titles stay marked.',
+                          ? 'امسح صف متابعة المشاهدة من الرئيسية. السجل ومكان الوقوف بيفضلوا محفوظين.'
+                          : 'Clear the Continue Watching row from Home. Your history and stopping points are kept.',
                       style: TextStyle(color: kMuted, fontSize: 13)),
                   SizedBox(height: 12),
                   OutlinedButton.icon(

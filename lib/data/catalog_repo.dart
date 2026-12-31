@@ -414,6 +414,17 @@ class CatalogRepo {
     return r.isEmpty ? null : MediaItem.fromRow(r.first);
   }
 
+  /// Other copies of a movie in this playlist (same clean title and year,
+  /// e.g. HD and 4K), best quality first, the movie itself included.
+  List<MediaItem> movieCopies(int id) => db.raw
+      .select(
+          "SELECT c.* FROM items m JOIN items c ON c.kind = 'movie' AND c.dkey = m.dkey "
+          "WHERE m.kind = 'movie' AND m.id = ? AND COALESCE(m.dkey, '') NOT LIKE '|%' AND m.dkey != '' "
+          'ORDER BY c.q DESC, c.id LIMIT 8',
+          [id])
+      .map(MediaItem.fromRow)
+      .toList();
+
   MediaItem? item(MediaKind kind, int id) {
     final r = db.raw.select('SELECT * FROM items WHERE kind = ? AND id = ?', [kind.key, id]);
     return r.isEmpty ? null : MediaItem.fromRow(r.first);

@@ -196,6 +196,12 @@ class Db {
     for (final c in const ['title TEXT', 'dkey TEXT', 'q INTEGER', 'norm TEXT']) {
       if (!cols.contains(c.split(' ').first)) d.execute('ALTER TABLE items ADD COLUMN $c');
     }
+    // hidden: taken off Continue Watching by hand; the row (history, resume
+    // point, watched mark) stays, and playing the title again shows it.
+    final progressCols = d.select('PRAGMA table_info(progress)').map((r) => r['name'] as String).toSet();
+    if (!progressCols.contains('hidden')) {
+      d.execute('ALTER TABLE progress ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
+    }
     // Expression indexes for the Name / Rating sorts. They live here, after
     // the column migration, because `title` is a migrated column; IF NOT
     // EXISTS makes this a one-time build for existing installs.

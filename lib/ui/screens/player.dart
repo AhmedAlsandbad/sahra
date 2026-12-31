@@ -516,8 +516,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     if (mounted) setState(() {});
   }
 
-  /// Other qualities of the current live channel (best first), if grouped.
-  List<MediaItem> get _variants => current.isLive ? (liveVariants[current.id] ?? const []) : const [];
+  /// Other qualities of the current live channel (best first), if grouped,
+  /// or the other copies of the current movie (HD, 4K…).
+  List<MediaItem> get _variants => current.isLive
+      ? (liveVariants[current.id] ?? const [])
+      : (current.kind == 'movie' ? _movieCopies : const []);
+  List<MediaItem> _movieCopies = const [];
   final Set<int> _triedVariants = {};
 
   /// Manual quality pick from the player's quality chip.
@@ -525,6 +529,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     if (_closing || v.id == current.id) return;
     _triedVariants.clear();
     _cancelReconnect();
+    if (current.kind == 'movie') {
+      // Another copy of the same film: carry on from the same moment.
+      final pos = player.state.position.inMilliseconds;
+      _save();
+      // The copy you switch to carries the progress; the old copy leaves
+      // Continue Watching so the film shows once.
+      app.progress.hide(movieKey(current.id));
+      setState(() => current = current.copyWith(
+          id: v.id, url: app.api.movieUrl(v.id, v.ext ?? 'mp4'), ext: v.ext, startMs: pos));
+      _flash(qualityLabel(v.quality));
+      unawaited(_open(current));
+      return;
+    }
     setState(() => current = current.copyWith(id: v.id, url: app.api.liveUrl(v.id)));
     unawaited(_open(current));
   }
@@ -883,6 +900,16 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       _cancelReconnect();
       _userPaused = false;
       _live.start(DateTime.now());
+    }
+    if (r.kind != 'movie') {
+      _movieCopies = const [];
+    } else if (!_movieCopies.any((m) => m.id == r.id)) {
+      try {
+        final copies = app.catalog.movieCopies(r.id);
+        _movieCopies = copies.length > 1 ? copies : const [];
+      } catch (_) {
+        _movieCopies = const [];
+      }
     }
     _target = null;
     _scrobbling = false;

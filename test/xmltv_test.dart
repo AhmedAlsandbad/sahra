@@ -94,7 +94,9 @@ void main() {
       db.raw.execute("INSERT INTO epg(stream_id, start, stop, title, norm) VALUES(2, ?, ?, 'Own', 'own')",
           [ms, ms + 3600000]);
       final acc = Account(server: 'http://127.0.0.1:${server.port}', username: 'u', password: 'p');
-      expect(await fillFromXmltv(db, acc), 1);
+      // "Kept" has today only, so the feed may fill its gaps (2 channels
+      // touched), but its own programme is never replaced.
+      expect(await fillFromXmltv(db, acc), 2);
       expect(path, '/xmltv.php');
       final rows = db.raw.select('SELECT stream_id, title FROM epg ORDER BY stream_id');
       expect([for (final r in rows) '${r['stream_id']}:${r['title']}'], ['1:Game', '2:Own']);
