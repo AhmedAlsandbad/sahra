@@ -321,7 +321,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   PeerResult? sameTitleElsewhere(MediaItem item) {
     for (final r in _readPeers((a, d) {
       final m = sameTitle(CatalogRepo(d).search(item.name, limit: 60, kind: item.kind),
-          kind: item.kind, title: item.name, year: item.year);
+          kind: item.kind, title: item.name, year: item.year, tmdb: item.tmdb);
       return [if (m != null) PeerResult(a, m)];
     })) {
       return r;
@@ -389,6 +389,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required String kind,
     required String title,
     String? year,
+    String? tmdb,
     int? season,
     int? episode,
     Set<String> skip = const {},
@@ -407,7 +408,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       MediaItem? match;
       try {
         final d = _peerDbs[a.id] ??= Db.openReader(path);
-        match = sameTitle(CatalogRepo(d).search(title, limit: 60, kind: mk), kind: mk, title: title, year: year);
+        match = sameTitle(CatalogRepo(d).search(title, limit: 60, kind: mk),
+            kind: mk, title: title, year: year, tmdb: tmdb);
       } catch (_) {
         _closePeers(a.id);
       }
@@ -573,13 +575,42 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _editAccount(AccountInfo info, {Account? credentials, bool allowUnsaved = false}) async {
     if (credentials != null) {
       final res = await XtreamApi(credentials).authenticate();
+      final before = accounts.accounts.where((a) => a.id == info.id).firstOrNull;
+      // A new server or user name is a new source, not a new password: its
+      // ids mean other titles, so the old library, favourites and history
+      // go, after any sync still running with the old login has landed.
+      final newSource = before != null &&
+          playlistKey(before.server, before.username).toLowerCase() !=
+              playlistKey(credentials.server, credentials.username).toLowerCase();
       info = info.copyWith(server: credentials.server, username: credentials.username);
       await accounts.update(info, password: credentials.password, allowUnsaved: allowUnsaved);
-      if (activeAccount?.id == info.id) {
+      final active = activeAccount?.id == info.id;
+      if (active) {
         account = credentials;
         _api = XtreamApi(credentials);
+      }
+      if (newSource) {
+        final path = accounts.dbPath(info.id);
+        await _catalogSyncs[path];
+        if (active) {
+          clearSourceData(db);
+        } else if (File(path).existsSync()) {
+          final d = Db.open(path);
+          try {
+            clearSourceData(d);
+          } finally {
+            d.raw.dispose();
+          }
+        }
+      }
+      if (active) {
         db.setKv('exp_date', '${res['exp_date'] ?? ''}');
         _storeMaxConnections(res);
+        if (newSource) {
+          catalogTick.value++;
+          bumpProgress();
+          unawaited(refreshCatalog());
+        }
       }
     } else {
       await accounts.update(info);
@@ -962,6 +993,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     locale = Locale(accounts.global.getKv('locale') ?? locale.languageCode);
     SmartNames.enabled = accounts.global.getKv('smart_names') != '0';
     _applyTheme();
+    armReminders(); // restored guide reminders fire in this session too
     catalogTick.value++;
     bumpProgress();
     notifyListeners();
@@ -1089,29 +1121,52 @@ class PeerSource {
 /// The copy of [title] among [hits]: movies and shows by title + year
 /// (a missing year on either side still matches the title), channels by
 /// name with quality tags ignored. Null when none is the same title.
-MediaItem? sameTitle(Iterable<MediaItem> hits, {required MediaKind kind, required String title, String? year}) {
+MediaItem? sameTitle(Iterable<MediaItem> hits,
+    {required MediaKind kind, required String title, String? year, String? tmdb}) {
   if (kind == MediaKind.live) {
     String key(String n) => normalizeForSearch(displayTitle(n));
     final want = key(title);
     if (want.isEmpty) return null;
-    for (final m in hits) {
-      if (m.kind == kind && key(m.name) == want) return m;
+    final wantFull = _channelFull(title);
+    final same = [for (final m in hits) if (m.kind == kind && key(m.name) == want) m];
+    if (same.isEmpty) return null;
+    // The same full name (country or group tag included) is the channel.
+    for (final m in same) {
+      if (_channelFull(m.name) == wantFull) return m;
     }
-    return null;
+    // Otherwise only an unambiguous name: "UK | MBC 1" and "AR | MBC 1"
+    // could be two different channels.
+    return {for (final m in same) _channelFull(m.name)}.length == 1 ? same.first : null;
   }
   final want = dedupeKeyOf(title, (year ?? '').isEmpty ? null : year);
   final wantTitle = want.split('|').first;
   if (wantTitle.isEmpty) return null;
-  MediaItem? loose;
+  final wantTmdb = (tmdb ?? '').trim();
+  final loose = <MediaItem>[];
   for (final m in hits) {
     if (m.kind != kind) continue;
+    final theirTmdb = (m.tmdb ?? '').trim();
+    if (wantTmdb.isNotEmpty && theirTmdb.isNotEmpty) {
+      if (theirTmdb == wantTmdb) return m;
+      continue; // a different film or show with the same name
+    }
     if (m.dedupeKey == want) return m;
     final parts = m.dedupeKey.split('|');
     final theirYear = parts.length > 1 ? parts[1] : '';
-    if (parts.first == wantTitle && (theirYear.isEmpty || (year ?? '').isEmpty)) loose ??= m;
+    if (parts.first == wantTitle && (theirYear.isEmpty || (year ?? '').isEmpty)) loose.add(m);
   }
-  return loose;
+  // With a year missing, a title alone is trusted only when it can mean one
+  // release: two years under that name could be a remake.
+  final years = {for (final m in loose) m.dedupeKey.split('|').elementAtOrNull(1) ?? ''};
+  return loose.isNotEmpty && years.length == 1 ? loose.first : null;
 }
+
+final _qualityTag = RegExp(r'\b(uhd|fhd|hd|sd|4k|8k|hevc|h ?26[45]|720p?|1080p?|2160p?|hq|lq)\b');
+
+/// A channel's full name for telling two channels apart: lower case, with
+/// quality tags dropped but country and group tags kept.
+String _channelFull(String name) =>
+    name.toLowerCase().replaceAll(_qualityTag, ' ').replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
 
 /// Hits from the other playlists that are not already in [local]: movies
 /// and series by their dedupe key (title + year), channels by name.

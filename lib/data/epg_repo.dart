@@ -90,6 +90,15 @@ class EpgRepo {
     final earliest = now.subtract(horizonPast);
     final latest = now.add(horizonFuture);
     final kept = list.where((e) => e.end.isAfter(earliest) && e.start.isBefore(latest)).toList();
+    // A reply made only of old listings is a bad reply, not an empty
+    // schedule: keep a guide that still has programmes ahead and try again
+    // soon, instead of wiping it and calling it fresh for four hours.
+    if (kept.isEmpty &&
+        db.raw.select('SELECT 1 FROM epg WHERE stream_id = ? AND stop > ? LIMIT 1',
+            [id, now.millisecondsSinceEpoch]).isNotEmpty) {
+      _retrySoon(id);
+      return;
+    }
     db.raw.execute('BEGIN');
     try {
       db.raw.execute('DELETE FROM epg WHERE stream_id = ?', [id]);
