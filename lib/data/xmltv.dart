@@ -144,6 +144,17 @@ class XmltvMatcher {
   final Map<String, List<int>> _byEpgId = {};
   final Map<String, List<int>> _byName = {};
   final Map<String, List<int>> _byLooseName = {};
+  final Map<int, String> _full = {};
+
+  static final _quality = RegExp(r'\b(uhd|fhd|hd|sd|4k|8k|hevc|h ?26[45]|720p?|1080p?|2160p?|hq|lq)\b');
+
+  /// Lower case, quality tags dropped, country and group tags kept: tells
+  /// "UK | MBC 1" from "AR | MBC 1" where the group key can't.
+  static String fullKey(String name) => name
+      .toLowerCase()
+      .replaceAll(_quality, ' ')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
 
   // Some panels end channel names with a one-letter server tag
   // ("SHAHID SPORT 1 M", "Thmanayh 1 F"); the loose key drops it.
@@ -156,6 +167,7 @@ class XmltvMatcher {
       if (e != null && e.isNotEmpty) (_byEpgId[e] ??= []).add(c.id);
       final n = channelGroupKey(c.name);
       if (n.isEmpty) continue;
+      _full[c.id] = fullKey(c.name);
       (_byName[n] ??= []).add(c.id);
       (_byLooseName[_loose(n)] ??= []).add(c.id);
     }
@@ -169,28 +181,41 @@ class XmltvMatcher {
       final hit = _byName[channelGroupKey(n)];
       if (hit != null) out.addAll(hit);
     }
-    if (out.isNotEmpty) return out.toList();
+    if (out.isNotEmpty) return _unambiguous(out, [feedId, ...names]);
     for (final n in [feedId, ...names]) {
       final key = channelGroupKey(n);
       final hit = _byLooseName[key] ?? _byLooseName[_loose(key)];
       if (hit != null) out.addAll(hit);
     }
-    return out.toList();
+    return _unambiguous(out, [feedId, ...names]);
+  }
+
+  /// A name match that lands on two different channels (same name, other
+  /// country tag) keeps only the ones whose full name the feed spells out;
+  /// if the feed doesn't, it fills neither rather than guess.
+  List<int> _unambiguous(Set<int> ids, List<String> names) {
+    if ({for (final id in ids) _full[id]}.length <= 1) return ids.toList();
+    final wanted = {for (final n in names) fullKey(n)};
+    return [for (final id in ids) if (wanted.contains(_full[id])) id];
   }
 }
 
 Stream<List<int>> _gunzipIfNeeded(Stream<List<int>> bytes) async* {
   final it = StreamIterator(bytes);
-  if (!await it.moveNext()) return;
-  final first = it.current;
+  // The gzip magic is two bytes, and the first chunk can hold just one.
+  final head = <int>[];
+  while (head.length < 2 && await it.moveNext()) {
+    head.addAll(it.current);
+  }
+  if (head.isEmpty) return;
   Stream<List<int>> all() async* {
-    yield first;
+    yield head;
     while (await it.moveNext()) {
       yield it.current;
     }
   }
 
-  final gz = first.length >= 2 && first[0] == 0x1f && first[1] == 0x8b;
+  final gz = head.length >= 2 && head[0] == 0x1f && head[1] == 0x8b;
   yield* gz ? all().transform(gzip.decoder) : all();
 }
 
@@ -274,7 +299,9 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
         await parseXmltv(
           _decode(_download(http, url)),
           onChannel: (id, names) {
-            final ids = matcher.match(id, names).where((s) => !found.containsKey(s)).toList();
+            // Channels a first feed already filled stay eligible: a second
+            // feed may only add programmes at times the first left empty.
+            final ids = matcher.match(id, names).toList();
             if (ids.isEmpty) return false;
             targets[id] = ids;
             return true;
@@ -282,7 +309,13 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
           onProgramme: (p) {
             if (!p.stop.isAfter(earliest) || !p.start.isBefore(latest)) return;
             for (final s in targets[p.channel] ?? const <int>[]) {
-              (found[s] ??= {})[p.start.millisecondsSinceEpoch] = p;
+              final progs = found[s] ??= {};
+              final start = p.start.millisecondsSinceEpoch;
+              if (progs.containsKey(start) ||
+                  progs.values.any((q) => q.start.isBefore(p.stop) && p.start.isBefore(q.stop))) {
+                continue; // the earlier feed already covers this time
+              }
+              progs[start] = p;
             }
           },
         );
@@ -351,3 +384,6 @@ Future<int> fillFromXmltvInBackground(String dbPath, Account account, {bool forc
         db.raw.dispose();
       }
     });
+
+/// [_decode] for tests: bytes (gzip or plain, in any chunking) to text.
+Stream<String> decodeXmltvBytes(Stream<List<int>> bytes) => _decode(bytes);
