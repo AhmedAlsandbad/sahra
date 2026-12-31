@@ -229,12 +229,11 @@ class _LiveScreenState extends State<LiveScreen> {
     if (!mounted || _zapDigits.isEmpty) return;
     final n = int.tryParse(_zapDigits);
     var hit = _visibleList.where((m) => m.channelNum == n).firstOrNull;
-    var zapList = _visibleList;
     // A paged list holds only the rows scrolled so far: look the number up
-    // in the whole folder before saying it doesn't exist.
+    // in the whole folder before saying it doesn't exist. _play hands the
+    // player the whole folder, so zapping on from there works too.
     if (hit == null && n != null && _isPaged) {
       hit = app.catalog.liveByNumber(n, categoryId: _pagedCategoryId, filter: _channelFilter);
-      if (hit != null) zapList = [hit];
     }
     if (hit == null) {
       setState(() => _zapMiss = true);
@@ -249,7 +248,7 @@ class _LiveScreenState extends State<LiveScreen> {
       return;
     }
     setState(() => _zapDigits = '');
-    _play(hit, zapList);
+    _play(hit, _visibleList);
   }
 
   /// "All channels" and provider folders page through SQL; favourites and
@@ -370,6 +369,23 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _groupSmart = true;
   List<ChannelGroup> _groups = const [];
 
+  /// The list the player zaps through. A paged folder has only the rows
+  /// scrolled so far, so the player gets the whole folder (same filter,
+  /// grouping and sort): next, previous, its channel list and typed
+  /// numbers then reach every channel, also after a far jump by number.
+  List<MediaItem> _zapList(MediaItem m, List<MediaItem> list) {
+    if (!_isPaged || (!_pagedHasMore && list.any((c) => c.id == m.id))) return list;
+    try {
+      final all = app.catalog.livePage(filter: _channelFilter, categoryId: _pagedCategoryId, limit: 1 << 30);
+      // A typed number can land on an SD/HD copy: it stands in for its group.
+      final full = [
+        for (final g in _sorted(groupChannels(all))) g.variants.any((v) => v.id == m.id) ? m : g.primary,
+      ];
+      if (full.any((c) => c.id == m.id)) return full;
+    } catch (_) {}
+    return list.any((c) => c.id == m.id) ? list : [m];
+  }
+
   List<ChannelGroup> _groupsFor(List<MediaItem> raw) {
     // "All channels" grows in place while paging, so compare lengths too.
     if (!identical(raw, _groupSrc) || raw.length != _groupLen || _groupSmart != SmartNames.enabled) {
@@ -390,7 +406,7 @@ class _LiveScreenState extends State<LiveScreen> {
   }
 
   void _play(MediaItem m, List<MediaItem> list) {
-    playLive(context, m, list: list);
+    playLive(context, m, list: _zapList(m, list));
     if (_sel == _recentId) {
       Future<void>.delayed(const Duration(milliseconds: 400), () {
         if (mounted) setState(_load);

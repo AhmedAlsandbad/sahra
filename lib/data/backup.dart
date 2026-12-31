@@ -48,7 +48,7 @@ Map<String, dynamic> exportPlaylist(Db d) => {
 
 const _progressCols = [
   'key', 'kind', 'item_id', 'series_id', 'season', 'episode', 'title', 'subtitle', 'image', 'ext',
-  'position_ms', 'duration_ms', 'watched', 'queued', 'updated_at',
+  'position_ms', 'duration_ms', 'watched', 'queued', 'updated_at', 'hidden',
 ];
 
 /// The whole backup. [playlists] pairs each saved playlist with its open
@@ -117,7 +117,9 @@ class _Playlist {
           for (final c in _progressCols)
             switch (c) {
               'item_id' => itemId,
-              'position_ms' || 'duration_ms' || 'watched' || 'queued' || 'updated_at' => _int(r[c]) ?? 0,
+              // hidden: taken off Continue Watching; older backups lack it (0).
+              'position_ms' || 'duration_ms' || 'watched' || 'queued' || 'updated_at' || 'hidden' =>
+                _int(r[c]) ?? 0,
               'series_id' || 'season' || 'episode' => _int(r[c]),
               _ => r[c] is String ? r[c] : null,
             },

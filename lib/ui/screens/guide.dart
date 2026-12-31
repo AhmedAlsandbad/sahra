@@ -26,7 +26,7 @@ class GuideScreen extends StatefulWidget {
   State<GuideScreen> createState() => _GuideScreenState();
 }
 
-class _GuideScreenState extends State<GuideScreen> {
+class _GuideScreenState extends State<GuideScreen> with WidgetsBindingObserver {
   final app = AppState.instance;
   static const _rowH = 68.0;
   static const _headH = 38.0;
@@ -102,13 +102,36 @@ class _GuideScreenState extends State<GuideScreen> {
     _h.addListener(_onHScroll);
     _load();
     _minuteTicker = MinuteTicker(_onMinute);
+    WidgetsBinding.instance.addObserver(this);
     if (_previewEnabled) {
       app.maxConnections().then((n) => _maxConnections = n);
     }
   }
 
-  /// A second stream is fine when nothing else plays, or the account allows two.
-  bool get _previewAllowed => _previewEnabled && (!app.isPlaying || _maxConnections >= 2);
+  /// A second stream is fine when nothing else plays, or the account allows
+  /// two, and only while the guide is on screen and the app in front.
+  bool get _previewAllowed =>
+      _previewEnabled && _onScreen && (!app.isPlaying || _maxConnections >= 2);
+
+  bool get _onScreen {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return false;
+    try {
+      return TickerMode.getNotifier(context).value; // false under another page
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Minimised, hidden, locked or sent to the background: the preview stream
+  /// stops at once instead of running on unseen.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _hoverTimer?.cancel();
+      _stopPreview();
+    }
+  }
 
   void _hover(MediaItem? ch) {
     _hoverTimer?.cancel();
@@ -136,6 +159,10 @@ class _GuideScreenState extends State<GuideScreen> {
     _previewKeepAlive = Timer.periodic(const Duration(seconds: 30), (_) {
       final current = _previewChannel.value;
       if (!mounted || current == null) return;
+      if (!_onScreen) {
+        _stopPreview(); // covered by another page or the app left the front
+        return;
+      }
       if (_preview.isOpen) {
         _preview.touch();
       } else if (_previewAllowed && app.account != null) {
@@ -482,6 +509,7 @@ class _GuideScreenState extends State<GuideScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _minuteTicker.dispose();
     _filterLoadTimer?.cancel();
     _filterController.dispose();

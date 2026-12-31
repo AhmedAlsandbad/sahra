@@ -522,6 +522,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       ? (liveVariants[current.id] ?? const [])
       : (current.kind == 'movie' ? _movieCopies : const []);
   List<MediaItem> _movieCopies = const [];
+  ({int forId, String key})? _hideOnReady;
   final Set<int> _triedVariants = {};
 
   /// Manual quality pick from the player's quality chip.
@@ -534,8 +535,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       final pos = player.state.position.inMilliseconds;
       _save();
       // The copy you switch to carries the progress; the old copy leaves
-      // Continue Watching so the film shows once.
-      app.progress.hide(movieKey(current.id));
+      // Continue Watching so the film shows once, but only once the new
+      // copy actually plays (see _open), so a copy that fails loses nothing.
+      _hideOnReady = (forId: v.id, key: movieKey(current.id));
       setState(() => current = current.copyWith(
           id: v.id, url: app.api.movieUrl(v.id, v.ext ?? 'mp4'), ext: v.ext, startMs: pos));
       _flash(qualityLabel(v.quality));
@@ -712,15 +714,22 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
                     : (s.ar ? 'حاول تاني' : 'Retry')),
               ),
               if (_variants.length > 1)
-                OutlinedButton.icon(
-                  onPressed: () {
-                    final next = _variants.where((v) => v.id != current.id).lastOrNull;
-                    setState(() => _vodError = null);
-                    if (next != null) _pickVariant(next);
-                  },
-                  icon: const Icon(Icons.high_quality_rounded),
-                  label: Text(s.ar ? 'جودة أقل' : 'Try lower quality'),
-                ),
+                Builder(builder: (context) {
+                  final (next, lower) = fallbackCopy(_variants, current.id);
+                  return OutlinedButton.icon(
+                    onPressed: next == null
+                        ? null
+                        : () {
+                            setState(() => _vodError = null);
+                            _pickVariant(next);
+                          },
+                    icon: const Icon(Icons.high_quality_rounded),
+                    // Say "lower" only when it is lower.
+                    label: Text(lower
+                        ? (s.ar ? 'جودة أقل' : 'Try lower quality')
+                        : (s.ar ? 'جرّب نسخة تانية' : 'Try another copy')),
+                  );
+                }),
               OutlinedButton(
                 onPressed: () => Navigator.of(context).maybePop(),
                 child: Text(s.ar ? 'رجوع' : 'Back'),
@@ -1051,6 +1060,11 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     }
     if (session != _session || _closing) return;
     _ready = true;
+    if (_hideOnReady case final h? when h.forId == r.id) {
+      _hideOnReady = null;
+      app.progress.hide(h.key);
+      app.bumpProgress();
+    }
     if (!r.isLive) unawaited(_introFromChapters(session));
     if (r.isEpisode) {
       if (r.queue.isEmpty) unawaited(_findFollowingEpisodes(r, session));
@@ -5077,6 +5091,20 @@ class _AudioOutputPicker extends StatelessWidget {
       },
     );
   }
+}
+
+/// The copy to try after [currentId] fails: the best one below its
+/// quality (and true), else any other copy (and false), else null.
+(MediaItem?, bool) fallbackCopy(List<MediaItem> copies, int currentId) {
+  final cur = copies.where((c) => c.id == currentId).firstOrNull;
+  final others = copies.where((c) => c.id != currentId).toList();
+  if (others.isEmpty) return (null, false);
+  if (cur != null) {
+    final lower = others.where((c) => c.quality < cur.quality).toList()
+      ..sort((a, b) => b.quality.compareTo(a.quality));
+    if (lower.isNotEmpty) return (lower.first, true);
+  }
+  return (others.first, false);
 }
 
 /// Small "FHD ▾" chip in the player's top bar for channels with several
