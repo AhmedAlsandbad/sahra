@@ -131,13 +131,37 @@ class ProgressRepo {
   /// resume point; playing it again brings it back.
   void hide(String key) => db.raw.execute('UPDATE progress SET hidden = 1 WHERE key = ?', [key]);
 
-  /// Everything you've watched or started, newest first.
-  List<ProgressEntry> history({int limit = 300}) => [
-        for (final r in db.raw.select(
-            'SELECT * FROM progress WHERE watched = 1 OR position_ms >= ? ORDER BY updated_at DESC LIMIT ?',
-            [minResumeMs, limit]))
-          ProgressEntry.fromRow(r),
-      ];
+  /// Takes a whole series off Continue Watching (every episode row, so an
+  /// older episode doesn't take its place). History stays; playing any
+  /// episode again brings the series back.
+  void hideSeries(int seriesId) =>
+      db.raw.execute('UPDATE progress SET hidden = 1 WHERE series_id = ?', [seriesId]);
+
+  /// Everything you've watched or started, newest first, a page at a time.
+  /// [kind] is 'movie' or 'episode'; [query] matches the title or episode
+  /// name; [since] keeps only what was watched after it.
+  List<ProgressEntry> history({int limit = 100, int offset = 0, String? kind, String query = '', DateTime? since}) {
+    final where = StringBuffer('(watched = 1 OR position_ms >= ?)');
+    final args = <Object?>[minResumeMs];
+    if (kind != null) {
+      where.write(' AND kind = ?');
+      args.add(kind);
+    }
+    final q = query.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      where.write(" AND (instr(lower(title), ?) > 0 OR instr(lower(COALESCE(subtitle, '')), ?) > 0)");
+      args.addAll([q, q]);
+    }
+    if (since != null) {
+      where.write(' AND updated_at >= ?');
+      args.add(since.millisecondsSinceEpoch);
+    }
+    args.addAll([limit, offset]);
+    return [
+      for (final r in db.raw.select('SELECT * FROM progress WHERE $where ORDER BY updated_at DESC LIMIT ? OFFSET ?', args))
+        ProgressEntry.fromRow(r),
+    ];
+  }
 
   /// The title played most recently (a movie, or the series of an episode),
   /// to seed "Picked for you".

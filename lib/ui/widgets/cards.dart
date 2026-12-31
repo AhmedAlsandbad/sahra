@@ -750,9 +750,16 @@ class _ContinueCardState extends State<ContinueCard> {
     return null;
   }
 
-  void _remove() {
+  /// The row stands for the whole series, so its X takes the series off;
+  /// the menu also offers this episode alone.
+  void _remove({bool episodeOnly = false}) {
     final app = AppState.instance;
-    app.progress.hide(entry.key);
+    final sid = entry.seriesId;
+    if (sid != null && !episodeOnly) {
+      app.progress.hideSeries(sid);
+    } else {
+      app.progress.hide(entry.key);
+    }
     app.bumpProgress();
   }
 
@@ -776,7 +783,13 @@ class _ContinueCardState extends State<ContinueCard> {
         entryItem('details', Icons.info_outline_rounded, s.moreInfo),
         entryItem('restart', Icons.replay_rounded, s.startOver),
         entryItem('watched', Icons.done_rounded, s.ar ? 'علّمه متشاف' : 'Mark as watched'),
-        entryItem('remove', Icons.close_rounded, s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching'),
+        entryItem('remove', Icons.close_rounded,
+            entry.seriesId != null
+                ? (s.ar ? 'شيل المسلسل من متابعة المشاهدة' : 'Remove series from Continue Watching')
+                : (s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching')),
+        if (entry.seriesId != null)
+          entryItem('remove_episode', Icons.remove_circle_outline_rounded,
+              s.ar ? 'شيل الحلقة دي بس' : 'Remove this episode only'),
       ],
     );
     if (action == null || !mounted) return;
@@ -789,6 +802,8 @@ class _ContinueCardState extends State<ContinueCard> {
         _markWatched();
       case 'remove':
         _remove();
+      case 'remove_episode':
+        _remove(episodeOnly: true);
     }
   }
 
@@ -813,8 +828,10 @@ class _ContinueCardState extends State<ContinueCard> {
           const SizedBox(width: 6),
           _RoundAction(
             icon: Icons.close_rounded,
-            tooltip: s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching',
-            onPressed: _remove,
+            tooltip: entry.seriesId != null
+                ? (s.ar ? 'شيل المسلسل من متابعة المشاهدة' : 'Remove series from Continue Watching')
+                : (s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching'),
+            onPressed: () => _remove(),
           ),
         ]),
       ),

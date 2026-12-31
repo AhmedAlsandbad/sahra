@@ -6,7 +6,7 @@ Sahra for Mac, Windows and iPhone.
 - If a title won't play on one playlist, Sahra plays it from your other playlist by itself.
 - Skip intro and credits (you can mark them yourself, per season), next episode, and new-episode alerts.
 - A title counts as watched at the end credits or in its last few minutes, not at 90%, and your real stopping point is kept.
-- Watch history in Settings, by day. Removing a title from Continue Watching keeps its history and stopping point.
+- Watch history in Settings, by day, with search, Movies/Series and date filters, and delete for one entry. Removing a title from Continue Watching keeps its history and stopping point; for a series you can remove the whole show or one episode.
 - Start over from a Continue Watching card, and switch a film to its HD or 4K copy without losing your place.
 - Trakt sync for history and your watchlist (see "Good to know" below for whether it's built in).
 

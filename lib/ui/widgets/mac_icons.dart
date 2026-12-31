@@ -82,6 +82,7 @@ final Map<IconData, IconData> _macIcons = {
   Icons.replay_rounded: CupertinoIcons.arrow_counterclockwise,
   Icons.schedule_rounded: CupertinoIcons.clock,
   Icons.search_rounded: CupertinoIcons.search,
+  Icons.delete_outline_rounded: CupertinoIcons.trash,
   Icons.skip_next_rounded: CupertinoIcons.forward_end_fill,
   Icons.smart_display_rounded: CupertinoIcons.play_rectangle_fill,
   Icons.sort_rounded: CupertinoIcons.sort_down,
