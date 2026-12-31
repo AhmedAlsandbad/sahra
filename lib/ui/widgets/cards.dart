@@ -13,6 +13,7 @@ import 'ui_kit.dart';
 import '../../core/bidi.dart';
 import 'mac_icons.dart';
 import 'poster_flight.dart';
+import '../launcher.dart' show resumeEntry;
 
 /// Hover-scale wrapper for desktop pointer UX.
 class Hoverable extends StatefulWidget {
@@ -751,7 +752,7 @@ class _ContinueCardState extends State<ContinueCard> {
 
   void _remove() {
     final app = AppState.instance;
-    app.progress.remove(entry.key);
+    app.progress.hide(entry.key);
     app.bumpProgress();
   }
 
@@ -773,6 +774,7 @@ class _ContinueCardState extends State<ContinueCard> {
       position: RelativeRect.fromRect(at & const Size(1, 1), Offset.zero & overlay.size),
       items: [
         entryItem('details', Icons.info_outline_rounded, s.moreInfo),
+        entryItem('restart', Icons.replay_rounded, s.startOver),
         entryItem('watched', Icons.done_rounded, s.ar ? 'علّمه متشاف' : 'Mark as watched'),
         entryItem('remove', Icons.close_rounded, s.ar ? 'شيل من متابعة المشاهدة' : 'Remove from Continue Watching'),
       ],
@@ -781,6 +783,8 @@ class _ContinueCardState extends State<ContinueCard> {
     switch (action) {
       case 'details':
         openContinueDetails(context, entry);
+      case 'restart':
+        unawaited(resumeEntry(context, entry, fromStart: true));
       case 'watched':
         _markWatched();
       case 'remove':

@@ -17,7 +17,9 @@ Route<T> _fade<T>(Widget page) => PageRouteBuilder<T>(
       pageBuilder: (_, __, ___) => page,
       transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: const Duration(milliseconds: 180),
-      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+      // Reduce Motion (Mac, iPhone, Windows) swaps the fade for a cut.
+      transitionsBuilder: (context, a, __, child) =>
+          MediaQuery.disableAnimationsOf(context) ? child : FadeTransition(opacity: a, child: child),
     );
 
 void openItem(BuildContext context, MediaItem item) {
@@ -40,8 +42,19 @@ void _openDetails(BuildContext context, Widget page, PosterOrigin? origin) {
   nav.push(PosterFlight.route(page, origin: origin, navOffset: offset));
 }
 
-Future<void> _play(BuildContext context, PlayRequest r) =>
-    Navigator.of(context, rootNavigator: true).push(_fade(PlayerScreen(request: r)));
+/// True while a player is open (or opening): a second click or Enter on a
+/// poster must not stack a second player on the first.
+bool _playerOpen = false;
+
+Future<void> _play(BuildContext context, PlayRequest r) async {
+  if (_playerOpen) return;
+  _playerOpen = true;
+  try {
+    await Navigator.of(context, rootNavigator: true).push(_fade(PlayerScreen(request: r)));
+  } finally {
+    _playerOpen = false;
+  }
+}
 
 /// Opens the live player; completes when it closes, so callers underneath
 /// (multiview) can pause while it is on top and resume after.
@@ -214,13 +227,13 @@ int nextEpisodeIndex(int seriesId, List<EpisodeInfo> episodes) {
   return i;
 }
 
-/// Resumes straight from a "Continue watching" card.
-Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
+/// Resumes straight from a "Continue watching" card ([fromStart]: Start over).
+Future<void> resumeEntry(BuildContext context, ProgressEntry e, {bool fromStart = false}) async {
   if (e.kind == 'movie') {
     final item = _app.catalog.item(MediaKind.movie, e.itemId) ??
         MediaItem(kind: MediaKind.movie, id: e.itemId, name: e.title, image: e.image, ext: e.ext);
     final details = _app.catalog.cachedDetails('vod:${e.itemId}');
-    await playMovie(context, item, details, ask: false);
+    await playMovie(context, item, details, ask: false, fromStart: fromStart);
     return;
   }
   final sid = e.seriesId;
@@ -238,7 +251,7 @@ Future<void> resumeEntry(BuildContext context, ProgressEntry e) async {
     var idx = eps.indexWhere((x) => x.id == e.itemId);
     if (idx < 0) idx = nextEpisodeIndex(sid, eps);
     if (eps.isEmpty || !context.mounted) return;
-    await playEpisode(context, show: show, details: details, episodes: eps, index: idx, ask: false);
+    await playEpisode(context, show: show, details: details, episodes: eps, index: idx, ask: false, fromStart: fromStart);
   } catch (_) {
     if (context.mounted) {
       Navigator.of(context).push(_fade(SeriesDetailsScreen(item: show)));

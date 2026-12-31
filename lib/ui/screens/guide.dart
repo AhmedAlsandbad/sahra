@@ -191,21 +191,27 @@ class _GuideScreenState extends State<GuideScreen> {
   Future<void> _load({bool force = false}) async {
     final generation = ++_loadGeneration;
     final channels = List<MediaItem>.of(_channels);
+    // The playlist and its database file are pinned together up front and
+    // checked after every wait: a playlist switch mid-load must never fill
+    // one playlist's guide from another's feed.
     final acc = app.account;
+    final dbPath = app.db.path;
+    bool same() => mounted && generation == _loadGeneration && identical(app.account, acc) && app.db.path == dbPath;
     if (acc != null) {
       try {
         final ids = channels.map((c) => c.id).toList();
-        await refreshEpgInBackground(app.db.path, acc, ids, force: force);
-        // Channels the panel's per-channel guide left empty: try its full
-        // XMLTV feed (and the playlist's extra XMLTV address).
-        final now = DateTime.now();
-        final have = app.epg.forChannels(ids, now, now.add(const Duration(days: 1)));
+        await refreshEpgInBackground(dbPath, acc, ids, force: force);
+        if (!same()) return;
+        // Channels the panel's per-channel guide left empty for the window
+        // on screen (today or tomorrow): try its full XMLTV feed (and the
+        // playlist's extra XMLTV address).
+        final have = app.epg.forChannels(ids, _from, _to);
         if (have.values.any((p) => p.isEmpty)) {
-          await fillFromXmltvInBackground(app.db.path, acc, force: force);
+          await fillFromXmltvInBackground(dbPath, acc, force: force);
         }
       } catch (_) {}
     }
-    if (mounted && generation == _loadGeneration) {
+    if (same()) {
       // Refresh ran on another isolate; drop the cards' now/next memo too.
       app.epg.invalidateCache();
       setState(() {
@@ -228,7 +234,21 @@ class _GuideScreenState extends State<GuideScreen> {
   }
 
   void _goNow() {
-    if (_dayOffset != 0) _setDay(0);
+    if (_dayOffset != 0) {
+      _setDay(0);
+    } else {
+      // After a long sleep or a new day the window can be hours old: move
+      // it to now before scrolling to the now line.
+      final fresh = _windowStart(0);
+      if (fresh != _from) {
+        setState(() {
+          _from = fresh;
+          _reloadPrograms();
+        });
+        if (_h.hasClients) _h.jumpTo(0);
+        _load();
+      }
+    }
     final now = DateTime.now();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_h.hasClients) {
@@ -246,6 +266,17 @@ class _GuideScreenState extends State<GuideScreen> {
       if (!TickerMode.getNotifier(context).value) return;
     } catch (_) {
       // No TickerMode ancestor (tests): treat as visible.
+    }
+    final now = DateTime.now();
+    if (_dayOffset == 0 && (now.isBefore(_from) || now.isAfter(_to.subtract(const Duration(minutes: 30))))) {
+      // Woke from sleep, or the evening ran past the window: follow now.
+      setState(() {
+        _from = _windowStart(0);
+        _reloadPrograms();
+      });
+      if (_h.hasClients) _h.jumpTo(0);
+      _load();
+      return;
     }
     setState(() {});
   }

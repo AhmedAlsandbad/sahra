@@ -196,10 +196,14 @@ class EpgRepo {
       if (hit != null) {
         return hit.where((p) => p.end.isAfter(from) && p.start.isBefore(to)).toList();
       }
-      final result = _queryChannel(id, from, to);
+      // Cache a range that covers every short window starting in this
+      // minute (up to 2 minutes long), then filter: caching only the first
+      // caller's window would miss a programme starting just after it.
+      final bucketStart = DateTime.fromMillisecondsSinceEpoch(bucket * Duration.millisecondsPerMinute);
+      final cached = _queryChannel(id, bucketStart, bucketStart.add(const Duration(minutes: 3)));
       if (_nowCache.length > 2000) _nowCache.clear();
-      _nowCache[id] = result;
-      return result;
+      _nowCache[id] = cached;
+      return cached.where((p) => p.end.isAfter(from) && p.start.isBefore(to)).toList();
     }
     return _queryChannel(id, from, to);
   }

@@ -222,6 +222,7 @@ Uri providerXmltvUrl(Account account) => Uri.parse('${account.base}/xmltv.php')
 
 const xmltvUrlKey = 'xmltv_url';
 const _xmltvFetchedKey = 'xmltv_fetched_at';
+const _xmltvFetchedForKey = 'xmltv_fetched_for';
 const xmltvMaxAge = Duration(hours: 12);
 
 /// Fills guide data for live channels the per-channel API left empty, from
@@ -230,7 +231,9 @@ const xmltvMaxAge = Duration(hours: 12);
 /// channels got listings. Skips when it ran within [xmltvMaxAge] unless
 /// [force].
 Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClient? client}) async {
-  final last = int.tryParse(db.getKv(_xmltvFetchedKey) ?? '');
+  final extra = db.getKv(xmltvUrlKey)?.trim() ?? '';
+  // A new extra address is a new source: don't wait out the old one's timer.
+  final last = db.getKv(_xmltvFetchedForKey) == extra ? int.tryParse(db.getKv(_xmltvFetchedKey) ?? '') : null;
   final now = DateTime.now();
   if (!force && last != null && now.millisecondsSinceEpoch - last < xmltvMaxAge.inMilliseconds) return 0;
 
@@ -238,12 +241,16 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
   if (rows.isEmpty) return 0;
   final earliest = now.subtract(const Duration(days: 1));
   final latest = now.add(const Duration(days: 8));
-  // Channels with listings in the horizon already: leave them alone.
-  final covered = {
-    for (final r in db.raw.select('SELECT DISTINCT stream_id FROM epg WHERE stop > ? AND start < ?',
-        [now.millisecondsSinceEpoch, latest.millisecondsSinceEpoch]))
-      r['stream_id'] as int,
-  };
+  // Channels with listings for both today and tomorrow (the two days the
+  // guide shows) are covered. One programme somewhere in the week isn't.
+  Set<int> within(DateTime a, DateTime b) => {
+        for (final r in db.raw.select('SELECT DISTINCT stream_id FROM epg WHERE stop > ? AND start < ?',
+            [a.millisecondsSinceEpoch, b.millisecondsSinceEpoch]))
+          r['stream_id'] as int,
+      };
+  final day1 = now.add(const Duration(days: 1)), day2 = now.add(const Duration(days: 2));
+  final hadRows = within(now, latest);
+  final covered = within(now, day1).intersection(within(day1, day2));
   final matcher = XmltvMatcher([
     for (final r in rows)
       if (!covered.contains(r['id'] as int))
@@ -258,6 +265,7 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
         when u.hasScheme && (u.scheme == 'http' || u.scheme == 'https'))
       u,
   ];
+  var reached = false;
   final http = client ?? HttpClient();
   http.connectionTimeout = const Duration(seconds: 20);
   try {
@@ -278,6 +286,7 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
             }
           },
         );
+        reached = true;
       } catch (_) {
         // A feed that fails or isn't XMLTV adds nothing; try the next one.
       }
@@ -293,12 +302,17 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
       final del = db.raw.prepare('DELETE FROM epg WHERE stream_id = ?');
       final ins = db.raw
           .prepare('INSERT OR REPLACE INTO epg(stream_id, start, stop, title, descr, norm) VALUES(?, ?, ?, ?, ?, ?)');
+      // A channel that already has some listings only gets the gaps filled.
+      final add = db.raw.prepare('INSERT OR IGNORE INTO epg(stream_id, start, stop, title, descr, norm) '
+          'SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS '
+          '(SELECT 1 FROM epg WHERE stream_id = ?1 AND stop > ?2 AND start < ?3)');
       final mark = db.raw.prepare('INSERT OR REPLACE INTO epg_fetch(stream_id, fetched_at) VALUES(?, ?)');
       for (final MapEntry(key: id, value: progs) in found.entries) {
-        del.execute([id]);
+        final keep = hadRows.contains(id);
+        if (!keep) del.execute([id]);
         for (final p in progs.values) {
           final d = p.description;
-          ins.execute([
+          (keep ? add : ins).execute([
             id,
             p.start.millisecondsSinceEpoch,
             p.stop.millisecondsSinceEpoch,
@@ -311,6 +325,7 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
       }
       del.dispose();
       ins.dispose();
+      add.dispose();
       mark.dispose();
       db.raw.execute('COMMIT');
     } catch (_) {
@@ -318,7 +333,12 @@ Future<int> fillFromXmltv(Db db, Account account, {bool force = false, HttpClien
       rethrow;
     }
   }
-  db.setKv(_xmltvFetchedKey, '${now.millisecondsSinceEpoch}');
+  // Only a run that reached a feed starts the 12-hour wait; after a failed
+  // download the next guide visit tries again.
+  if (reached) {
+    db.setKv(_xmltvFetchedKey, '${now.millisecondsSinceEpoch}');
+    db.setKv(_xmltvFetchedForKey, extra);
+  }
   return found.length;
 }
 

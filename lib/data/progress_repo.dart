@@ -75,7 +75,7 @@ class ProgressRepo {
       'ON CONFLICT(key) DO UPDATE SET '
       'title = excluded.title, subtitle = excluded.subtitle, image = excluded.image, '
       'ext = excluded.ext, position_ms = excluded.position_ms, duration_ms = excluded.duration_ms, '
-      'watched = excluded.watched, queued = excluded.queued, updated_at = excluded.updated_at',
+      'watched = excluded.watched, queued = excluded.queued, updated_at = excluded.updated_at, hidden = 0',
       [
         e.key,
         e.kind,
@@ -118,13 +118,26 @@ class ProgressRepo {
   /// Watched history (badges, Trakt seeding) is kept. Returns rows removed.
   int clearContinueWatching() {
     final before = db.raw.select(
-        'SELECT COUNT(*) AS c FROM progress WHERE watched = 0 AND (position_ms >= ? OR queued = 1)',
+        'SELECT COUNT(*) AS c FROM progress WHERE watched = 0 AND hidden = 0 AND (position_ms >= ? OR queued = 1)',
         [minResumeMs]).first['c'] as int;
-    db.raw.execute(
-        'DELETE FROM progress WHERE watched = 0 AND (position_ms >= ? OR queued = 1)',
-        [minResumeMs]);
+    // Queued-only rows were never watched: they go. Real progress is only
+    // hidden, so history and the resume point stay.
+    db.raw.execute('DELETE FROM progress WHERE watched = 0 AND queued = 1 AND position_ms < ?', [minResumeMs]);
+    db.raw.execute('UPDATE progress SET hidden = 1 WHERE watched = 0 AND position_ms >= ?', [minResumeMs]);
     return before;
   }
+
+  /// Takes one title off Continue Watching without losing its history or
+  /// resume point; playing it again brings it back.
+  void hide(String key) => db.raw.execute('UPDATE progress SET hidden = 1 WHERE key = ?', [key]);
+
+  /// Everything you've watched or started, newest first.
+  List<ProgressEntry> history({int limit = 300}) => [
+        for (final r in db.raw.select(
+            'SELECT * FROM progress WHERE watched = 1 OR position_ms >= ? ORDER BY updated_at DESC LIMIT ?',
+            [minResumeMs, limit]))
+          ProgressEntry.fromRow(r),
+      ];
 
   /// The title played most recently (a movie, or the series of an episode),
   /// to seed "Picked for you".
@@ -145,7 +158,7 @@ class ProgressRepo {
   /// Unfinished items, newest first, one row per series.
   List<ProgressEntry> continueWatching({int limit = 20}) {
     final rows = db.raw.select(
-      'SELECT * FROM progress WHERE watched = 0 AND (position_ms >= ? OR queued = 1) '
+      'SELECT * FROM progress WHERE watched = 0 AND hidden = 0 AND (position_ms >= ? OR queued = 1) '
       'ORDER BY updated_at DESC LIMIT 300',
       [minResumeMs],
     );

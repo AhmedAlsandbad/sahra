@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../core/db.dart';
@@ -23,7 +24,8 @@ class WindowStateKeeper with WindowListener {
   /// Restores the saved bounds if they are still on a screen-sized area,
   /// otherwise maximises. Then starts tracking changes.
   Future<void> restore() async {
-    final rect = _read();
+    var rect = _read();
+    if (rect != null) rect = await _onConnectedScreen(rect);
     if (rect != null) {
       await windowManager.setBounds(rect);
       if (db.getKv('window_maximized') == '1') await windowManager.maximize();
@@ -31,6 +33,36 @@ class WindowStateKeeper with WindowListener {
       await windowManager.maximize();
     }
     windowManager.addListener(this);
+  }
+
+  /// [r] when enough of it shows on a connected screen; else the same size
+  /// centred on the main screen (a window saved on a display that is now
+  /// unplugged would otherwise open out of sight); null when unknown.
+  static Future<Rect?> _onConnectedScreen(Rect r) async {
+    try {
+      final displays = await screenRetriever.getAllDisplays();
+      final areas = [
+        for (final d in displays) (d.visiblePosition ?? Offset.zero) & (d.visibleSize ?? d.size),
+      ];
+      if (areas.isEmpty) return r;
+      final fitted = placeOnScreens(r, areas);
+      return fitted;
+    } catch (_) {
+      return r;
+    }
+  }
+
+  /// Pure part of [_onConnectedScreen]: keeps [r] if at least a 200×100
+  /// patch of it is on one of [screens], else centres it (shrunk to fit)
+  /// on the first screen.
+  static Rect placeOnScreens(Rect r, List<Rect> screens) {
+    for (final s in screens) {
+      final o = r.intersect(s);
+      if (o.width >= 200 && o.height >= 100) return r;
+    }
+    final main = screens.first;
+    final w = r.width.clamp(600.0, main.width), h = r.height.clamp(400.0, main.height);
+    return Rect.fromCenter(center: main.center, width: w.toDouble(), height: h.toDouble());
   }
 
   Rect? _read() {
