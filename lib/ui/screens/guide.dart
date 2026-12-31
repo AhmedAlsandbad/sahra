@@ -191,7 +191,9 @@ class _GuideScreenState extends State<GuideScreen> with WidgetsBindingObserver {
       // preview's stream, so the real one isn't refused as a second viewer.
       if (_maxConnections < 2) await Future<void>.delayed(const Duration(milliseconds: 800));
     }
-    if (mounted) playLive(context, ch, list: _channels);
+    // The whole guide list, not just the page on screen, so the player can
+    // zap from channel 100 to 101 and back.
+    if (mounted) playLive(context, ch, list: _visible);
   }
 
   void _sync(ScrollController a, ScrollController b) {

@@ -1,3 +1,4 @@
+import '../core/normalize.dart';
 import '../core/db.dart';
 import 'models.dart';
 
@@ -147,20 +148,27 @@ class ProgressRepo {
       where.write(' AND kind = ?');
       args.add(kind);
     }
-    final q = query.trim().toLowerCase();
-    if (q.isNotEmpty) {
-      where.write(" AND (instr(lower(title), ?) > 0 OR instr(lower(COALESCE(subtitle, '')), ?) > 0)");
-      args.addAll([q, q]);
-    }
     if (since != null) {
       where.write(' AND updated_at >= ?');
       args.add(since.millisecondsSinceEpoch);
     }
-    args.addAll([limit, offset]);
-    return [
-      for (final r in db.raw.select('SELECT * FROM progress WHERE $where ORDER BY updated_at DESC LIMIT ? OFFSET ?', args))
-        ProgressEntry.fromRow(r),
-    ];
+    // key breaks ties, so pages never repeat or skip rows with one time.
+    const order = 'ORDER BY updated_at DESC, key';
+    final q = normalizeForSearch(query);
+    if (q.isEmpty) {
+      return [
+        for (final r in db.raw.select('SELECT * FROM progress WHERE $where $order LIMIT ? OFFSET ?', [...args, limit, offset]))
+          ProgressEntry.fromRow(r),
+      ];
+    }
+    // Arabic-aware search (hamza forms, diacritics, spacing) runs on the
+    // normalised title, which SQL can't do; history is small enough.
+    final hits = <ProgressEntry>[];
+    for (final r in db.raw.select('SELECT * FROM progress WHERE $where $order', args)) {
+      final e = ProgressEntry.fromRow(r);
+      if (normalizeForSearch('${e.title} ${e.subtitle ?? ''}').contains(q)) hits.add(e);
+    }
+    return hits.skip(offset).take(limit).toList();
   }
 
   /// The title played most recently (a movie, or the series of an episode),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
@@ -38,6 +40,9 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
   String _query = '';
   _Kind _kind = _Kind.all;
   _Since _since = _Since.all;
+  final _scroll = ScrollController();
+  Timer? _searchDebounce;
+  bool _loadingMore = false;
 
   @override
   void initState() {
@@ -49,6 +54,8 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
   @override
   void dispose() {
     app.progressTick.removeListener(_reload);
+    _searchDebounce?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -78,18 +85,45 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
     });
   }
 
+  /// One page at a time, never after the page closed.
   void _loadMore() {
-    if (!_more) return;
-    final rows = _fetch(_rows.length, _page + 1);
-    setState(() {
-      _more = rows.length > _page;
-      _rows.addAll(rows.take(_page));
-    });
+    if (!mounted || !_more || _loadingMore) return;
+    _loadingMore = true;
+    try {
+      final rows = _fetch(_rows.length, _page + 1);
+      setState(() {
+        _more = rows.length > _page;
+        _rows.addAll(rows.take(_page));
+      });
+    } finally {
+      _loadingMore = false;
+    }
   }
 
+  /// A new filter or search starts from the top.
+  void _refilter() {
+    _rows.clear();
+    _reload();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  /// Deleting also drops the resume point, so it can be undone for a moment.
   void _delete(ProgressEntry e) {
     app.progress.remove(e.key);
     app.bumpProgress(); // reloads through progressTick
+    final ar = S.of(context).ar;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(ar ? 'اتمسح «${e.title}» من السجل' : 'Removed "${e.title}" from history'),
+        action: SnackBarAction(
+          label: ar ? 'تراجع' : 'Undo',
+          onPressed: () {
+            app.progress.save(e);
+            app.bumpProgress();
+          },
+        ),
+      ));
   }
 
   @override
@@ -114,8 +148,9 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
                 ),
                 onChanged: (v) {
                   _query = v;
-                  _rows.clear();
-                  _reload();
+                  // Wait for a pause in typing before searching.
+                  _searchDebounce?.cancel();
+                  _searchDebounce = Timer(const Duration(milliseconds: 250), _refilter);
                 },
               ),
             ),
@@ -129,8 +164,7 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
               selected: {_kind},
               onSelectionChanged: (v) {
                 _kind = v.first;
-                _rows.clear();
-                _reload();
+                _refilter();
               },
             ),
             SegmentedButton<_Since>(
@@ -143,8 +177,7 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
               selected: {_since},
               onSelectionChanged: (v) {
                 _since = v.first;
-                _rows.clear();
-                _reload();
+                _refilter();
               },
             ),
           ]),
@@ -153,6 +186,7 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
           child: _rows.isEmpty
               ? Center(child: Text(ar ? 'مفيش حاجة هنا.' : 'Nothing here.', style: TextStyle(color: kMuted)))
               : ListView.builder(
+                  controller: _scroll,
                   padding: const EdgeInsets.only(bottom: 40),
                   itemCount: _rows.length + (_more ? 1 : 0),
                   itemBuilder: (context, i) {

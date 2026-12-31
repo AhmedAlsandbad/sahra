@@ -375,15 +375,25 @@ class _LiveScreenState extends State<LiveScreen> {
   /// numbers then reach every channel, also after a far jump by number.
   List<MediaItem> _zapList(MediaItem m, List<MediaItem> list) {
     if (!_isPaged || (!_pagedHasMore && list.any((c) => c.id == m.id))) return list;
-    try {
-      final all = app.catalog.livePage(filter: _channelFilter, categoryId: _pagedCategoryId, limit: 1 << 30);
-      // A typed number can land on an SD/HD copy: it stands in for its group.
-      final full = [
-        for (final g in _sorted(groupChannels(all))) g.variants.any((v) => v.id == m.id) ? m : g.primary,
-      ];
-      if (full.any((c) => c.id == m.id)) return full;
-    } catch (_) {}
+    final full = _fullFolder(swapIn: m);
+    if (full != null && full.any((c) => c.id == m.id)) return full;
     return list.any((c) => c.id == m.id) ? list : [m];
+  }
+
+  /// Every channel of the open folder (with the search filter), grouped
+  /// and sorted like the grid, or null on a database error. One indexed
+  /// query (category_id, then num): about 0.2 s for 50,000 channels in a test.
+  /// [swapIn] replaces its group's best copy, for a typed SD/HD number.
+  List<MediaItem>? _fullFolder({MediaItem? swapIn}) {
+    try {
+      final all = app.catalog.liveAll(filter: _channelFilter, categoryId: _pagedCategoryId);
+      return [
+        for (final g in _sorted(groupChannels(all)))
+          swapIn != null && g.variants.any((v) => v.id == swapIn.id) ? swapIn : g.primary,
+      ];
+    } catch (_) {
+      return null;
+    }
   }
 
   List<ChannelGroup> _groupsFor(List<MediaItem> raw) {
@@ -545,7 +555,10 @@ class _LiveScreenState extends State<LiveScreen> {
                   onPressed: list.isEmpty
                       ? null
                       : () => Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => GuideScreen(title: _selName(s), channels: list),
+                            // The whole folder, not only the rows scrolled so far.
+                            builder: (_) => GuideScreen(
+                                title: _selName(s),
+                                channels: (_isPaged && _pagedHasMore ? _fullFolder() : null) ?? list),
                           )),
                   icon: const Icon(Icons.view_timeline_rounded),
                   label: Text(_isPaged && _pagedHasMore

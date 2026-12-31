@@ -139,7 +139,10 @@ class _Playlist {
     for (final r in progress) {
       d.raw.execute(
         'INSERT INTO progress($cols) VALUES($marks) '
-        'ON CONFLICT(key) DO UPDATE SET $updates WHERE excluded.updated_at > progress.updated_at',
+        // Newer side wins; at the same watch time, a hide on either side
+        // stays hidden (hiding doesn't move updated_at).
+        'ON CONFLICT(key) DO UPDATE SET $updates WHERE excluded.updated_at > progress.updated_at '
+        'OR (excluded.updated_at = progress.updated_at AND excluded.hidden > progress.hidden)',
         r,
       );
     }

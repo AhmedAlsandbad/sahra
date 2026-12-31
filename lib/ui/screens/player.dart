@@ -534,6 +534,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       // Another copy of the same film: carry on from the same moment.
       final pos = player.state.position.inMilliseconds;
       _save();
+      // Same moment, same audio, subtitles and speed on the new copy.
+      final a = player.state.track.audio, st = player.state.track.subtitle;
+      _carryTracks = {
+        if (a.id != 'auto' && a.id != 'no') 'a': {'l': a.language, 't': a.title},
+        if (st.id == 'no') 's': {'off': true} else if (st.id != 'auto') 's': {'l': st.language, 't': st.title},
+      };
+      final copy = current.copyWith(id: v.id);
+      app.db.setKv(_speedKey(copy), _speed == 1.0 ? null : '$_speed');
       // The copy you switch to carries the progress; the old copy leaves
       // Continue Watching so the film shows once, but only once the new
       // copy actually plays (see _open), so a copy that fails loses nothing.
@@ -812,7 +820,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     app.db.setKv(key, jsonEncode({'l': language, 't': title, if (off) 'off': true}));
   }
 
+  /// Audio and subtitle picked on the copy you switched away from (a film's
+  /// HD → 4K), carried to the new copy once.
+  Map<String, Map<String, dynamic>>? _carryTracks;
+
   Map<String, dynamic>? _remembered(String kind) {
+    final carried = _carryTracks?[kind];
+    if (carried != null) return carried;
     final key = _trackKey(kind);
     final raw = key == null ? null : app.db.getKv(key);
     if (raw == null) return null;
@@ -829,12 +843,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     final sub = _remembered('s');
     if (a == null && sub == null) {
       _tracksRestored = true;
+      _carryTracks = null;
       return;
     }
     final audio = t.audio.where((x) => x.id != 'auto' && x.id != 'no').toList();
     final subs = t.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
     if (audio.isEmpty) return; // track list not loaded yet
     _tracksRestored = true;
+    _carryTracks = null;
     if (a != null) {
       final i = matchTrack([for (final x in audio) (id: x.id, title: x.title, language: x.language)],
           language: a['l'] as String?, title: a['t'] as String?);
