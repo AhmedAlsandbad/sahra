@@ -1157,8 +1157,9 @@ class _MoodRowState extends State<_MoodRow> {
     final picked = offered.firstWhere((o) => o.$1.id == _pick, orElse: () => offered.first);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(28, 8, 28, 0),
-        child: Wrap(spacing: 8, runSpacing: 8, children: [
+        padding: EdgeInsetsDirectional.fromSTEB(
+            Space.gutter(MediaQuery.sizeOf(context).width), Space.s100, Space.gutter(MediaQuery.sizeOf(context).width), 0),
+        child: Wrap(spacing: Space.s100, runSpacing: Space.s100, children: [
           for (final (m, _) in offered)
             ChoiceChip(
               label: Text(m.label(s.ar)),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
+import '../../core/tokens.dart';
 import '../../data/models.dart';
 import '../../data/tmdb.dart';
 import '../../state/app_state.dart';
@@ -90,9 +91,9 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
         if (last == null || n.date != last) {
           last = n.date;
           children.add(Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+            padding: const EdgeInsets.fromLTRB(Space.s250, Space.s250, Space.s250, Space.s100),
             child: Text(loc.formatFullDate(n.date),
-                style: TextStyle(color: kMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+                style: TypeScale.label.copyWith(color: kMuted)),
           ));
         }
         final se = n.season != null && n.episode != null
@@ -100,9 +101,9 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
             : '';
         children.add(ListTile(
           minTileHeight: 64,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+          contentPadding: const EdgeInsets.symmetric(horizontal: Space.s250, vertical: Space.s050),
           leading: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(Radii.s),
             child: SizedBox(width: 44, height: 64, child: NetImage(m.image, fit: BoxFit.cover, decodeWidth: 88)),
           ),
           title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -111,7 +112,7 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
           onTap: () => openItem(context, m),
         ));
       }
-      body = ListView(padding: const EdgeInsets.only(bottom: 40), children: children);
+      body = ListView(padding: const EdgeInsets.only(bottom: Space.s500), children: children);
     }
     return Scaffold(
       appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: Text(ar ? 'الحلقات الجاية' : 'Coming up')),
@@ -121,7 +122,7 @@ class _UpcomingScreenState extends State<UpcomingScreen> {
 
   Widget _note(String text) => Center(
         child: Padding(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(Space.s400),
           child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: kMuted)),
         ),
       );
