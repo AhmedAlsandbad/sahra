@@ -4,7 +4,8 @@ Sahra for Mac, Windows and iPhone.
 - Netflix-style home: billboard, Top 10, Continue watching, Watching now, Picked for you, live now and your own rows, all movable in Customize home.
 - Several Xtream playlists at once: search covers all of them, the home page carries on what you started on another playlist and shows what's new there, and the same title never shows twice.
 - If a title won't play on one playlist, Sahra plays it from your other playlist by itself.
-- Skip intro and credits (you can mark them yourself, per season), next episode, and new-episode alerts.
+- Skip intro and credits (you can mark them yourself, per season), next episode after a 3-second countdown, and new-episode alerts.
+- "What's your mood?" on Home picks unwatched titles from your own library by genre, and "Coming up" shows the next episode dates of the shows you follow (needs TMDB).
 - A title counts as watched at the end credits or in its last few minutes, not at 90%, and your real stopping point is kept.
 - Watch history in Settings, by day, with search, Movies/Series and date filters, and delete for one entry. Removing a title from Continue Watching keeps its history and stopping point; for a series you can remove the whole show or one episode.
 - Start over from a Continue Watching card, and switch a film to its HD or 4K copy without losing your place.

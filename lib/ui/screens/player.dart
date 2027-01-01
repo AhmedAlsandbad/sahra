@@ -942,6 +942,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
     _markedWatched = false;
     _ended = false;
     _autoplayCancelled = false;
+    _stopNextCountdown();
     _tracksRestored = false;
     _ready = false;
     _naturalMs = 0;
@@ -1278,12 +1279,50 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
       return;
     }
     if (skip != _showSkip || next != _showNext || credits != _showCredits) {
+      final nextStarted = next && !_showNext;
       setState(() {
         _showSkip = skip;
         _showNext = next;
         _showCredits = credits;
       });
+      if (nextStarted) {
+        _startNextCountdown();
+      } else if (!next) {
+        _stopNextCountdown();
+      }
     }
+  }
+
+  /// Netflix-style: when the credits (or the last 15 s) start, the up-next
+  /// card counts down 3 seconds and the next episode plays. The count holds
+  /// while paused or while a panel is open, and Cancel stops it.
+  static const upNextSeconds = 3;
+  Timer? _nextTimer;
+  final ValueNotifier<int> _nextCount = ValueNotifier(upNextSeconds);
+
+  void _startNextCountdown() {
+    _nextTimer?.cancel();
+    if (_autoplayCancelled || current.queue.isEmpty) return;
+    _nextCount.value = upNextSeconds;
+    _nextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _closing || _autoplayCancelled || !_showNext) {
+        t.cancel();
+        return;
+      }
+      if (!player.state.playing || _anyPanel) return; // hold
+      final left = _nextCount.value - 1;
+      _nextCount.value = left;
+      if (left <= 0) {
+        t.cancel();
+        _playNext();
+      }
+    });
+  }
+
+  void _stopNextCountdown() {
+    _nextTimer?.cancel();
+    _nextTimer = null;
+    _nextCount.value = upNextSeconds;
   }
 
   /// Intro and credits marks are kept per season: openings often change
@@ -1648,6 +1687,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
   @override
   void dispose() {
     _closing = true;
+    _nextTimer?.cancel();
+    _nextCount.dispose();
     if (_desktop) windowManager.removeListener(this);
     if (_fullscreen && _mobile) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -2909,9 +2950,6 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
 
   String _clock(Duration d) => fmtClock(d.inMilliseconds);
 
-  int _secondsUntilEnd(Duration position) =>
-      ((player.state.duration - position).inMilliseconds / 1000).ceil().clamp(0, 999);
-
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
@@ -3055,23 +3093,19 @@ class _PlayerScreenState extends State<PlayerScreen> with WindowListener {
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
                       child: _showNext && !_autoplayCancelled && !_anyPanel && !showEnding && nextEpisode != null
-                          ? StreamBuilder<int>(
+                          ? ValueListenableBuilder<int>(
                               key: ValueKey(('next', nextEpisode.id)),
-                              stream: player.stream.position.map(_secondsUntilEnd).distinct(),
-                              initialData: _secondsUntilEnd(player.state.position),
-                              builder: (context, snapshot) {
-                                final durMs = player.state.duration.inMilliseconds;
-                                final windowSec = _creditsStartMs != null && durMs > _creditsStartMs!
-                                    ? ((durMs - _creditsStartMs!) / 1000).ceil()
-                                    : 15;
-                                return _UpNextCard(
-                                  next: nextEpisode,
-                                  secondsLeft: snapshot.data ?? 0,
-                                  windowSeconds: windowSec,
-                                  onPlay: _playNext,
-                                  onCancel: () => setState(() => _autoplayCancelled = true),
-                                );
-                              },
+                              valueListenable: _nextCount,
+                              builder: (context, left, _) => _UpNextCard(
+                                next: nextEpisode,
+                                secondsLeft: left,
+                                windowSeconds: upNextSeconds,
+                                onPlay: _playNext,
+                                onCancel: () {
+                                  _stopNextCountdown();
+                                  setState(() => _autoplayCancelled = true);
+                                },
+                              ),
                             )
                           : _showCredits && !_anyPanel && !showEnding
                               ? _OverlayButton(

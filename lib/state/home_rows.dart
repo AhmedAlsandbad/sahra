@@ -4,16 +4,16 @@ import 'app_state.dart';
 
 /// Home rows the user can show / hide / reorder.
 class HomeRows {
-  static const builtIns = ['continue', 'peer_continue', 'live_now', 'recent_channels', 'trakt_watchlist', 'watching', 'because', 'multiviews', 'mylist', 'top10', 'new_series', 'new_movies', 'peer_new', 'top_rated'];
+  static const builtIns = ['continue', 'peer_continue', 'live_now', 'recent_channels', 'trakt_watchlist', 'watching', 'because', 'multiviews', 'mylist', 'top10', 'new_series', 'new_movies', 'peer_new', 'top_rated', 'mood', 'upcoming'];
 
   /// Rows added after people had already customised their home. They are
   /// slotted in once (each hides itself while it has nothing to show), and
   /// stay removed if the user takes them out again.
-  static const lateAdditions = ['because', 'multiviews', 'peer_continue', 'peer_new'];
+  static const lateAdditions = ['because', 'multiviews', 'peer_continue', 'peer_new', 'mood', 'upcoming'];
 
   static List<String> defaults(AppState app) {
     final hidden = app.prefs.hiddenSections;
-    final out = ['continue', 'peer_continue', 'live_now', 'watching', 'because', 'multiviews', 'mylist', 'trakt_watchlist', 'top10', 'new_series', 'new_movies', 'peer_new'];
+    final out = ['continue', 'peer_continue', 'live_now', 'watching', 'upcoming', 'because', 'mood', 'multiviews', 'mylist', 'trakt_watchlist', 'top10', 'new_series', 'new_movies', 'peer_new'];
     for (final kind in [MediaKind.series, MediaKind.movie]) {
       var n = 0;
       for (final c in app.catalog.categories(kind)) {
@@ -81,6 +81,10 @@ class HomeRows {
         return s.ar ? 'مقترح لك' : 'Picked for you';
       case 'multiviews':
         return s.ar ? 'مشاهدة متعددة محفوظة' : 'Saved multiviews';
+      case 'upcoming':
+        return s.ar ? 'الحلقات الجاية' : 'Coming up';
+      case 'mood':
+        return s.ar ? 'مزاجك إيه النهارده؟' : "What's your mood?";
       case 'top_rated':
         return s.topRated;
       case 'peer_continue':
