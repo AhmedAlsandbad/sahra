@@ -132,6 +132,15 @@ class ProgressRepo {
   /// resume point; playing it again brings it back.
   void hide(String key) => db.raw.execute('UPDATE progress SET hidden = 1 WHERE key = ?', [key]);
 
+  /// Series you've watched, most recent first (for the upcoming calendar).
+  List<int> followedSeriesIds({int limit = 60}) => [
+        for (final r in db.raw.select(
+            'SELECT series_id FROM progress WHERE series_id IS NOT NULL GROUP BY series_id '
+            'ORDER BY MAX(updated_at) DESC LIMIT ?',
+            [limit]))
+          r['series_id'] as int,
+      ];
+
   /// Takes a whole series off Continue Watching (every episode row, so an
   /// older episode doesn't take its place). History stays; playing any
   /// episode again brings the series back.

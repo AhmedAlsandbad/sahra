@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/strings.dart';
 import '../../core/theme.dart';
+import '../../core/tokens.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../launcher.dart' show fmtClock, resumeEntry;
@@ -136,8 +137,8 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
       appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: Text(ar ? 'سجل المشاهدة' : 'Watch history')),
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-          child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          padding: const EdgeInsets.fromLTRB(Space.s250, Space.s050, Space.s250, Space.s100),
+          child: Wrap(spacing: Space.s150, runSpacing: Space.s100, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SizedBox(
               width: 260,
               child: TextField(
@@ -187,14 +188,14 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
               ? Center(child: Text(ar ? 'مفيش حاجة هنا.' : 'Nothing here.', style: TextStyle(color: kMuted)))
               : ListView.builder(
                   controller: _scroll,
-                  padding: const EdgeInsets.only(bottom: 40),
+                  padding: const EdgeInsets.only(bottom: Space.s500),
                   itemCount: _rows.length + (_more ? 1 : 0),
                   itemBuilder: (context, i) {
                     if (i >= _rows.length) {
                       // Reaching the end loads the next page.
                       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMore());
                       return const Padding(
-                        padding: EdgeInsets.all(16),
+                        padding: EdgeInsets.all(Space.s200),
                         child: Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))),
                       );
                     }
@@ -208,8 +209,8 @@ class _WatchHistoryScreenState extends State<WatchHistoryScreen> {
                     if (day == prevDay) return row;
                     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                        child: Text(day, style: TextStyle(color: kMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+                        padding: const EdgeInsets.fromLTRB(Space.s250, Space.s250, Space.s250, Space.s100),
+                        child: Text(day, style: TypeScale.label.copyWith(color: kMuted)),
                       ),
                       row,
                     ]);
@@ -236,9 +237,9 @@ class _HistoryRow extends StatelessWidget {
     final sub = [if ((e.subtitle ?? '').isNotEmpty) e.subtitle!, state].join(' · ');
     return ListTile(
       minTileHeight: 64,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.s250, vertical: Space.s050),
       leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(Radii.s),
         child: SizedBox(
           width: 44,
           height: 64,

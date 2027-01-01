@@ -212,6 +212,33 @@ class CatalogRepo {
         .toList();
   }
 
+  /// Movies and series for [spellings] (genre names in any spelling),
+  /// matched on the title's own genre or its category's name, best rated
+  /// and newest first, one copy per title. [exclude] drops ids, e.g.
+  /// watched movies.
+  List<MediaItem> byGenreSpellings(List<String> spellings, {int limit = 40, Set<int> exclude = const {}}) {
+    final terms = [for (final t in spellings) t.toLowerCase()];
+    if (terms.isEmpty) return const [];
+    final genre = [for (final _ in terms) "instr(lower(COALESCE(i.genre, '')), ?) > 0"];
+    final catTerms = [for (final t in terms) if (t.length >= 4 || t.runes.any((r) => r > 127)) t];
+    final cat = [for (final _ in catTerms) "instr(lower(COALESCE(c.name, '')), ?) > 0"];
+    final rows = db.raw.select(
+        'SELECT i.* FROM items i LEFT JOIN categories c ON c.kind = i.kind AND c.id = i.category_id '
+        "WHERE i.kind IN ('movie', 'series') AND (${[...genre, ...cat].join(' OR ')}) "
+        'ORDER BY i.rating DESC, i.added DESC LIMIT ?',
+        [...terms, ...catTerms, limit * 4]);
+    final seen = <String>{};
+    final out = <MediaItem>[];
+    for (final r in rows) {
+      final m = MediaItem.fromRow(r);
+      if (m.kind == MediaKind.movie && exclude.contains(m.id)) continue;
+      if (!seen.add('${m.kind.key}|${m.dedupeKey}')) continue;
+      out.add(m);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   /// Every live channel (of [categoryId] when given), in list order.
   List<MediaItem> liveAll({String filter = '', String? categoryId}) {
     final q = normalizeForSearch(filter);

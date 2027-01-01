@@ -354,6 +354,32 @@ class TmdbService {
     return null;
   }
 
+  /// The next episode TMDB lists as coming for [show], or null (no key, no
+  /// match, nothing announced). Cached for 12 hours.
+  Future<NextAir?> nextEpisode({required int seriesId, String? tmdbId, required String title, String? year, required String language}) async {
+    if (!enabled) return null;
+    try {
+      final raw = await catalog.details('tmdb:next:v1:$seriesId:$language', () async {
+        var id = toInt(tmdbId);
+        if (id == null || id <= 0) id = await _findId('tv', title, year);
+        if (id == null) return <String, dynamic>{'_none': true};
+        final j = await _get('/tv/$id', {'language': language == 'ar' ? 'ar' : 'en-US'});
+        final n = j?['next_episode_to_air'];
+        if (n is! Map) return <String, dynamic>{'_none': true};
+        return <String, dynamic>{
+          'air_date': n['air_date'],
+          'season': n['season_number'],
+          'episode': n['episode_number'],
+          'name': n['name'],
+        };
+      }, maxAge: const Duration(hours: 12));
+      if (raw['_none'] == true) return null;
+      return NextAir.fromJson(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// [type] is `movie` or `tv`.
   Future<TmdbInfo?> fetch({
     required String type,
@@ -638,5 +664,21 @@ class TmdbService {
       if (hit != null && ids.add(hit.id)) out.add(hit);
     }
     return out;
+  }
+}
+
+
+/// An announced upcoming episode.
+class NextAir {
+  final DateTime date;
+  final int? season;
+  final int? episode;
+  final String? name;
+  const NextAir(this.date, {this.season, this.episode, this.name});
+
+  static NextAir? fromJson(Map<String, dynamic> j) {
+    final d = DateTime.tryParse('${j['air_date'] ?? ''}');
+    if (d == null) return null;
+    return NextAir(d, season: toInt(j['season']), episode: toInt(j['episode']), name: toStr(j['name']));
   }
 }

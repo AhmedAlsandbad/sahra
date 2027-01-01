@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../../core/layout.dart';
+import '../../core/moods.dart';
 import '../../core/strings.dart';
 import '../../core/theme.dart';
 import '../../data/catalog_repo.dart';
@@ -19,6 +20,8 @@ import '../widgets/ui_kit.dart';
 import 'browse.dart';
 import 'customize_home.dart';
 import 'multiview.dart';
+import 'upcoming.dart';
+import '../../data/tmdb.dart' show NextAir;
 import '../widgets/cached_image.dart';
 import '../widgets/cards.dart';
 import '../widgets/smooth_scroll.dart';
@@ -471,6 +474,10 @@ class _HomeBodyState extends State<_HomeBody> {
           return _posterRow(
               t == null ? HomeRows.label(app, s, id) : (s.ar ? 'علشان اتفرجت على $t' : 'Because you watched $t'),
               visible[id] ?? const []);
+        case 'mood':
+          return _MoodRow(title: HomeRows.label(app, s, id));
+        case 'upcoming':
+          return _UpcomingRow(title: HomeRows.label(app, s, id));
         case 'multiviews':
           final views = _multiviews;
           return ShelfRow(
@@ -1096,6 +1103,135 @@ class _FirstSync extends StatelessWidget {
             icon: const Icon(Icons.refresh_rounded),
             label: Text(s.retry),
           ),
+        );
+      },
+    );
+  }
+}
+
+
+/// "What's your mood?": chips for the moods this library can really back
+/// (enough titles tagged with those genres), and the best-rated unwatched
+/// titles for the one you pick. Hides itself when no mood has enough.
+class _MoodRow extends StatefulWidget {
+  final String title;
+  const _MoodRow({required this.title});
+
+  @override
+  State<_MoodRow> createState() => _MoodRowState();
+}
+
+class _MoodRowState extends State<_MoodRow> {
+  final app = AppState.instance;
+  int _catalogKey = -1;
+  Map<String, List<MediaItem>> _raw = const {};
+  String? _pick;
+
+  /// Reads the moods again on a background isolate when the library
+  /// changes; watched films are filtered out at build time.
+  void _maybeLoad() {
+    final k = app.catalogTick.value;
+    if (k == _catalogKey) return;
+    _catalogKey = k;
+    unawaited(moodPicksInBackground(app.db.path).then((v) {
+      if (mounted) setState(() => _raw = v);
+    }).catchError((_) {}));
+  }
+
+  List<(Mood, List<MediaItem>)> get _offered {
+    final watched = app.watchedMovieIds;
+    return [
+      for (final m in moods)
+        if ([for (final i in _raw[m.id] ?? const <MediaItem>[]) if (i.kind != MediaKind.movie || !watched.contains(i.id)) i]
+            case final items when items.length >= moodMinTitles)
+          (m, items.take(40).toList()),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _maybeLoad();
+    final offered = _offered;
+    if (offered.isEmpty) return const SizedBox.shrink();
+    final s = S.of(context);
+    final picked = offered.firstWhere((o) => o.$1.id == _pick, orElse: () => offered.first);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: EdgeInsetsDirectional.fromSTEB(
+            Space.gutter(MediaQuery.sizeOf(context).width), Space.s100, Space.gutter(MediaQuery.sizeOf(context).width), 0),
+        child: Wrap(spacing: Space.s100, runSpacing: Space.s100, children: [
+          for (final (m, _) in offered)
+            ChoiceChip(
+              label: Text(m.label(s.ar)),
+              selected: m.id == picked.$1.id,
+              onSelected: (_) => setState(() => _pick = m.id),
+            ),
+        ]),
+      ),
+      ShelfRow(
+        key: ValueKey('mood:${picked.$1.id}'),
+        title: '${widget.title} · ${picked.$1.label(s.ar)}',
+        count: picked.$2.length,
+        builder: (c, i) => PosterCard(
+          key: ValueKey('mood:${picked.$2[i].kind.key}:${picked.$2[i].id}'),
+          item: picked.$2[i],
+          onTap: () => openItem(c, picked.$2[i]),
+        ),
+      ),
+    ]);
+  }
+}
+
+
+/// "Coming up": the next announced episode of shows you follow, with its
+/// date on the poster; See all opens the full calendar. Hides when empty.
+class _UpcomingRow extends StatefulWidget {
+  final String title;
+  const _UpcomingRow({required this.title});
+
+  @override
+  State<_UpcomingRow> createState() => _UpcomingRowState();
+}
+
+class _UpcomingRowState extends State<_UpcomingRow> {
+  final app = AppState.instance;
+  List<(MediaItem, NextAir)> _items = const [];
+  int _key = -1;
+
+  void _maybeLoad() {
+    final k = app.catalogTick.value * 1000 + app.progressTick.value;
+    if (k == _key) return;
+    _key = k;
+    unawaited(loadUpcoming(app, ahead: const Duration(days: 30)).then((v) {
+      if (mounted) setState(() => _items = v);
+    }));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _maybeLoad();
+    if (_items.isEmpty) return const SizedBox.shrink();
+    final s = S.of(context);
+    final loc = MaterialLocalizations.of(context);
+    return ShelfRow(
+      title: widget.title,
+      count: _items.length + 1,
+      builder: (c, i) {
+        if (i == _items.length) {
+          return Center(
+            child: TextButton(
+              onPressed: () =>
+                  Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => const UpcomingScreen())),
+              child: Text(s.ar ? 'التقويم كله' : 'Full calendar'),
+            ),
+          );
+        }
+        final (m, n) = _items[i];
+        return PosterCard(
+          key: ValueKey('upcoming:${m.id}'),
+          item: m,
+          badge: upcomingBadge(n, loc),
+          onTap: () => openItem(c, m),
         );
       },
     );
